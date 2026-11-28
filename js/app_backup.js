@@ -342,12 +342,21 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', isEm
                         p.stock = p.variants.reduce((sum, v) => sum + (parseFloat(v.stock) || 0), 0);
                     }
 
-                    // تفريغ الصور إلى القرص في بيئة إلكترون
-                    if (window.BayanSQLite && typeof window.BayanSQLite._saveProductImage === 'function' && p.image && typeof p.image === 'string' && p.image.startsWith('data:image')) {
+                    // تفريغ كافة الصور (الرئيسية والمعرض والألوان) إلى القرص في بيئة إلكترون
+                    if (window.BayanSQLite) {
                         try {
-                            p.image = window.BayanSQLite._saveProductImage(p.id, p.image);
+                            if (typeof window.BayanSQLite._offloadAllProductMedia === 'function') {
+                                const resOffload = window.BayanSQLite._offloadAllProductMedia(p, true, { deleteMissingMain: false });
+                                if (resOffload) {
+                                    p.image = resOffload.image;
+                                    if (resOffload.images !== undefined) p.images = resOffload.images;
+                                    if (resOffload.colorImages !== undefined) p.colorImages = resOffload.colorImages;
+                                }
+                            } else if (typeof window.BayanSQLite._saveProductImage === 'function' && p.image && typeof p.image === 'string' && p.image.startsWith('data:image')) {
+                                p.image = window.BayanSQLite._saveProductImage(p.id, p.image, 'main');
+                            }
                         } catch (imgErr) {
-                            console.warn(`[Restore] Error dumping image for product ${p.id}:`, imgErr);
+                            console.warn(`[Restore] Error dumping media for product ${p.id}:`, imgErr);
                         }
                     }
                 });
@@ -1363,6 +1372,63 @@ window.compileBayanBackupPayload = async function() {
         (typeof productsDB !== 'undefined' && Array.isArray(productsDB)) ? productsDB : []
     );
     productsData = (productsData || []).filter(p => p && typeof p === 'object' && p.id != null);
+
+    // 📸 تضمين صور الأصناف من .bayan_pos/product_images بصيغة Base64 المحمولة عند التصدير كـ JSON (أو local_img: كبديل آمن)
+    try {
+        const fsNode = (typeof window !== 'undefined' && window.require) ? window.require('fs') : null;
+        const pathNode = (typeof window !== 'undefined' && window.require) ? window.require('path') : null;
+        const osNode = (typeof window !== 'undefined' && window.require) ? window.require('os') : null;
+        if (fsNode && pathNode && osNode) {
+            const imgDir = (window.BayanSQLite && typeof window.BayanSQLite._getProductImageDir === 'function')
+                ? window.BayanSQLite._getProductImageDir()
+                : pathNode.join(osNode.homedir(), '.bayan_pos', 'product_images');
+            const MAX_EMBED_BYTES = 40 * 1024 * 1024;
+            let embeddedBytes = 0;
+
+            const _toPortableJsonImage = (val) => {
+                if (typeof val !== 'string' || !val) return val;
+                if (val.startsWith('data:image') || val.startsWith('http://') || val.startsWith('https://')) return val;
+                let fileName = '';
+                if (val.startsWith('local_img:')) {
+                    fileName = val.slice('local_img:'.length).split('?')[0];
+                } else if (val.startsWith('file://') || val.includes('product_images')) {
+                    fileName = val.split('?')[0].split(/[/\\]/).pop();
+                } else {
+                    return val;
+                }
+                fileName = pathNode.basename(fileName || '');
+                if (!fileName || fileName.includes('..')) return val;
+                const fullPath = imgDir ? pathNode.join(imgDir, fileName) : '';
+                if (fullPath && fsNode.existsSync(fullPath)) {
+                    try {
+                        const st = fsNode.statSync(fullPath);
+                        if (st.isFile() && st.size > 0 && embeddedBytes + st.size <= MAX_EMBED_BYTES) {
+                            const buf = fsNode.readFileSync(fullPath);
+                            embeddedBytes += st.size;
+                            const ext = (fileName.split('.').pop() || 'jpeg').toLowerCase();
+                            const mime = ext === 'png' ? 'image/png' : (ext === 'webp' ? 'image/webp' : 'image/jpeg');
+                            return `data:${mime};base64,${buf.toString('base64')}`;
+                        }
+                    } catch (_) { }
+                }
+                return 'local_img:' + fileName;
+            };
+
+            productsData = productsData.map(p => {
+                const copy = { ...p };
+                if (typeof copy.image === 'string' && copy.image) copy.image = _toPortableJsonImage(copy.image);
+                if (Array.isArray(copy.images)) copy.images = copy.images.map(img => _toPortableJsonImage(img));
+                if (copy.colorImages && typeof copy.colorImages === 'object') {
+                    const nextColors = {};
+                    for (const [k, v] of Object.entries(copy.colorImages)) nextColors[k] = _toPortableJsonImage(v);
+                    copy.colorImages = nextColors;
+                }
+                return copy;
+            });
+        }
+    } catch (imgExportErr) {
+        console.warn("[Backup] Portable JSON image serialization notice:", imgExportErr && imgExportErr.message ? imgExportErr.message : imgExportErr);
+    }
 
     // تم تخطي إعادة ضغط الصور الدورية هنا لمنع أي تجميد للواجهة مع قواعد البيانات الكبيرة (50 ألف صنف)
 

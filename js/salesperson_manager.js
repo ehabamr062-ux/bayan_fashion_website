@@ -332,7 +332,7 @@
             let txs = Array.isArray(window.transactions) ? window.transactions : [];
             if (window.BayanSQLite && window.BayanSQLite.db) {
                 try {
-                    const clauses = ["type LIKE '%بيع%'", "type NOT LIKE '%مرتجع%'"];
+                    const clauses = ["type LIKE '%بيع%'", "type NOT LIKE '%مرتجع%'", "(status IS NULL OR LOWER(status) != 'void')"];
                     const params = [];
                     if (fromVal) { clauses.push("dateISO >= ?"); params.push(fromVal); }
                     if (toVal) { clauses.push("dateISO <= ?"); params.push(toVal); }
@@ -370,6 +370,7 @@
             txs.forEach(t => {
                 if (!t || !t.type || !String(t.type).includes('بيع')) return;
                 if (String(t.type).includes('مرتجع')) return;
+                if (String(t.status || '').toLowerCase() === 'void') return;
                 const dISO = String(t.dateISO || (t.date ? String(t.date).split(' ')[0] : '')).slice(0, 10);
                 if (fromVal && dISO && dISO < fromVal) return;
                 if (toVal && dISO && dISO > toVal) return;

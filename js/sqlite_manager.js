@@ -1078,18 +1078,20 @@
                             time TEXT,
                             type TEXT,
                             partner TEXT,
+                            partnerId INTEGER,
                             total REAL DEFAULT 0,
                             paidAmount REAL DEFAULT 0,
                             remaining REAL DEFAULT 0,
                             method TEXT,
                             cashier TEXT,
+                            salesperson TEXT,
                             warehouse TEXT,
                             status TEXT,
                             terminal TEXT,
                             isInvoiceHead INTEGER DEFAULT NULL,
                             raw_json TEXT
                         );
-                        INSERT OR REPLACE INTO transactions_mig SELECT CAST(id AS TEXT), invoiceId, COALESCE(originalInvoiceId, ''), dateISO, time, type, partner, total, paidAmount, remaining, method, cashier, warehouse, COALESCE(status, ''), COALESCE(terminal, ''), isInvoiceHead, raw_json FROM transactions;
+                        INSERT OR REPLACE INTO transactions_mig SELECT CAST(id AS TEXT), invoiceId, COALESCE(originalInvoiceId, ''), dateISO, time, type, partner, partnerId, total, paidAmount, remaining, method, cashier, COALESCE(salesperson, ''), warehouse, COALESCE(status, ''), COALESCE(terminal, ''), isInvoiceHead, raw_json FROM transactions;
                         DROP TABLE transactions;
                         ALTER TABLE transactions_mig RENAME TO transactions;
                         CREATE INDEX IF NOT EXISTS idx_tx_invoiceId ON transactions(invoiceId);
@@ -1241,7 +1243,7 @@
                             `);
                         } catch (_) { }
                         try {
-                            const pStmt = this.db.prepare("SELECT id, warehouse, price, raw_json FROM products WHERE raw_json LIKE '%\"variants\"%';");
+                            const pStmt = this.db.prepare("SELECT id, price, raw_json FROM products WHERE raw_json LIKE '%\"variants\"%';");
                             const prodsWithVars = [];
                             while (pStmt.step()) prodsWithVars.push(pStmt.getAsObject());
                             pStmt.free();
@@ -1249,7 +1251,7 @@
                                 try {
                                     const extra = JSON.parse(pr.raw_json || '{}');
                                     if (Array.isArray(extra.variants) && extra.variants.length > 0) {
-                                        this._syncProductVariants({ id: pr.id, warehouse: pr.warehouse || extra.warehouse || '', price: pr.price, variants: extra.variants });
+                                        this._syncProductVariants({ id: pr.id, warehouse: extra.warehouse || '', price: pr.price, variants: extra.variants });
                                     }
                                 } catch (_) { }
                             }
@@ -1258,18 +1260,6 @@
                     });
                 }
             } catch (_) { }
-            try {
-                this.db.run("ALTER TABLE accounts ADD COLUMN debit REAL DEFAULT 0;");
-            } catch (e) { }
-            try {
-                this.db.run("ALTER TABLE accounts ADD COLUMN credit REAL DEFAULT 0;");
-            } catch (e) { }
-            try {
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_acc_type ON accounts(type);");
-            } catch (e) { }
-            try {
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_acc_mobile ON accounts(mobile);");
-            } catch (e) { }
 
             // 2.1 جدول بنود الفواتير الذكي والمفهرس لتسريع تقارير الأصناف التاريخية بنسبة 95%
             this.db.run(`
@@ -1293,6 +1283,7 @@
                     total REAL DEFAULT 0,
                     profit REAL DEFAULT 0,
                     warehouse TEXT,
+                    status TEXT DEFAULT '',
                     raw_json TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_ti_invoiceId ON transaction_items(invoiceId);
@@ -1305,10 +1296,10 @@
                 CREATE INDEX IF NOT EXISTS idx_ti_wh_date ON transaction_items(warehouse, dateISO);
                 CREATE INDEX IF NOT EXISTS idx_ti_date_type ON transaction_items(dateISO, type);
                 CREATE INDEX IF NOT EXISTS idx_ti_date_wh_prod ON transaction_items(dateISO, warehouse, productName, type, qty);
-                CREATE INDEX IF NOT EXISTS idx_ti_partner_date ON transaction_items(partner, dateISO DESC);
                 CREATE INDEX IF NOT EXISTS idx_ti_barcode_size_color_date ON transaction_items(barcode, size, color, dateISO);
-                CREATE INDEX IF NOT EXISTS idx_ti_size_color ON transaction_items(size, color);
             `);
+            try { this.db.run("ALTER TABLE transaction_items ADD COLUMN status TEXT DEFAULT '';"); } catch (_) { }
+            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_status_date ON transaction_items(status, dateISO);"); } catch (_) { }
 
             // 3. جدول الحسابات (العملاء والموردين)
             this.db.run(`
@@ -1318,6 +1309,8 @@
                     code TEXT,
                     type TEXT,
                     mobile TEXT,
+                    debit REAL DEFAULT 0,
+                    credit REAL DEFAULT 0,
                     balance REAL DEFAULT 0,
                     address TEXT,
                     raw_json TEXT
@@ -1328,6 +1321,10 @@
                 CREATE INDEX IF NOT EXISTS idx_acc_mobile ON accounts(mobile);
                 CREATE INDEX IF NOT EXISTS idx_acc_balance ON accounts(balance);
             `);
+            try { this.db.run("ALTER TABLE accounts ADD COLUMN debit REAL DEFAULT 0;"); } catch (e) { }
+            try { this.db.run("ALTER TABLE accounts ADD COLUMN credit REAL DEFAULT 0;"); } catch (e) { }
+            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_acc_type ON accounts(type);"); } catch (e) { }
+            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_acc_mobile ON accounts(mobile);"); } catch (e) { }
 
             // 4. جدول الإعدادات العامة
             this.db.run(`
@@ -1405,6 +1402,58 @@
                     this.db.run("INSERT OR REPLACE INTO settings (id, value) VALUES ('ti_indexes_pruned_v2', '1');");
                 }
             } catch (tiPruneErr) { }
+
+            // ⚡ هجرة سريعة لمرة واحدة (v5.1.9): تعبئة debit/credit للحسابات، وحالة void للبنود، ومتغيرات المخازن المتعددة
+            try {
+                let v519Done = false;
+                if (this.isNative && this.nativeDb) {
+                    const r519 = this.nativeDb.prepare("SELECT value FROM settings WHERE id = 'schema_v519_backfills_done'").get();
+                    if (r519 && String(r519.value) === '1') v519Done = true;
+                } else {
+                    const res519 = this.db.exec("SELECT value FROM settings WHERE id = 'schema_v519_backfills_done'");
+                    if (res519 && res519[0] && res519[0].values && res519[0].values.length > 0 && String(res519[0].values[0][0]) === '1') {
+                        v519Done = true;
+                    }
+                }
+                if (!v519Done) {
+                    this.runInTransaction(() => {
+                        try {
+                            this.db.run(`
+                                UPDATE accounts
+                                SET debit = COALESCE(CAST(json_extract(raw_json, '$.debit') AS REAL), debit, 0),
+                                    credit = COALESCE(CAST(json_extract(raw_json, '$.credit') AS REAL), credit, 0)
+                                WHERE raw_json IS NOT NULL AND raw_json != '';
+                            `);
+                        } catch (_) { }
+                        try {
+                            this.db.run(`
+                                UPDATE transaction_items
+                                SET status = 'void'
+                                WHERE (status IS NULL OR LOWER(status) != 'void')
+                                  AND (
+                                      tx_id IN (SELECT id FROM transactions WHERE LOWER(status) = 'void')
+                                      OR (invoiceId IS NOT NULL AND invoiceId != '' AND invoiceId IN (SELECT invoiceId FROM transactions WHERE LOWER(status) = 'void' AND invoiceId IS NOT NULL AND invoiceId != ''))
+                                  );
+                            `);
+                        } catch (_) { }
+                        try {
+                            const pStmt = this.db.prepare("SELECT id, price, raw_json FROM products WHERE raw_json LIKE '%\"variants\"%';");
+                            const prodsWithVars = [];
+                            while (pStmt.step()) prodsWithVars.push(pStmt.getAsObject());
+                            pStmt.free();
+                            for (const pr of prodsWithVars) {
+                                try {
+                                    const extra = JSON.parse(pr.raw_json || '{}');
+                                    if (Array.isArray(extra.variants) && extra.variants.length > 0) {
+                                        this._syncProductVariants({ id: pr.id, warehouse: extra.warehouse || '', price: pr.price, variants: extra.variants });
+                                    }
+                                } catch (_) { }
+                            }
+                        } catch (_) { }
+                        this.db.run("INSERT OR REPLACE INTO settings (id, value) VALUES ('schema_v519_backfills_done', '1');");
+                    });
+                }
+            } catch (_) { }
 
             // ⚡ هجرة سريعة لمرة واحدة لتعبئة originalInvoiceId الصريح لأي مرتجع قديم (لتفعيل فهرس idx_tx_orig_inv بنسبة 100%)
             try {
@@ -1670,19 +1719,34 @@
             return imageData;
         }
 
-        _offloadAllProductMedia(item, mutateInMemory = false) {
+        _normalizeSingleMediaField(productId, value, suffix = '', counter = null) {
+            if (typeof value !== 'string' || !value) return value;
+            if (counter && value.startsWith('data:image')) counter.migrated++;
+            return this._saveProductImage(productId, value, suffix);
+        }
+
+        _offloadAllProductMedia(item, mutateInMemory = false, options = null) {
             if (!item || typeof item !== 'object') return item;
+            const opts = options || {};
+            const deleteMissingMain = opts.deleteMissingMain !== false;
+            const counter = opts.counter || null;
             const copy = { ...item };
+
             if (item.image && typeof item.image === 'string') {
-                const ref = this._saveProductImage(item.id, item.image, '');
+                const ref = this._normalizeSingleMediaField(item.id, item.image, 'main', counter);
                 copy.image = ref;
                 if (mutateInMemory) item.image = this._resolveProductImage(ref);
             } else if (item.image === null || item.image === '') {
-                this._deleteProductImage(item.id);
+                if (deleteMissingMain) {
+                    // حذف ملفات الصورة الرئيسية فقط وحماية صور المعرض (_gN) والألوان (_cN)
+                    this._deleteProductImage(item.id, 'main');
+                }
                 copy.image = null;
             }
             if (Array.isArray(item.images)) {
-                const storedImgs = item.images.map((img, i) => (typeof img === 'string' && img) ? this._saveProductImage(item.id, img, `g${i}`) : img);
+                const storedImgs = item.images.map((img, i) => (typeof img === 'string' && img)
+                    ? this._normalizeSingleMediaField(item.id, img, `g${i}`, counter)
+                    : img);
                 copy.images = storedImgs;
                 if (mutateInMemory) item.images = storedImgs.map(r => (typeof r === 'string' ? this._resolveProductImage(r) : r));
             }
@@ -1693,7 +1757,7 @@
                 for (const [col, val] of Object.entries(item.colorImages)) {
                     cIdx++;
                     if (typeof val === 'string' && val) {
-                        const ref = this._saveProductImage(item.id, val, `c${cIdx}`);
+                        const ref = this._normalizeSingleMediaField(item.id, val, `c${cIdx}`, counter);
                         storedColors[col] = ref;
                         memColors[col] = this._resolveProductImage(ref);
                     } else {
@@ -1713,17 +1777,42 @@
                 this.db.run("DELETE FROM product_variants WHERE product_id = ?;", [item.id]);
                 if (!Array.isArray(item.variants) || item.variants.length === 0) return;
                 const stmt = this.db.prepare("INSERT INTO product_variants (product_id, warehouse, size, color, sub_barcode, qty, price) VALUES (?, ?, ?, ?, ?, ?, ?);");
+                const defaultWh = String(item.warehouse || 'المخزن الرئيسي').trim() || 'المخزن الرئيسي';
                 for (const v of item.variants) {
                     if (!v) continue;
-                    stmt.run(this._safeBind([
-                        item.id,
-                        String(v.warehouse || item.warehouse || ''),
-                        String(v.size || ''),
-                        String(v.color || ''),
-                        String(v.barcode || v.subBarcode || v.code || ''),
-                        parseFloat(v.stock != null ? v.stock : v.qty) || 0,
-                        parseFloat(v.price != null ? v.price : item.price) || 0
-                    ]));
+                    const size = String(v.size || '');
+                    const color = String(v.color || '');
+                    const subBarcode = String(v.barcode || v.subBarcode || v.code || '');
+                    const varPrice = parseFloat(v.price != null ? v.price : item.price) || 0;
+
+                    let whStocks = v.warehouseStocks;
+                    if (typeof whStocks === 'string') {
+                        try { whStocks = JSON.parse(whStocks); } catch (_) { whStocks = null; }
+                    }
+
+                    if (whStocks && typeof whStocks === 'object' && !Array.isArray(whStocks) && Object.keys(whStocks).length > 0) {
+                        for (const [whName, whQty] of Object.entries(whStocks)) {
+                            stmt.run(this._safeBind([
+                                item.id,
+                                String(whName || defaultWh).trim() || defaultWh,
+                                size,
+                                color,
+                                subBarcode,
+                                parseFloat(whQty) || 0,
+                                varPrice
+                            ]));
+                        }
+                    } else {
+                        stmt.run(this._safeBind([
+                            item.id,
+                            String(v.warehouse || defaultWh).trim() || defaultWh,
+                            size,
+                            color,
+                            subBarcode,
+                            parseFloat(v.stock != null ? v.stock : v.qty) || 0,
+                            varPrice
+                        ]));
+                    }
                 }
                 stmt.free();
             } catch (_) { }
@@ -1784,9 +1873,9 @@
         }
 
         /**
-         * 🗑️ حذف ملف الصورة الفعلي من القرص عند مسح الصنف أو إزالة صورته
+         * 🗑️ حذف ملف الصورة الفعلي من القرص عند مسح الصنف (scope='all') أو إزالة الصورة الرئيسية فقط (scope='main')
          */
-        _deleteProductImage(productId) {
+        _deleteProductImage(productId, scope = 'all') {
             if (!productId) return;
             if (this._resolvedImageCache) this._resolvedImageCache.clear();
             const imgDir = this._getProductImageDir();
@@ -1796,7 +1885,17 @@
                 const prefix = `prod_${cleanId}`;
                 const files = this.fs.readdirSync(imgDir);
                 for (const f of files) {
-                    if (f === `${prefix}.jpg` || f === `${prefix}.png` || f === `${prefix}.webp` || f.startsWith(`${prefix}_`)) {
+                    const isMainFile = (
+                        f === `${prefix}.jpg` ||
+                        f === `${prefix}.png` ||
+                        f === `${prefix}.webp` ||
+                        f.startsWith(`${prefix}_main.`)
+                    );
+                    if (scope === 'main') {
+                        if (isMainFile) {
+                            try { this.fs.unlinkSync(this.path.join(imgDir, f)); } catch (_) { }
+                        }
+                    } else if (isMainFile || f.startsWith(`${prefix}_`)) {
                         try { this.fs.unlinkSync(this.path.join(imgDir, f)); } catch (_) { }
                     }
                 }
@@ -1899,8 +1998,8 @@
                 if (!insStmt) {
                     insStmt = this.db.prepare(`
                     INSERT INTO transaction_items 
-                    (tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, raw_json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    (tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, status, raw_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 `);
                 }
 
@@ -1909,13 +2008,14 @@
                 const type = String(item.type || 'sale');
                 const partner = String(item.partner || item.customer || item.client || '');
                 const warehouse = String(item.warehouse || '');
+                const txStatus = String(item.status || '');
 
                 // قائمة الحقول المخزنة كأعمدة صريحة لتجريدها من raw_json (مع الحفاظ على distributedDiscount بالـ raw_json)
                 const itemColKeys = [
                     'id', 'tx_id', 'invoiceId', 'dateISO', 'time', 'type', 'partner',
                     'barcode', 'code', 'productId', 'product', 'productName', 'name', 'size', 'selectedSize',
                     'color', 'selectedColor', 'qty', 'quantity', 'price', 'cost', 'costPrice',
-                    'discount', 'itemDiscount', 'addition', 'extra', 'total', 'profit', 'warehouse'
+                    'discount', 'itemDiscount', 'addition', 'extra', 'total', 'profit', 'warehouse', 'status'
                 ];
 
                 // الحالة 1: السجل يحتوي على مصفوفة أصناف داخلية (items)
@@ -1947,7 +2047,7 @@
                         insStmt.run(this._safeBind([
                             sTxId, sInvoiceId, dateISO, time, type, partner,
                             barcode, pName, size, color, qty, price, cost,
-                            discount, addition, total, profit, warehouse,
+                            discount, addition, total, profit, warehouse, String(line.status || txStatus || ''),
                             lineRawJson
                         ]));
                     }
@@ -1978,7 +2078,7 @@
                     insStmt.run(this._safeBind([
                         sTxId, sInvoiceId, dateISO, time, type, partner,
                         barcode, pName, size, color, qty, price, cost,
-                        discount, addition, total, profit, warehouse,
+                        discount, addition, total, profit, warehouse, txStatus,
                         singleRawJson
                     ]));
                 }
@@ -2307,21 +2407,21 @@
                         'id', 'tx_id', 'invoiceId', 'dateISO', 'time', 'type', 'partner',
                         'barcode', 'code', 'productName', 'product', 'name', 'size', 'selectedSize',
                         'color', 'selectedColor', 'qty', 'quantity', 'price', 'cost', 'costPrice',
-                        'discount', 'itemDiscount', 'addition', 'extra', 'total', 'profit', 'warehouse'
+                        'discount', 'itemDiscount', 'addition', 'extra', 'total', 'profit', 'warehouse', 'status'
                     ]);
-                    const stmt = this.db.prepare(`INSERT OR REPLACE INTO transaction_items (id, tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
+                    const stmt = this.db.prepare(`INSERT OR REPLACE INTO transaction_items (id, tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, status, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
                     stmt.run(this._safeBind([
                         item.id || null, item.tx_id || null, String(item.invoiceId || ''), item.dateISO || '', item.time || '', item.type || '', item.partner || '',
                         String(item.barcode || item.code || ''), String(item.productName || item.product || item.name || ''), String(item.size || item.selectedSize || ''), String(item.color || item.selectedColor || ''),
                         parseFloat(item.qty != null ? item.qty : item.quantity) || 0, parseFloat(item.price) || 0, parseFloat(item.cost != null ? item.cost : item.costPrice) || 0,
                         parseFloat(item.discount != null ? item.discount : item.itemDiscount) || 0, parseFloat(item.addition != null ? item.addition : item.extra) || 0, parseFloat(item.total) || 0,
-                        parseFloat(item.profit) || 0, item.warehouse || '', rawJson
+                        parseFloat(item.profit) || 0, item.warehouse || '', String(item.status || ''), rawJson
                     ]));
                     stmt.free();
                 } else if (tableName === 'accounts') {
-                    const rawJson = this._extractExtraFields(item, ['id', 'name', 'code', 'type', 'mobile', 'balance', 'address']);
-                    const stmt = this.db.prepare(`INSERT OR REPLACE INTO accounts (id, name, code, type, mobile, balance, address, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`);
-                    stmt.run(this._safeBind([item.id, item.name || '', item.code || '', item.type || '', item.mobile || '', parseFloat(item.balance) || 0, item.address || '', rawJson]));
+                    const rawJson = this._extractExtraFields(item, ['id', 'name', 'code', 'type', 'mobile', 'debit', 'credit', 'balance', 'address']);
+                    const stmt = this.db.prepare(`INSERT OR REPLACE INTO accounts (id, name, code, type, mobile, debit, credit, balance, address, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
+                    stmt.run(this._safeBind([item.id, item.name || '', item.code || '', item.type || '', item.mobile || '', parseFloat(item.debit) || 0, parseFloat(item.credit) || 0, parseFloat(item.balance) || 0, item.address || '', rawJson]));
                     stmt.free();
                 } else if (tableName === 'settings') {
                     const rawJson = JSON.stringify(item);
@@ -2435,8 +2535,8 @@
                             delTiStmt = this.db.prepare("DELETE FROM transaction_items WHERE tx_id = ?;");
                             insTiStmt = this.db.prepare(`
                                 INSERT INTO transaction_items 
-                                (tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, raw_json)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                                (tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, status, raw_json)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                             `);
                             const cachedStmts = { delTiStmt, insTiStmt };
 
@@ -2545,7 +2645,7 @@
                                 this._syncTransactionItems(item, cachedStmts);
                             }
                         } else if (tableName === 'transaction_items') {
-                            mainStmt = this.db.prepare(`INSERT OR REPLACE INTO transaction_items (id, tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
+                            mainStmt = this.db.prepare(`INSERT OR REPLACE INTO transaction_items (id, tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, status, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
                             for (const item of items) {
                                 if (!item) continue;
                                 const sTxId = String(item.tx_id != null ? item.tx_id : (item.invoiceId || ''));
@@ -2566,12 +2666,13 @@
                                 const total = Number(item.total != null ? item.total : (qty * price - discount + addition)) || 0;
                                 const profit = Number(item.profit != null ? item.profit : ((price - cost) * qty)) || 0;
                                 const warehouse = String(item.warehouse || '');
+                                const tiStatus = String(item.status || '');
 
                                 let rawJson = this._extractExtraFields(item, [
                                     'id', 'tx_id', 'invoiceId', 'dateISO', 'time', 'type', 'partner',
                                     'barcode', 'code', 'productName', 'product', 'name', 'size', 'selectedSize',
                                     'color', 'selectedColor', 'qty', 'quantity', 'price', 'cost', 'costPrice',
-                                    'discount', 'itemDiscount', 'addition', 'extra', 'total', 'profit', 'warehouse'
+                                    'discount', 'itemDiscount', 'addition', 'extra', 'total', 'profit', 'warehouse', 'status'
                                 ]);
                                 if (typeof rawJson === 'object' && rawJson !== null) {
                                     try { rawJson = JSON.stringify(rawJson); } catch (e) { rawJson = '{}'; }
@@ -2599,15 +2700,16 @@
                                     total,
                                     profit,
                                     warehouse,
+                                    tiStatus,
                                     rawJson
                                 ]));
                             }
                         } else if (tableName === 'accounts') {
-                            mainStmt = this.db.prepare(`INSERT OR REPLACE INTO accounts (id, name, code, type, mobile, balance, address, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`);
+                            mainStmt = this.db.prepare(`INSERT OR REPLACE INTO accounts (id, name, code, type, mobile, debit, credit, balance, address, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
                             for (const item of items) {
                                 if (!item) continue;
-                                const rawJson = this._extractExtraFields(item, ['id', 'name', 'code', 'type', 'mobile', 'balance', 'address']);
-                                mainStmt.run(this._safeBind([item.id, item.name || '', item.code || '', item.type || '', item.mobile || '', parseFloat(item.balance) || 0, item.address || '', rawJson]));
+                                const rawJson = this._extractExtraFields(item, ['id', 'name', 'code', 'type', 'mobile', 'debit', 'credit', 'balance', 'address']);
+                                mainStmt.run(this._safeBind([item.id, item.name || '', item.code || '', item.type || '', item.mobile || '', parseFloat(item.debit) || 0, parseFloat(item.credit) || 0, parseFloat(item.balance) || 0, item.address || '', rawJson]));
                             }
                         } else if (tableName === 'users') {
                             mainStmt = this.db.prepare(`INSERT OR REPLACE INTO users (id, name, pin, role, raw_json) VALUES (?, ?, ?, ?, ?);`);
@@ -4178,7 +4280,11 @@
                     currentUser = null
                 } = filters;
 
-                let conditions = ["(ti.type LIKE '%بيع%' OR ti.type LIKE '%شراء%' OR ti.type LIKE '%مرتجع%' OR ti.type LIKE '%تسوية%' OR ti.type LIKE '%تحويل%')"];
+                let conditions = [
+                    "(ti.type LIKE '%بيع%' OR ti.type LIKE '%شراء%' OR ti.type LIKE '%مرتجع%' OR ti.type LIKE '%تسوية%' OR ti.type LIKE '%تحويل%')",
+                    "(ti.status IS NULL OR LOWER(ti.status) != 'void')",
+                    "(t.status IS NULL OR LOWER(t.status) != 'void')"
+                ];
                 const params = [];
 
                 // استبعاد التحويلات المرفوضة
@@ -4452,20 +4558,34 @@
                     try {
                         let pRow = null;
                         if (this.isNative && this.nativeDb) {
-                            pRow = this.nativeDb.prepare("SELECT stock, warehouseStocks, variants FROM products WHERE name = ? LIMIT 1;").get(pName);
+                            pRow = this.nativeDb.prepare("SELECT stock, raw_json FROM products WHERE name = ? LIMIT 1;").get(pName);
                         } else {
-                            const ps = this.db.prepare("SELECT stock, warehouseStocks, variants FROM products WHERE name = ? LIMIT 1;");
+                            const ps = this.db.prepare("SELECT stock, raw_json FROM products WHERE name = ? LIMIT 1;");
                             ps.bind([pName]);
                             if (ps.step()) pRow = ps.getAsObject();
                             ps.free();
                         }
                         if (pRow) {
                             let pStock = parseFloat(pRow.stock) || 0;
+                            let extra = {};
+                            try {
+                                extra = pRow.raw_json
+                                    ? (typeof pRow.raw_json === 'string' ? JSON.parse(pRow.raw_json) : pRow.raw_json)
+                                    : {};
+                            } catch (e) { extra = {}; }
+
                             let whStocks = {};
-                            try { whStocks = typeof pRow.warehouseStocks === 'string' ? JSON.parse(pRow.warehouseStocks) : (pRow.warehouseStocks || {}); } catch (e) { }
+                            try {
+                                const rawWh = extra && extra.warehouseStocks !== undefined ? extra.warehouseStocks : pRow.warehouseStocks;
+                                whStocks = typeof rawWh === 'string' ? JSON.parse(rawWh) : (rawWh || {});
+                            } catch (e) { }
 
                             let vars = [];
-                            try { vars = typeof pRow.variants === 'string' ? JSON.parse(pRow.variants) : (pRow.variants || []); } catch (e) { }
+                            try {
+                                const rawVars = extra && extra.variants !== undefined ? extra.variants : pRow.variants;
+                                vars = typeof rawVars === 'string' ? JSON.parse(rawVars) : (rawVars || []);
+                                if (!Array.isArray(vars)) vars = [];
+                            } catch (e) { vars = []; }
 
                             if (typeof FashionStockEngine !== 'undefined' && FashionStockEngine.getVariantStock) {
                                 const pObj = {
@@ -5827,8 +5947,9 @@
                                             WHEN type LIKE '%مرتجع بيع%' THEN qty
                                             WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN -qty
                                             WHEN type LIKE '%مرتجع شراء%' THEN -qty
-                                            WHEN type LIKE '%تسوية%' AND type LIKE '%+%' THEN qty
-                                            WHEN type LIKE '%تسوية%' AND type NOT LIKE '%+%' THEN -qty
+                                            WHEN type LIKE '%تسوية%' AND (type LIKE '%-%' OR type LIKE '%عجز%' OR type LIKE '%نقص%') THEN -ABS(qty)
+                                            WHEN type LIKE '%تسوية%' AND type LIKE '%+%' THEN ABS(qty)
+                                            WHEN type LIKE '%تسوية%' THEN qty
                                             ELSE 0
                                         END
                                     ELSE 0
@@ -5842,8 +5963,9 @@
                                             WHEN type LIKE '%مرتجع بيع%' THEN qty
                                             WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN -qty
                                             WHEN type LIKE '%مرتجع شراء%' THEN -qty
-                                            WHEN type LIKE '%تسوية%' AND type LIKE '%+%' THEN qty
-                                            WHEN type LIKE '%تسوية%' AND type NOT LIKE '%+%' THEN -qty
+                                            WHEN type LIKE '%تسوية%' AND (type LIKE '%-%' OR type LIKE '%عجز%' OR type LIKE '%نقص%') THEN -ABS(qty)
+                                            WHEN type LIKE '%تسوية%' AND type LIKE '%+%' THEN ABS(qty)
+                                            WHEN type LIKE '%تسوية%' THEN qty
                                             ELSE 0
                                         END
                                     ELSE 0
@@ -5851,6 +5973,7 @@
                             ), 0) AS globalChange
                         FROM transaction_items
                         WHERE productName IS NOT NULL AND productName != ''
+                          AND (status IS NULL OR LOWER(status) != 'void')
                         GROUP BY productName;
                     `;
                     let rows = [];
@@ -6064,12 +6187,14 @@
                                WHEN type LIKE '%مرتجع بيع%' THEN qty
                                WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN -qty
                                WHEN type LIKE '%مرتجع شراء%' THEN -qty
-                               WHEN type LIKE '%تسوية%' AND type LIKE '%+%' THEN qty
-                               WHEN type LIKE '%تسوية%' AND type NOT LIKE '%+%' THEN -qty
+                               WHEN type LIKE '%تسوية%' AND (type LIKE '%-%' OR type LIKE '%عجز%' OR type LIKE '%نقص%') THEN -ABS(qty)
+                               WHEN type LIKE '%تسوية%' AND type LIKE '%+%' THEN ABS(qty)
+                               WHEN type LIKE '%تسوية%' THEN qty
                                ELSE 0
                            END) as netChange
                     FROM transaction_items
                     WHERE dateISO > ?
+                      AND (status IS NULL OR LOWER(status) != 'void')
                     GROUP BY warehouse, productName;
                 `;
                 let rows = [];
@@ -6486,18 +6611,14 @@
 
                     if (prods.length > 0) {
                         const upProd = this.db.prepare("UPDATE products SET raw_json = ? WHERE id = ?;");
+                        const imgCounter = { migrated: 0 };
                         for (const p of prods) {
-                            if (p.image && typeof p.image === 'string' && p.image.startsWith('data:image')) {
-                                p.image = this._saveProductImage(p.id, p.image);
-                                migratedImages++;
-                            } else if (p.image && typeof p.image === 'string' && p.image.startsWith('file://')) {
-                                const fName = p.image.split('?')[0].split(/[/\\]/).pop();
-                                p.image = 'local_img:' + fName;
-                            }
-                            const raw = this._extractExtraFields(p, ['id', 'name', 'barcode', 'code', 'category', 'unit', 'cost', 'price', 'wholesale', 'stock']);
+                            const cleanProd = this._offloadAllProductMedia(p, false, { deleteMissingMain: false, counter: imgCounter });
+                            const raw = this._extractExtraFields(cleanProd, ['id', 'name', 'barcode', 'code', 'category', 'unit', 'cost', 'price', 'wholesale', 'stock']);
                             upProd.run(this._safeBind([raw, p.id]));
                             cleanedProducts++;
                         }
+                        migratedImages += imgCounter.migrated;
                         upProd.free();
                     }
 
@@ -6532,12 +6653,12 @@
                             'id', 'tx_id', 'invoiceId', 'dateISO', 'time', 'type', 'partner',
                             'barcode', 'code', 'productName', 'product', 'name', 'size', 'selectedSize',
                             'color', 'selectedColor', 'qty', 'quantity', 'price', 'cost', 'costPrice',
-                            'discount', 'itemDiscount', 'addition', 'extra', 'total', 'profit', 'warehouse'
+                            'discount', 'itemDiscount', 'addition', 'extra', 'total', 'profit', 'warehouse', 'status'
                         ];
-                        const upTi = this.db.prepare("UPDATE transaction_items SET raw_json = ? WHERE id = ?;");
+                        const upTi = this.db.prepare("UPDATE transaction_items SET status = ?, raw_json = ? WHERE id = ?;");
                         for (const ti of tis) {
                             const raw = this._extractExtraFields(ti, itemColKeys);
-                            upTi.run(this._safeBind([raw, ti.id]));
+                            upTi.run(this._safeBind([String(ti.status || ''), raw, ti.id]));
                             cleanedItems++;
                         }
                         upTi.free();
@@ -6552,10 +6673,10 @@
                     accStmt.free();
 
                     if (accs.length > 0) {
-                        const upAcc = this.db.prepare("UPDATE accounts SET raw_json = ? WHERE id = ?;");
+                        const upAcc = this.db.prepare("UPDATE accounts SET debit = ?, credit = ?, raw_json = ? WHERE id = ?;");
                         for (const a of accs) {
-                            const raw = this._extractExtraFields(a, ['id', 'name', 'code', 'type', 'mobile', 'balance', 'address']);
-                            upAcc.run(this._safeBind([raw, a.id]));
+                            const raw = this._extractExtraFields(a, ['id', 'name', 'code', 'type', 'mobile', 'debit', 'credit', 'balance', 'address']);
+                            upAcc.run(this._safeBind([parseFloat(a.debit) || 0, parseFloat(a.credit) || 0, raw, a.id]));
                             cleanedAccounts++;
                         }
                         upAcc.free();
@@ -7245,8 +7366,8 @@
                 if (sourceDb.accounts) {
                     const accs = await sourceDb.accounts.toArray();
                     const stmt = this.db.prepare(`
-                        INSERT OR REPLACE INTO accounts (id, name, code, type, mobile, balance, address, raw_json)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                        INSERT OR REPLACE INTO accounts (id, name, code, type, mobile, debit, credit, balance, address, raw_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                     `);
                     accs.forEach(a => {
                         if (!a) return;
@@ -7256,6 +7377,8 @@
                             a.code != null ? String(a.code) : '',
                             a.type != null ? String(a.type) : 'client',
                             a.mobile != null ? String(a.mobile) : '',
+                            parseFloat(a.debit) || 0,
+                            parseFloat(a.credit) || 0,
                             parseFloat(a.balance) || 0,
                             a.address != null ? String(a.address) : '',
                             JSON.stringify(a) || '{}'

@@ -1311,7 +1311,173 @@ ipcMain.handle('save-backup-data', async (_e, payload) => {
     }
 });
 
-// ⚡ نسخ احتياطي فوري ومباشر لملف قاعدة البيانات SQLite مع التفريغ النظيف (VACUUM INTO) والضغط الفائق (zlib level: 6)
+function getProductImagesDir() {
+    return path.join(getBayanDbDir(), 'product_images');
+}
+
+function writeChunkWithDrain(stream, chunk) {
+    return new Promise((resolve, reject) => {
+        if (stream.destroyed) return reject(new Error('Stream destroyed while writing backup'));
+        const onErr = (err) => {
+            stream.removeListener('drain', onDrain);
+            reject(err);
+        };
+        const onDrain = () => {
+            stream.removeListener('error', onErr);
+            resolve();
+        };
+        stream.once('error', onErr);
+        if (stream.write(chunk)) {
+            stream.removeListener('error', onErr);
+            resolve();
+        } else {
+            stream.once('drain', onDrain);
+        }
+    });
+}
+
+async function streamFilePayload(filePath, outStream) {
+    const fd = await fs.promises.open(filePath, 'r');
+    const buf = Buffer.allocUnsafe(65536);
+    try {
+        while (true) {
+            const { bytesRead } = await fd.read(buf, 0, buf.length, null);
+            if (bytesRead <= 0) break;
+            const slice = bytesRead === buf.length ? Buffer.from(buf) : Buffer.from(buf.subarray(0, bytesRead));
+            await writeChunkWithDrain(outStream, slice);
+        }
+    } finally {
+        await fd.close();
+    }
+}
+
+async function writeBundleEntry(outStream, kind, entryName, filePath) {
+    const stat = await fs.promises.stat(filePath);
+    const nameBuf = Buffer.from(String(entryName), 'utf8');
+    const hdr = Buffer.alloc(1 + 2 + nameBuf.length + 8);
+    hdr.writeUInt8(kind, 0);
+    hdr.writeUInt16BE(nameBuf.length, 1);
+    nameBuf.copy(hdr, 3);
+    hdr.writeBigUInt64BE(BigInt(stat.size), 3 + nameBuf.length);
+    await writeChunkWithDrain(outStream, hdr);
+    await streamFilePayload(filePath, outStream);
+}
+
+async function createBayanBundleBak(dbSrcPath, imagesDir, destPath) {
+    const imgEntries = [];
+    if (imagesDir && fs.existsSync(imagesDir)) {
+        const names = await fs.promises.readdir(imagesDir);
+        for (const name of names) {
+            const fullPath = path.join(imagesDir, name);
+            try {
+                const st = await fs.promises.stat(fullPath);
+                if (st.isFile() && st.size > 0) imgEntries.push({ name, fullPath });
+            } catch (_) { }
+        }
+    }
+
+    const writeStream = fs.createWriteStream(destPath);
+    const gzip = zlib.createGzip({ level: 6 });
+    const pipeFinished = new Promise((resolve, reject) => {
+        writeStream.on('finish', resolve);
+        writeStream.on('error', reject);
+        gzip.on('error', reject);
+    });
+    gzip.pipe(writeStream);
+
+    await writeChunkWithDrain(gzip, Buffer.from('BAYANPKG1', 'ascii'));
+    await writeBundleEntry(gzip, 1, 'bayan_pos.db', dbSrcPath);
+    for (const img of imgEntries) {
+        await writeBundleEntry(gzip, 2, img.name, img.fullPath);
+    }
+    await writeChunkWithDrain(gzip, Buffer.from([0]));
+    gzip.end();
+    await pipeFinished;
+    return imgEntries.length;
+}
+
+async function readExactBytes(fd, length, position) {
+    const buf = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+        const { bytesRead } = await fd.read(buf, offset, length - offset, position + offset);
+        if (bytesRead <= 0) throw new Error('نهاية غير متوقعة لملف النسخة الاحتياطية');
+        offset += bytesRead;
+    }
+    return buf;
+}
+
+async function extractBayanBundleBak(rawBundlePath, destDbTempPath, stageImgDir) {
+    const fd = await fs.promises.open(rawBundlePath, 'r');
+    let offset = 9; // بعد ترويسة BAYANPKG1
+    let hasDb = false;
+    let restoredImages = 0;
+    const copyBuf = Buffer.allocUnsafe(65536);
+
+    try {
+        const stat = await fd.stat();
+        while (offset < stat.size) {
+            const kindBuf = await readExactBytes(fd, 1, offset);
+            offset += 1;
+            const kind = kindBuf.readUInt8(0);
+            if (kind === 0) break;
+
+            const nameLenBuf = await readExactBytes(fd, 2, offset);
+            offset += 2;
+            const nameLen = nameLenBuf.readUInt16BE(0);
+            const nameBuf = nameLen > 0 ? await readExactBytes(fd, nameLen, offset) : Buffer.alloc(0);
+            offset += nameLen;
+
+            const sizeBuf = await readExactBytes(fd, 8, offset);
+            offset += 8;
+            const dataLen = Number(sizeBuf.readBigUInt64BE(0));
+            if (!Number.isFinite(dataLen) || dataLen < 0 || offset + dataLen > stat.size) {
+                throw new Error('بيانات النسخة الاحتياطية تالفة أو غير مكتملة');
+            }
+
+            let targetPath = null;
+            if (kind === 1) {
+                targetPath = destDbTempPath;
+                hasDb = true;
+            } else if (kind === 2) {
+                const safeName = path.basename(nameBuf.toString('utf8'));
+                if (safeName && safeName !== '.' && safeName !== '..' && !safeName.includes('/') && !safeName.includes('\\')) {
+                    if (!fs.existsSync(stageImgDir)) await fs.promises.mkdir(stageImgDir, { recursive: true });
+                    targetPath = path.join(stageImgDir, safeName);
+                    restoredImages++;
+                }
+            } else {
+                throw new Error(`نوع عنصر غير معروف داخل النسخة: ${kind}`);
+            }
+
+            if (targetPath) {
+                const outFd = await fs.promises.open(targetPath, 'w');
+                try {
+                    let rem = dataLen;
+                    while (rem > 0) {
+                        const chunkLen = Math.min(copyBuf.length, rem);
+                        const { bytesRead } = await fd.read(copyBuf, 0, chunkLen, offset);
+                        if (bytesRead <= 0) throw new Error('فشل قراءة محتوى النسخة الاحتياطية');
+                        await outFd.write(copyBuf, 0, bytesRead);
+                        offset += bytesRead;
+                        rem -= bytesRead;
+                    }
+                } finally {
+                    await outFd.close();
+                }
+            } else {
+                offset += dataLen;
+            }
+        }
+    } finally {
+        await fd.close();
+    }
+
+    if (!hasDb) throw new Error('النسخة الاحتياطية لا تحتوي على قاعدة بيانات SQLite');
+    return { restoredImages };
+}
+
+// ⚡ نسخ احتياطي فوري ومباشر لملف قاعدة البيانات SQLite + مجلد صور الأصناف (.bayan_pos/product_images) مع الضغط الفائق (zlib level: 6)
 ipcMain.handle('save-sqlite-direct-backup', async (_e, payload) => {
     let tempCleanPath = null;
     try {
@@ -1325,17 +1491,15 @@ ipcMain.handle('save-sqlite-direct-backup', async (_e, payload) => {
         const fileName = `${prefix}${timestamp}.bak`;
         const defaultFilePath = path.join(backupDir, fileName);
 
-        const os = require('os');
         const sqliteOriginalPath = getBayanDbPath();
         const sqliteBakPath = getBayanDbPath() + '.bak';
 
-        // 🧹 1. تطبيق تقنية التفريغ النظيف VACUUM INTO لتقليص الحجم من 184MB إلى ~6MB والتخلص من الـ Freelist والـ WAL فوراً
+        // 🧹 1. تطبيق تقنية التفريغ النظيف VACUUM INTO لتقليص الحجم والتخلص من الـ Freelist والـ WAL فوراً
         let srcToCompress = null;
         if (payload?.cleanDbPath && fs.existsSync(payload.cleanDbPath)) {
             srcToCompress = payload.cleanDbPath;
             tempCleanPath = payload.cleanDbPath;
         } else {
-            // محاولة إنشاء التفريغ النظيف عبر better-sqlite3 في main process إن لم يكن قد تم تمريره
             try {
                 if (fs.existsSync(sqliteOriginalPath)) {
                     tempCleanPath = path.join(os.tmpdir(), `bayan_clean_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.db`);
@@ -1357,7 +1521,6 @@ ipcMain.handle('save-sqlite-direct-backup', async (_e, payload) => {
             }
         }
 
-        // في حال تعذر VACUUM INTO نستخدم الملف الأصلي أو ملف الطوارئ
         if (!srcToCompress || !fs.existsSync(srcToCompress)) {
             if (fs.existsSync(sqliteOriginalPath)) srcToCompress = sqliteOriginalPath;
             else if (fs.existsSync(sqliteBakPath)) srcToCompress = sqliteBakPath;
@@ -1367,24 +1530,9 @@ ipcMain.handle('save-sqlite-direct-backup', async (_e, payload) => {
             return { success: false, error: 'SQLite database file not found or inaccessible' };
         }
 
-        // ⚡ 2. دالة الضغط السريع المتوازن بـ gzip level: 6 (أسرع بـ 5 أضعاف من 9)
-        const compressFile = (src, dest) => {
-            return new Promise((resolve, reject) => {
-                const readStream = fs.createReadStream(src);
-                const writeStream = fs.createWriteStream(dest);
-                const gzip = zlib.createGzip({ level: 6 }); // ضغط متوازن عالي السرعة والجودة لملفات الداتابيز
-                readStream.on('error', reject);
-                gzip.on('error', reject);
-                writeStream.on('error', reject);
-                writeStream.on('finish', resolve);
-                readStream.pipe(gzip).pipe(writeStream);
-            });
-        };
+        // ⚡ 2. حزم قاعدة البيانات + مجلد صور الأصناف (.bayan_pos/product_images) في ملف .bak واحد مضغوط بـ gzip
+        const bundledImagesCount = await createBayanBundleBak(srcToCompress, getProductImagesDir(), defaultFilePath);
 
-        // ضغط الملف وحفظه دائماً في مجلد الأرشيف AppData
-        await compressFile(srcToCompress, defaultFilePath);
-
-        // تنظيف الملف المؤقت الناتج عن VACUUM INTO فوراً بعد اكتمال الضغط
         if (tempCleanPath && fs.existsSync(tempCleanPath)) {
             try { fs.unlinkSync(tempCleanPath); } catch (_) { }
         }
@@ -1392,7 +1540,6 @@ ipcMain.handle('save-sqlite-direct-backup', async (_e, payload) => {
         let userChosenPath = payload?.targetPath || null;
         let finalPath = defaultFilePath;
 
-        // إذا اختار المستخدم مساراً محدداً عبر حوار الحفظ (Save Dialog)
         if (userChosenPath) {
             try {
                 await fs.promises.copyFile(defaultFilePath, userChosenPath);
@@ -1401,7 +1548,6 @@ ipcMain.handle('save-sqlite-direct-backup', async (_e, payload) => {
                 console.warn("[save-sqlite-direct-backup] Copy to user target path warning:", cErr.message);
             }
         } else if (payload?.isManual) {
-            // إذا كان النسخ يدوياً ولم يحدد المستخدم مساراً خاصاً، ننسخ نسخة إضافية إلى سطح المكتب
             try {
                 let desktopDir = '';
                 try { desktopDir = app.getPath('desktop'); } catch (e) { }
@@ -1418,7 +1564,6 @@ ipcMain.handle('save-sqlite-direct-backup', async (_e, payload) => {
             }
         }
 
-        // 📂 3. إبراز الملف للمستخدم في مستكشف الويندوز تلقائياً (Explorer Reveal)
         if (payload?.isManual && finalPath && fs.existsSync(finalPath)) {
             try {
                 shell.showItemInFolder(finalPath);
@@ -1433,6 +1578,7 @@ ipcMain.handle('save-sqlite-direct-backup', async (_e, payload) => {
             filePath: finalPath,
             fileName: path.basename(finalPath),
             backupDir,
+            bundledImagesCount,
             fileSizeBytes: finalStats.size,
             fileSizeFormatted: (finalStats.size / (1024 * 1024)).toFixed(2) + ' MB'
         };
@@ -1445,10 +1591,9 @@ ipcMain.handle('save-sqlite-direct-backup', async (_e, payload) => {
     }
 });
 
-// ⚡ استرجاع فوري ومباشر لملف قاعدة البيانات SQLite (.db / .bak / .sqlite) سواء بمسار القرص أو Buffer مع فك الضغط التلقائي الشفاف
+// ⚡ استرجاع فوري ومباشر لملف قاعدة البيانات SQLite (.db / .bak / .sqlite) + صور الأصناف المدمجة مع فك الضغط التلقائي الشفاف
 ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
     try {
-        const os = require('os');
         const sqliteOriginalPath = getBayanDbPath();
         const dir = path.dirname(sqliteOriginalPath);
         if (!fs.existsSync(dir)) {
@@ -1476,14 +1621,12 @@ ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
             return { success: false, error: 'ملف النسخة الاحتياطية غير موجود على القرص أو تعذر قراءته' };
         }
 
-        // حفظ نسخة طوارئ من الملف الحالي أولاً
         if (fs.existsSync(sqliteOriginalPath)) {
             try {
                 await fs.promises.copyFile(sqliteOriginalPath, sqliteOriginalPath + '.before_restore.bak');
             } catch (bakErr) { }
         }
 
-        // 🛡️ صمام أمان حاسم: انتظار 150ms لتفريغ أقفال الملفات في ويندوز وتنظيف ملفات WAL/SHM بأمان
         await new Promise(resolve => setTimeout(resolve, 150));
         const walPath = sqliteOriginalPath + '-wal';
         const shmPath = sqliteOriginalPath + '-shm';
@@ -1500,7 +1643,11 @@ ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
         await safeUnlink(walPath);
         await safeUnlink(shmPath);
 
+        const rawRestoreTempPath = sqliteOriginalPath + '.raw_tmp_' + Date.now();
         const sqliteTempRestorePath = sqliteOriginalPath + '.restore_tmp_' + Date.now();
+        const stageImgDir = path.join(dir, 'product_images_stage_' + Date.now());
+        let restoredImages = 0;
+
         try {
             if (isBuffer && buf) {
                 const isGzip = buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
@@ -1511,9 +1658,9 @@ ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
                             else resolve(result);
                         });
                     });
-                    await fs.promises.writeFile(sqliteTempRestorePath, decompressed);
+                    await fs.promises.writeFile(rawRestoreTempPath, decompressed);
                 } else {
-                    await fs.promises.writeFile(sqliteTempRestorePath, buf);
+                    await fs.promises.writeFile(rawRestoreTempPath, buf);
                 }
             } else if (srcFilePath) {
                 let isGzip = false;
@@ -1534,7 +1681,7 @@ ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
                 if (isGzip) {
                     await new Promise((resolve, reject) => {
                         const readStream = fs.createReadStream(srcFilePath);
-                        const writeStream = fs.createWriteStream(sqliteTempRestorePath);
+                        const writeStream = fs.createWriteStream(rawRestoreTempPath);
                         const gunzip = zlib.createGunzip();
                         readStream.on('error', reject);
                         gunzip.on('error', reject);
@@ -1543,8 +1690,28 @@ ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
                         readStream.pipe(gunzip).pipe(writeStream);
                     });
                 } else {
-                    await fs.promises.copyFile(srcFilePath, sqliteTempRestorePath);
+                    await fs.promises.copyFile(srcFilePath, rawRestoreTempPath);
                 }
+            }
+
+            // التمييز التلقائي بين صيغة الحزمة BAYANPKG1 وصيغة SQLite المفردة القديمة
+            let rawHeader = '';
+            let rawFd = null;
+            try {
+                rawFd = await fs.promises.open(rawRestoreTempPath, 'r');
+                const hBuf = Buffer.alloc(16);
+                const { bytesRead } = await rawFd.read(hBuf, 0, 16, 0);
+                rawHeader = hBuf.toString('utf8', 0, bytesRead);
+            } finally {
+                if (rawFd) await rawFd.close();
+            }
+
+            if (rawHeader.startsWith('BAYANPKG1')) {
+                const pkgInfo = await extractBayanBundleBak(rawRestoreTempPath, sqliteTempRestorePath, stageImgDir);
+                restoredImages = pkgInfo.restoredImages || 0;
+                await safeUnlink(rawRestoreTempPath);
+            } else {
+                await fs.promises.rename(rawRestoreTempPath, sqliteTempRestorePath);
             }
 
             // 🛡️ التحقق الصارم من سلامة ترويسة SQLite format 3 قبل استبدال القاعدة الأصلية
@@ -1559,19 +1726,39 @@ ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
                 if (checkFd) await checkFd.close();
             }
             if (!validMagic) {
-                await safeUnlink(sqliteTempRestorePath);
                 throw new Error('الملف المختار ليس قاعدة بيانات SQLite سليمة (تم إلغاء الاستعادة وحماية بياناتك الحالية).');
             }
 
-            // استبدال ذري آمن بعد التأكد 100% من سلامة الملف
             await fs.promises.rename(sqliteTempRestorePath, sqliteOriginalPath);
-            console.log("⚡ [Direct SQLite Restore] تم التحقق واستعادة قاعدة البيانات ذرّياً بنجاح!");
+
+            // استعادة صور الأصناف المدمجة إلى .bayan_pos/product_images بأمان بعد نجاح التحقق من القاعدة
+            if (fs.existsSync(stageImgDir)) {
+                const liveImgDir = getProductImagesDir();
+                if (!fs.existsSync(liveImgDir)) {
+                    await fs.promises.mkdir(liveImgDir, { recursive: true });
+                }
+                const stagedFiles = await fs.promises.readdir(stageImgDir);
+                for (const sf of stagedFiles) {
+                    const srcImg = path.join(stageImgDir, sf);
+                    const dstImg = path.join(liveImgDir, sf);
+                    try {
+                        await fs.promises.copyFile(srcImg, dstImg);
+                    } catch (_) { }
+                }
+                await fs.promises.rm(stageImgDir, { recursive: true, force: true });
+            }
+
+            console.log(`⚡ [Direct SQLite Restore] تم استعادة قاعدة البيانات ذرّياً بنجاح! (صور الأصناف المستعادة: ${restoredImages})`);
         } catch (restoreStepErr) {
+            await safeUnlink(rawRestoreTempPath);
             await safeUnlink(sqliteTempRestorePath);
+            if (fs.existsSync(stageImgDir)) {
+                try { await fs.promises.rm(stageImgDir, { recursive: true, force: true }); } catch (_) { }
+            }
             throw restoreStepErr;
         }
 
-        return { success: true };
+        return { success: true, restoredImages };
     } catch (err) {
         console.error("restore-sqlite-direct-backup error:", err);
         return { success: false, error: err.message };
@@ -1809,6 +1996,17 @@ async function createPreUpdateDualBackup() {
             fs.mkdirSync(sysBackupDir, { recursive: true });
         }
 
+        const imagesDir = getProductImagesDir();
+        const copyProductImagesSafe = (destBase) => {
+            try {
+                if (fs.existsSync(imagesDir)) {
+                    fs.cpSync(imagesDir, path.join(destBase, 'product_images'), { recursive: true });
+                }
+            } catch (imgErr) {
+                console.warn('[Pre-Update Shield] product_images copy notice:', imgErr.message);
+            }
+        };
+
         // د) توليد اسم الملف بالطابع الزمني الدقيق
         const fileName = `نسخة_أمان_قبل_تحديث_${new Date().toISOString().slice(0, 10)}_${Date.now()}.db`;
         const desktopPath = path.join(desktopDir, fileName);
@@ -1817,6 +2015,8 @@ async function createPreUpdateDualBackup() {
         // هـ) نسخ قاعدة البيانات متزامناً إلى المسارين (سطح المكتب + مجلد النظام)
         fs.copyFileSync(dbPath, desktopPath);
         fs.copyFileSync(dbPath, sysPath);
+        copyProductImagesSafe(desktopDir);
+        copyProductImagesSafe(sysBackupDir);
 
         // نسخ ملفات wal و shm المرافقة إن وُجدت لضمان تكامل قاعدة البيانات 100%
         const walPath = dbPath + '-wal';
