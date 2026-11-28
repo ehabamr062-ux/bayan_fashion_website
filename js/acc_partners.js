@@ -1781,15 +1781,15 @@ async function generateAccountStatement(accountId) {
                     <tr style="background-color: #f1f5f9; font-weight:bold; border-bottom: 2px solid #cbd5e1;">
                         <td>${fromDate}</td>
                         <td>-</td>
-                        <td>-</td>
                         <td style="font-weight:900; color:#334155;">رصيد سابق (حتى ${fromDate})</td>
                         <td>-</td>
                         <td>-</td>
                         <td>-</td>
                         <td>-</td>
                         <td>-</td>
-                        <td style="font-weight:900; color:${runningBalance >= 0 ? '#c0392b' : 'var(--main-green)'};">${runningBalance.toFixed(2)}</td>
                         <td>-</td>
+                        <td>-</td>
+                        <td style="font-weight:900; color:${runningBalance >= 0 ? '#c0392b' : 'var(--main-green)'};">${runningBalance.toFixed(2)}</td>
                         <td>-</td>
                         <td>-</td>
                     </tr>`;
@@ -1802,15 +1802,15 @@ async function generateAccountStatement(accountId) {
                     <tr style="background-color: #fff3cd; font-weight:bold; border-bottom: 2px solid #fde047;">
                         <td>${acc.balanceDate || '-'}</td>
                         <td>-</td>
-                        <td>-</td>
                         <td style="font-weight:900; color:#854d0e;">رصيد افتتاحي (بداية المدة)</td>
+                        <td>-</td>
+                        <td>-</td>
                         <td>-</td>
                         <td>-</td>
                         <td>-</td>
                         <td style="color:#c0392b; font-weight:bold;">${openDebit > 0 ? openDebit.toFixed(2) : '-'}</td>
                         <td style="color:var(--main-green); font-weight:bold;">${openCredit > 0 ? openCredit.toFixed(2) : '-'}</td>
                         <td style="font-weight:900; color:${runningBalance >= 0 ? '#c0392b' : 'var(--main-green)'};">${runningBalance.toFixed(2)}</td>
-                        <td>-</td>
                         <td>-</td>
                         <td>-</td>
                     </tr>`;
@@ -1915,16 +1915,16 @@ async function generateAccountStatement(accountId) {
                         <tr data-trans-id="${t.invoiceId || ''}" data-type="${t.type}" data-total="${t.total}" onclick="loadStatementDetails('${t.invoiceId || ''}', '${t.type}', this)">
                             <td>${t.dateISO || '-'}</td>
                             <td>${t.timeISO || '-'}</td>
-                            <td style="color:#64748b; font-size:0.85rem;">${t.editDate || '-'}</td>
                             <td>${t.type}</td>
+                            <td>${t.invoiceId || '-'}</td>
+                            <td>${t.method || 'نقدي'}</td>
                             <td style="color:#0f172a; font-weight:900;">${invTotalCell}</td>
                             <td style="color:#059669; font-weight:800;">${invPaidCell}</td>
                             <td style="color:${invRemColor}; font-weight:800;">${invRemCell}</td>
                             <td style="color:#c0392b; font-weight:bold;">${debit > 0 ? debit.toFixed(2) : '-'}</td>
                             <td style="color:var(--main-green); font-weight:bold;">${credit > 0 ? credit.toFixed(2) : '-'}</td>
                             <td style="font-weight:bold; background:rgba(0,0,0,0.02); color:${rowDisplayBalance >= 0 ? '#c0392b' : 'var(--main-green)'};">${rowDisplayBalance.toFixed(2)}</td>
-                            <td>${t.invoiceId || '-'}</td>
-                            <td>${t.method || 'نقدي'}</td>
+                            <td style="color:#64748b; font-size:0.85rem;">${t.editDate || '-'}</td>
                             <td>${t.warehouse || (window.currentUser ? window.currentUser.warehouseName : 'المخزن الرئيسي')}</td>
                         </tr>
                     `;
@@ -1942,7 +1942,7 @@ async function generateAccountStatement(accountId) {
             footEl.innerHTML = `
                     <!-- 1. سطر حركات الفترة المعروضة فقط -->
                     <tr style="background: #f8fafc; font-weight: 800; border-top: 2px solid #cbd5e1; border-bottom: 1px dashed #cbd5e1; font-size: 0.88rem;">
-                        <td colspan="4" style="text-align: right; color: #475569; padding: 7px 12px;">
+                        <td colspan="5" style="text-align: right; color: #475569; padding: 7px 12px;">
                             📊 حركات الفترة المعروضة:
                         </td>
                         <td style="color:#0f172a; font-weight:900; text-align: center;">${periodInvTotal > 0 ? periodInvTotal.toFixed(2) : '0.00'}</td>
@@ -1953,13 +1953,13 @@ async function generateAccountStatement(accountId) {
                         <td style="font-weight:800; text-align: center; color: ${netPeriod >= 0 ? '#c0392b' : 'var(--main-green)'};">
                             ${netPeriod.toFixed(2)}
                         </td>
-                        <td colspan="3" style="color: #64748b; font-size: 0.8rem; text-align: center;">
+                        <td colspan="2" style="color: #64748b; font-size: 0.8rem; text-align: center;">
                             صافي حركات الفترة: <b>${Math.abs(netPeriod).toFixed(2)} ${netPeriod >= 0 ? 'مدين (عليه)' : 'دائن (له)'}</b>
                         </td>
                     </tr>
                     <!-- 2. سطر الرصيد النهائي الشامل (شاملاً الرصيد السابق) -->
                     <tr style="background: #e2e8f0; font-weight: 900; border-bottom: 2.5px solid #0f172a; font-size: 0.95rem;">
-                        <td colspan="4" style="text-align: right; color: #0f172a; padding: 9px 12px; font-weight: 900;">
+                        <td colspan="5" style="text-align: right; color: #0f172a; padding: 9px 12px; font-weight: 900;">
                             🏁 الرصيد الختامي الإجمالي (شاملاً الرصيد السابق):
                         </td>
                         <td style="text-align: center; color: #64748b;">-</td>
@@ -1970,7 +1970,7 @@ async function generateAccountStatement(accountId) {
                         <td style="font-weight:900; text-align: center; font-size: 1.05rem; background: #ffffff; color: ${finalBalance >= 0 ? '#b91c1c' : '#047857'}; border-left: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1;">
                             ${Math.abs(finalBalance).toFixed(2)}
                         </td>
-                        <td colspan="3" style="color: #0f172a; font-size: 0.9rem; text-align: center; font-weight: 900;">
+                        <td colspan="2" style="color: #0f172a; font-size: 0.9rem; text-align: center; font-weight: 900;">
                             الرصيد النهائي: <span style="color: ${finalBalance >= 0 ? '#b91c1c' : '#047857'};">${Math.abs(finalBalance).toFixed(2)} ${finalBalance >= 0 ? 'مدين (عليه)' : 'دائن (له)'}</span>
                         </td>
                     </tr>

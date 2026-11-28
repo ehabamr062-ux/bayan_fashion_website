@@ -53,7 +53,7 @@ body,
 }
 
 .stmt-table-wrapper {
-    overflow-x: hidden !important;
+    overflow-x: auto !important;
     overflow-y: auto !important;
     max-width: 100%;
     scrollbar-gutter: stable;
@@ -491,7 +491,6 @@ body.dark-mode .section-view::-webkit-scrollbar-corner {
 #invoices-section .table-container,
 #analysis-section .table-container,
 #daily-report-section .table-container,
-#statement-section .stmt-table-wrapper,
 #barcode-print-section .bp-table-container {
     width: 100% !important;
     max-width: 100% !important;
@@ -500,7 +499,7 @@ body.dark-mode .section-view::-webkit-scrollbar-corner {
     box-sizing: border-box !important;
 }
 
-/* 3. إخفاء وإلغاء شريط التمرير الأفقي تماماً في كافة محركات العرض */
+/* 3. إخفاء وإلغاء شريط التمرير الأفقي في الجداول المحددة (مع السماح به في كشف الحساب) */
 #purchase-section .table-container::-webkit-scrollbar:horizontal,
 #purchase-section .table-container::-webkit-scrollbar-horizontal,
 #warehouse-report-section .table-container::-webkit-scrollbar:horizontal,
@@ -513,8 +512,6 @@ body.dark-mode .section-view::-webkit-scrollbar-corner {
 #analysis-section .table-container::-webkit-scrollbar-horizontal,
 #daily-report-section .table-container::-webkit-scrollbar:horizontal,
 #daily-report-section .table-container::-webkit-scrollbar-horizontal,
-#statement-section .stmt-table-wrapper::-webkit-scrollbar:horizontal,
-#statement-section .stmt-table-wrapper::-webkit-scrollbar-horizontal,
 #barcode-print-section .bp-table-container::-webkit-scrollbar:horizontal,
 #barcode-print-section .bp-table-container::-webkit-scrollbar-horizontal,
 #barcode-print-section::-webkit-scrollbar:horizontal,
@@ -535,14 +532,54 @@ body.dark-mode .section-view::-webkit-scrollbar-corner {
 #invoices-section #invoicesMainTable,
 #analysis-section table,
 #daily-report-section table,
-#statement-section table,
-#statement-section .stmt-table,
 #barcode-print-section table,
 #barcode-print-section .bp-queue-table {
     width: 100% !important;
     max-width: 100% !important;
     table-layout: auto !important;
     box-sizing: border-box !important;
+}
+
+/* شريط تمرير أفقي رفيع وأنيق لجداول كشف الحساب لعرض جميع الأعمدة بالكامل */
+#statement-section .stmt-table-wrapper {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: auto !important;
+    overflow-y: auto !important;
+    scrollbar-width: thin !important;
+    scrollbar-color: rgba(100, 116, 139, 0.55) rgba(241, 245, 249, 0.7) !important;
+}
+
+#statement-section .stmt-table-wrapper::-webkit-scrollbar {
+    width: 7px !important;
+    height: 7px !important;
+}
+
+#statement-section .stmt-table-wrapper::-webkit-scrollbar-track {
+    background: rgba(241, 245, 249, 0.85) !important;
+    border-radius: 999px !important;
+}
+
+#statement-section .stmt-table-wrapper::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, 0.55) !important;
+    border-radius: 999px !important;
+}
+
+#statement-section .stmt-table-wrapper::-webkit-scrollbar-thumb:hover {
+    background: rgba(37, 99, 235, 0.8) !important;
+}
+
+#statement-section .stmt-table {
+    width: 100% !important;
+    min-width: max-content !important;
+    max-width: none !important;
+    table-layout: auto !important;
+    box-sizing: border-box !important;
+}
+
+#statement-section .stmt-table th,
+#statement-section .stmt-table td {
+    white-space: nowrap !important;
 }
 
 /* تنعيم حواف وهوامش خلايا الجداول لمنع التمدد الأفقي على اللابتوب */
