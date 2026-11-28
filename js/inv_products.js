@@ -686,6 +686,38 @@ async function saveNewItem(mode = 'save') {
     } finally {
         window._quickAddTargetSection = null;
     }
+    if (mode === 'silent' || mode === 'new' || mode === 'duplicate') {
+        window._productModalSnapshot = (typeof _captureProductModalSnapshot === 'function') ? _captureProductModalSnapshot() : null;
+    }
+    return true;
+}
+
+function _captureProductModalSnapshot() {
+    const val = (id) => {
+        const el = document.getElementById(id);
+        if (!el) return '';
+        return el.type === 'checkbox' ? (el.checked ? '1' : '0') : String(el.value ?? '');
+    };
+    const varRows = Array.from(document.getElementById('productVariantsTableBody')?.rows || []).map(r => [
+        r.querySelector('.var-size-input')?.value || '',
+        r.querySelector('.var-color-input')?.value || '',
+        r.querySelector('.var-barcode-input')?.value || '',
+        r.querySelector('.var-stock-input')?.value || '',
+        r.querySelector('.var-price-input')?.value || '',
+        r.querySelector('.var-wholesale-input')?.value || '',
+        r.querySelector('.var-cost-input')?.value || ''
+    ].join('|')).join(';');
+    const unitRows = Array.from(document.getElementById('productUnitsTableBody')?.rows || []).map(r =>
+        Array.from(r.querySelectorAll('input, select')).map(i => i.type === 'checkbox' ? (i.checked ? '1' : '0') : (i.value || '')).join('|')
+    ).join(';');
+    return JSON.stringify([
+        val('newItemName'), val('newItemPrice'), val('newItemWholesale'), val('newItemCost'),
+        val('newItemMinPrice'), val('newItemDiscount'), val('newItemCode'), val('newItemBarcode'),
+        val('newItemScalePlu'), val('newItemCategory'), val('newItemBrand'), val('newItemSupplier'),
+        val('newItemShelf'), val('newItemStock'), val('newItemMinStock'), val('newItemExpiry'),
+        val('newItemNotes'), val('newItemShowInStore'), val('isQuickItem'),
+        varRows, unitRows
+    ]);
 }
 
 async function autoSaveCurrentProductSilent() {
@@ -700,19 +732,20 @@ async function autoSaveCurrentProductSilent() {
         return false;
     }
 
-    const price = parseFloat(document.getElementById('newItemPrice').value) || 0;
-    const cost = parseFloat(document.getElementById('newItemCost').value) || 0;
+    const price = parseFloat(document.getElementById('newItemPrice')?.value) || 0;
+    const cost = parseFloat(document.getElementById('newItemCost')?.value) || 0;
 
     if (price > 0 && cost > 0 && price < cost) {
-        showToast("⚠️ تنبيه: سعر البيع أقل من التكلفة للصنف الحالي", "warning");
+        showToast("❌ تعذر الحفظ التلقائي: سعر البيع أقل من التكلفة!", "error");
+        return false;
     }
 
     try {
-        await saveNewItem('silent');
-        return true;
+        const res = await saveNewItem('silent');
+        return res !== false;
     } catch (err) {
         console.error("Auto save error:", err);
-        return true;
+        return false;
     }
 }
 
@@ -721,55 +754,73 @@ async function navigateProduct(direction) {
         showToast("ℹ️ لا يوجد أصناف مسجلة في المخزن حتى الآن", "info");
         return;
     }
+    if (window._isNavigatingProduct) return;
+    window._isNavigatingProduct = true;
 
-    let curIdx = -1;
+    try {
+        let curIdx = -1;
 
-    // 1. البحث الدقيق بحسب ID الصنف أو كود النظام
-    if (typeof currentEditingProductId !== 'undefined' && currentEditingProductId !== null && currentEditingProductId !== '') {
-        const idStr = String(currentEditingProductId).trim();
-        curIdx = productsDB.findIndex(p => p && (
-            String(p.id).trim() === idStr ||
-            String(p.sysCode || '').trim() === idStr ||
-            String(p.code || '').trim() === idStr ||
-            String(p.barcode || '').trim() === idStr
-        ));
-    }
-
-    // 2. مطابقة احتياطية بحسب قيم الحقول بالواجهة عند تعذر الوصول بـ ID
-    if (curIdx === -1) {
-        const sysInp = document.getElementById('newItemSysCode')?.value?.trim();
-        const nameInp = document.getElementById('newItemName')?.value?.trim();
-        const barInp = document.getElementById('newItemBarcode')?.value?.trim();
-
-        if (sysInp || nameInp || barInp) {
+        // 1. البحث الدقيق بحسب ID الصنف أو كود النظام قبل الحفظ لتثبيت الترتيب
+        if (typeof currentEditingProductId !== 'undefined' && currentEditingProductId !== null && currentEditingProductId !== '') {
+            const idStr = String(currentEditingProductId).trim();
             curIdx = productsDB.findIndex(p => p && (
-                (sysInp && String(p.sysCode || '').trim() === sysInp) ||
-                (nameInp && p.name && p.name.trim() === nameInp) ||
-                (barInp && String(p.barcode || '').trim() === barInp)
+                String(p.id).trim() === idStr ||
+                String(p.sysCode || '').trim() === idStr ||
+                String(p.code || '').trim() === idStr ||
+                String(p.barcode || '').trim() === idStr
             ));
         }
-    }
 
-    // 3. التنقل بالتتابع الدقيق صنفاً تلو الآخر
-    if (curIdx === -1) {
-        curIdx = (direction > 0) ? -1 : productsDB.length;
-    }
+        // 2. حفظ تلقائي صامت للصنف الحالي إذا تم تعديل أي من بياناته أو أسعاره قبل الانتقال
+        const isDirty = (typeof window._productModalSnapshot !== 'string') || (_captureProductModalSnapshot() !== window._productModalSnapshot);
+        if (isDirty) {
+            const savedOk = await autoSaveCurrentProductSilent();
+            if (!savedOk) return;
 
-    let targetIdx = curIdx + direction;
+            if (curIdx === -1 && typeof currentEditingProductId !== 'undefined' && currentEditingProductId !== null && currentEditingProductId !== '') {
+                const idStr = String(currentEditingProductId).trim();
+                curIdx = productsDB.findIndex(p => p && (String(p.id).trim() === idStr || String(p.sysCode || '').trim() === idStr));
+            }
+        }
 
-    if (targetIdx < 0) {
-        targetIdx = 0;
-        showToast("ℹ️ هذا هو أول صنف في السجل (الصنف 1)", "info");
-    } else if (targetIdx >= productsDB.length) {
-        targetIdx = productsDB.length - 1;
-        showToast(`ℹ️ هذا هو آخر صنف في السجل (الصنف ${productsDB.length})`, "info");
-    }
+        // 3. مطابقة احتياطية بحسب قيم الحقول بالواجهة عند تعذر الوصول بـ ID
+        if (curIdx === -1) {
+            const sysInp = document.getElementById('newItemSysCode')?.value?.trim();
+            const nameInp = document.getElementById('newItemName')?.value?.trim();
+            const barInp = document.getElementById('newItemBarcode')?.value?.trim();
 
-    const targetProduct = productsDB[targetIdx];
-    if (targetProduct) {
-        window.currentEditingProductId = targetProduct.id;
-        fillProductModal(targetProduct);
-        updateProductNavCounter();
+            if (sysInp || nameInp || barInp) {
+                curIdx = productsDB.findIndex(p => p && (
+                    (sysInp && String(p.sysCode || '').trim() === sysInp) ||
+                    (nameInp && p.name && p.name.trim() === nameInp) ||
+                    (barInp && String(p.barcode || '').trim() === barInp)
+                ));
+            }
+        }
+
+        // 4. التنقل بالتتابع الدقيق صنفاً تلو الآخر
+        if (curIdx === -1) {
+            curIdx = (direction > 0) ? -1 : productsDB.length;
+        }
+
+        let targetIdx = curIdx + direction;
+
+        if (targetIdx < 0) {
+            targetIdx = 0;
+            showToast("ℹ️ هذا هو أول صنف في السجل (الصنف 1)", "info");
+        } else if (targetIdx >= productsDB.length) {
+            targetIdx = productsDB.length - 1;
+            showToast(`ℹ️ هذا هو آخر صنف في السجل (الصنف ${productsDB.length})`, "info");
+        }
+
+        const targetProduct = productsDB[targetIdx];
+        if (targetProduct) {
+            window.currentEditingProductId = targetProduct.id;
+            fillProductModal(targetProduct);
+            updateProductNavCounter();
+        }
+    } finally {
+        window._isNavigatingProduct = false;
     }
 }
 
@@ -992,6 +1043,7 @@ function fillProductModal(p) {
     if (typeof renderProductWarehouseStocksTable === 'function') renderProductWarehouseStocksTable(p);
     updateProductNavCounter();
     if (typeof window.updateVariantPriceSyncUI === 'function') window.updateVariantPriceSyncUI();
+    window._productModalSnapshot = (typeof _captureProductModalSnapshot === 'function') ? _captureProductModalSnapshot() : null;
 }
 
 // عرض توزيع الرصيد على المخازن والفروع المسجلة

@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 
 <head>
@@ -4782,15 +4782,18 @@
 
                 <hr style="border: 0; border-top: 1px dashed rgba(255,255,255,0.15); width: 100%; margin: 8px 0;">
 
-                <div style="display: flex; gap: 8px;">
+                <div style="display: flex; flex-direction: column; gap: 8px; width: 100%;">
                     <button class="v-btn btn-inv-excel" onclick="document.getElementById('excelImportInput').click()"
-                        style="flex: 1.2; height: 44px; background: rgba(5,150,105,0.25); border: 1px solid #10b981; color: #34d399; border-radius: 9px; font-weight: 800; cursor: pointer;">
-                        <span>📥 استيراد</span>
+                        style="width: 100%; height: 44px; background: rgba(5,150,105,0.25); border: 1.5px solid #10b981; color: #34d399; border-radius: 10px; font-weight: 800; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;"
+                        title="استرداد وتحديث الأصناف من ملف Excel">
+                        <span style="font-size: 1.1rem;">📥</span>
+                        <span>استرداد الأصناف</span>
                     </button>
                     <button class="v-btn btn-inv-template" onclick="downloadProductTemplate()"
-                        style="flex: 0.8; height: 44px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; border-radius: 9px; font-weight: 800; cursor: pointer;"
-                        title="تحميل نموذج الإدخل">
-                        <span>📄 نموذج</span>
+                        style="width: 100%; height: 44px; background: rgba(59,130,246,0.18); border: 1.5px solid rgba(96,165,250,0.45); color: #93c5fd; border-radius: 10px; font-weight: 800; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;"
+                        title="تصدير جميع الأصناف إلى ملف Excel">
+                        <span style="font-size: 1.1rem;">📤</span>
+                        <span>تصدير الأصناف</span>
                     </button>
                 </div>
                 <input type="file" id="excelImportInput" accept=".xlsx, .xls, .csv" style="display:none;"

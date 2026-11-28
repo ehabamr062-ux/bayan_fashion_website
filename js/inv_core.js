@@ -2139,15 +2139,24 @@ window.exportWarehouseReportToExcel = exportWarehouseReportToExcel;
 
 function downloadProductTemplate() {
     const XLSXLib = (typeof getXLSXLibrary === 'function' ? getXLSXLibrary() : (typeof XLSX !== 'undefined' ? XLSX : null));
+    const activeWH = (typeof currentUser !== 'undefined' && currentUser && currentUser.warehouseName)
+        ? currentUser.warehouseName.trim()
+        : 'المخزن الرئيسي';
 
     const data = [
         ["كود الصنف", "كود داخلي", "اسم الصنف (الموديل)", "المقاس", "اللون", "باركود المقاس/القطعة", "سعر البيع", "سعر الجملة", "سعر الشراء", "الكمية", "الوحدة", "المكان/الرف", "الفئة/القسم", "حد الطلب"]
     ];
 
-    if (productsDB.length > 0) {
+    let exportedCount = 0;
+    if (Array.isArray(productsDB) && productsDB.length > 0) {
         productsDB.forEach(p => {
+            if (!p || p.isDeleted) return;
+            exportedCount++;
             if (p.variants && Array.isArray(p.variants) && p.variants.length > 0) {
                 p.variants.forEach(v => {
+                    const whQty = (v.warehouseStocks && v.warehouseStocks[activeWH] !== undefined)
+                        ? (parseFloat(v.warehouseStocks[activeWH]) || 0)
+                        : (v.stock !== undefined ? (parseFloat(v.stock) || 0) : 0);
                     data.push([
                         p.sysCode || p.id || "",
                         p.code || "",
@@ -2158,7 +2167,7 @@ function downloadProductTemplate() {
                         v.price !== undefined ? v.price : (p.price || 0),
                         v.wholesale !== undefined ? v.wholesale : (p.wholesale || 0),
                         v.cost !== undefined ? v.cost : (p.cost || 0),
-                        v.stock !== undefined ? v.stock : 0,
+                        whQty,
                         p.unit || "قطعة",
                         p.shelf || "",
                         p.category || "عام",
@@ -2166,6 +2175,9 @@ function downloadProductTemplate() {
                     ]);
                 });
             } else {
+                const whQty = (p.warehouseStocks && p.warehouseStocks[activeWH] !== undefined)
+                    ? (parseFloat(p.warehouseStocks[activeWH]) || 0)
+                    : (parseFloat(p.stock) || 0);
                 data.push([
                     p.sysCode || p.id || "",
                     p.code || "",
@@ -2176,7 +2188,7 @@ function downloadProductTemplate() {
                     p.price || 0,
                     p.wholesale || 0,
                     p.cost || 0,
-                    p.stock || 0,
+                    whQty,
                     p.unit || "قطعة",
                     p.shelf || "",
                     p.category || "عام",
@@ -2211,20 +2223,27 @@ function downloadProductTemplate() {
             { wch: 15 }, // الفئة
             { wch: 10 }  // حد الطلب
         ];
-        XLSXLib.writeFile(wb, "نموذج_أصناف_ومقاسات_بيان_فاشون.xlsx");
-        if (typeof showToast === 'function') showToast("✅ تم استخراج نموذج فاشون بنجاح", "success");
+        XLSXLib.writeFile(wb, "تصدير_الأصناف_بيان_فاشون.xlsx");
+        if (typeof showToast === 'function') {
+            showToast(exportedCount > 0 ? `✅ تم تصدير ${exportedCount} صنف إلى Excel بنجاح` : "✅ تم تصدير نموذج الأصناف بنجاح", "success");
+        }
     } else if (typeof downloadAOAAsExcelCSV === 'function') {
-        downloadAOAAsExcelCSV(data, "نموذج_أصناف_ومقاسات_بيان_فاشون");
+        downloadAOAAsExcelCSV(data, "تصدير_الأصناف_بيان_فاشون");
     }
 }
 
 async function importProductsFromExcel(event) {
-    const file = event.target.files[0];
+    const inputEl = event && event.target ? event.target : null;
+    const file = inputEl && inputEl.files ? inputEl.files[0] : null;
     if (!file) return;
 
     if (typeof showToast === 'function') showToast("🔄 جاري تحليل ملف الإكسيل...", "info");
 
     const reader = new FileReader();
+    reader.onerror = () => {
+        if (inputEl) inputEl.value = "";
+        alert("❌ تعذر قراءة الملف المختار. يرجى التأكد من عدم فتحه في برنامج آخر.");
+    };
     reader.onload = async (e) => {
         try {
             const XLSXLib = (typeof getXLSXLibrary === 'function' ? getXLSXLibrary() : (typeof XLSX !== 'undefined' ? XLSX : null));
@@ -2268,8 +2287,33 @@ async function importProductsFromExcel(event) {
             if (nameIdx === -1) throw new Error("لم نتمكن من العثور على عمود 'اسم الصنف' في الملف!");
 
             const activeWH = (typeof currentUser !== 'undefined' && currentUser && currentUser.warehouseName)
-                ? currentUser.warehouseName
+                ? currentUser.warehouseName.trim()
                 : 'المخزن الرئيسي';
+
+            const parseOptionalNum = (cellVal) => {
+                if (cellVal === undefined || cellVal === null) return null;
+                const s = String(cellVal).trim();
+                if (!s) return null;
+                const n = parseFloat(s.replace(/,/g, ''));
+                return Number.isFinite(n) ? n : null;
+            };
+
+            // فهارس بحث O(1) لضمان سرعة وأمان استيراد 500–2000+ صنف بدون تداخل أو تكرار
+            const bySysCode = new Map();
+            const byIntCode = new Map();
+            const byBarcode = new Map();
+            const byName = new Map();
+            let maxNumericId = Date.now();
+            productsDB.forEach(p => {
+                if (!p) return;
+                const numId = Number(p.id);
+                if (Number.isFinite(numId) && numId >= maxNumericId) maxNumericId = numId + 1;
+                if (p.sysCode) bySysCode.set(String(p.sysCode).trim(), p);
+                if (p.id != null) bySysCode.set(String(p.id).trim(), p);
+                if (p.code) byIntCode.set(String(p.code).trim().toLowerCase(), p);
+                if (p.barcode) byBarcode.set(String(p.barcode).trim(), p);
+                if (p.name) byName.set(String(p.name).trim().toLowerCase(), p);
+            });
 
             const rows = jsonData.slice(1);
             let added = 0;
@@ -2277,11 +2321,16 @@ async function importProductsFromExcel(event) {
             let skippedEmpty = 0;
             let variantsProcessed = 0;
             let totalScanned = rows.length;
+            const touchedNewIds = new Set();
 
-            await new Promise(resolve => setTimeout(resolve, 100));
+            await new Promise(resolve => setTimeout(resolve, 50));
 
             for (let i = 0; i < rows.length; i++) {
                 const row = rows[i];
+                if (!Array.isArray(row)) {
+                    skippedEmpty++;
+                    continue;
+                }
                 try {
                     const rawName = row[nameIdx] ? String(row[nameIdx]).trim() : "";
                     const clean = (typeof sanitizeInput === 'function') ? sanitizeInput(rawName) : rawName.replace(/<[^>]*>?/gm, '');
@@ -2296,55 +2345,90 @@ async function importProductsFromExcel(event) {
                     const rawBarcode = barIdx !== -1 ? String(row[barIdx] || "").trim() : "";
                     const vSize = sizeIdx !== -1 ? String(row[sizeIdx] || "").replace(/<[^>]*>?/gm, '').trim() : "";
                     const vColor = colorIdx !== -1 ? String(row[colorIdx] || "").replace(/<[^>]*>?/gm, '').trim() : "";
-                    const price = parseFloat(row[priceIdx]) || 0;
-                    const wholesale = wholesaleIdx !== -1 ? (parseFloat(row[wholesaleIdx]) || price) : price;
-                    const cost = parseFloat(row[costIdx]) || 0;
-                    const rowStock = parseFloat(row[qtyIdx]) || 0;
-                    const unit = unitIdx !== -1 ? String(row[unitIdx] || "قطعة").replace(/<[^>]*>?/gm, '').trim() : "قطعة";
-                    const shelf = shelfIdx !== -1 ? String(row[shelfIdx] || "").replace(/<[^>]*>?/gm, '').trim() : "";
-                    const category = catIdx !== -1 ? String(row[catIdx] || "عام").replace(/<[^>]*>?/gm, '').trim() : "عام";
-                    const minStock = minStockIdx !== -1 ? (parseFloat(row[minStockIdx]) || 0) : 0;
 
-                    let existing = productsDB.find(p => 
-                        (sysCode && sysCode !== "تلقائي" && (p.sysCode === sysCode || String(p.id) === sysCode)) ||
-                        (name.toLowerCase() === p.name.toLowerCase())
-                    );
+                    const parsedPrice = priceIdx !== -1 ? parseOptionalNum(row[priceIdx]) : null;
+                    const parsedWholesale = wholesaleIdx !== -1 ? parseOptionalNum(row[wholesaleIdx]) : null;
+                    const parsedCost = costIdx !== -1 ? parseOptionalNum(row[costIdx]) : null;
+                    const parsedStock = qtyIdx !== -1 ? parseOptionalNum(row[qtyIdx]) : null;
+                    const parsedMinStock = minStockIdx !== -1 ? parseOptionalNum(row[minStockIdx]) : null;
+
+                    const unit = unitIdx !== -1 ? String(row[unitIdx] || "").replace(/<[^>]*>?/gm, '').trim() : "";
+                    const shelf = shelfIdx !== -1 ? String(row[shelfIdx] || "").replace(/<[^>]*>?/gm, '').trim() : "";
+                    const category = catIdx !== -1 ? String(row[catIdx] || "").replace(/<[^>]*>?/gm, '').trim() : "";
+
+                    let existing = null;
+                    if (sysCode && sysCode !== "تلقائي") existing = bySysCode.get(sysCode) || null;
+                    if (!existing && intCode) existing = byIntCode.get(intCode.toLowerCase()) || null;
+                    if (!existing && rawBarcode && !vSize && !vColor) existing = byBarcode.get(rawBarcode) || null;
+                    if (!existing) existing = byName.get(name.toLowerCase()) || null;
 
                     let targetProduct = existing;
                     let isNewProduct = false;
 
                     if (!targetProduct) {
-                        const newId = Date.now() + i;
+                        const newId = ++maxNumericId;
+                        const initPrice = parsedPrice !== null ? Math.max(0, parsedPrice) : 0;
+                        const initWholesale = parsedWholesale !== null ? Math.max(0, parsedWholesale) : initPrice;
+                        const initCost = parsedCost !== null ? Math.max(0, parsedCost) : 0;
+                        const initUnit = unit || "قطعة";
                         targetProduct = {
                             id: newId,
                             sysCode: (sysCode && sysCode !== "تلقائي") ? sysCode : String(newId),
                             code: intCode,
                             name,
                             barcode: rawBarcode,
-                            price, wholesale, cost,
+                            price: initPrice,
+                            wholesale: initWholesale,
+                            cost: initCost,
                             stock: 0,
-                            unit, shelf, category, minStock,
+                            unit: initUnit,
+                            shelf,
+                            category: category || "عام",
+                            minStock: parsedMinStock !== null ? Math.max(0, parsedMinStock) : 0,
                             variants: [],
                             warehouseStocks: { [activeWH]: 0 },
-                            units: [{ unitName: unit, factor: 1, cost, price, wholesale, isDefaultSale: true, isDefaultPurchase: true }]
+                            units: [{ unitName: initUnit, factor: 1, cost: initCost, price: initPrice, wholesale: initWholesale, isDefaultSale: true, isDefaultPurchase: true }],
+                            updatedAt: new Date().toISOString()
                         };
                         productsDB.push(targetProduct);
+                        bySysCode.set(String(targetProduct.sysCode), targetProduct);
+                        bySysCode.set(String(targetProduct.id), targetProduct);
+                        if (intCode) byIntCode.set(intCode.toLowerCase(), targetProduct);
+                        if (rawBarcode && !vSize && !vColor) byBarcode.set(rawBarcode, targetProduct);
+                        byName.set(name.toLowerCase(), targetProduct);
+                        touchedNewIds.add(newId);
                         isNewProduct = true;
                         added++;
                     } else {
-                        if (intCode) targetProduct.code = intCode;
-                        if (price) targetProduct.price = price;
-                        if (wholesale) targetProduct.wholesale = wholesale;
-                        if (cost) targetProduct.cost = cost;
+                        if (intCode) {
+                            targetProduct.code = intCode;
+                            byIntCode.set(intCode.toLowerCase(), targetProduct);
+                        }
+                        if (parsedPrice !== null && parsedPrice >= 0) targetProduct.price = parsedPrice;
+                        if (parsedWholesale !== null && parsedWholesale >= 0) targetProduct.wholesale = parsedWholesale;
+                        if (parsedCost !== null && parsedCost >= 0) targetProduct.cost = parsedCost;
                         if (unit) targetProduct.unit = unit;
                         if (shelf) targetProduct.shelf = shelf;
                         if (category) targetProduct.category = category;
-                        if (minStock) targetProduct.minStock = minStock;
-                        if (!isNewProduct) updated++;
+                        if (parsedMinStock !== null && parsedMinStock >= 0) targetProduct.minStock = parsedMinStock;
+                        targetProduct.updatedAt = new Date().toISOString();
+
+                        // مزامنة أسعار الوحدة الافتراضية (units[0]) حتى تنعكس فوراً في شاشة البيع
+                        if (Array.isArray(targetProduct.units) && targetProduct.units.length > 0 && targetProduct.units[0]) {
+                            if (parsedPrice !== null && parsedPrice >= 0) targetProduct.units[0].price = parsedPrice;
+                            if (parsedWholesale !== null && parsedWholesale >= 0) targetProduct.units[0].wholesale = parsedWholesale;
+                            if (parsedCost !== null && parsedCost >= 0) targetProduct.units[0].cost = parsedCost;
+                            if (unit) targetProduct.units[0].unitName = unit;
+                        }
+                        if (!touchedNewIds.has(targetProduct.id)) updated++;
                     }
 
+                    const effPrice = parsedPrice !== null ? Math.max(0, parsedPrice) : (parseFloat(targetProduct.price) || 0);
+                    const effWholesale = parsedWholesale !== null ? Math.max(0, parsedWholesale) : (parseFloat(targetProduct.wholesale) || effPrice);
+                    const effCost = parsedCost !== null ? Math.max(0, parsedCost) : (parseFloat(targetProduct.cost) || 0);
+
                     // معالجة مصفوفة المقاسات والألوان (Fashion Variants Matrix)
-                    if (vSize || vColor || (rawBarcode && (sizeIdx !== -1 || colorIdx !== -1))) {
+                    if (vSize || vColor || (rawBarcode && (sizeIdx !== -1 || colorIdx !== -1) && Array.isArray(targetProduct.variants) && targetProduct.variants.length > 0)) {
                         if (!targetProduct.variants || !Array.isArray(targetProduct.variants)) {
                             targetProduct.variants = [];
                         }
@@ -2358,51 +2442,67 @@ async function importProductsFromExcel(event) {
                             }
                         }
 
-                        let matchedVar = targetProduct.variants.find(v => 
+                        let matchedVar = targetProduct.variants.find(v =>
                             (effVarBarcode && v.barcode === effVarBarcode) ||
-                            (v.size === vSize && v.color === vColor)
+                            ((v.size || '') === vSize && (v.color || '') === vColor)
                         );
 
                         if (matchedVar) {
                             matchedVar.size = vSize || matchedVar.size;
                             matchedVar.color = vColor || matchedVar.color;
-                            matchedVar.barcode = effVarBarcode;
-                            matchedVar.price = price || matchedVar.price || targetProduct.price;
-                            matchedVar.wholesale = wholesale || matchedVar.wholesale || targetProduct.wholesale;
-                            matchedVar.cost = cost || matchedVar.cost || targetProduct.cost;
-                            
-                            if (!matchedVar.warehouseStocks) matchedVar.warehouseStocks = {};
-                            matchedVar.warehouseStocks[activeWH] = rowStock;
-                            matchedVar.stock = Object.values(matchedVar.warehouseStocks).reduce((s, q) => s + (parseFloat(q) || 0), 0);
+                            matchedVar.barcode = effVarBarcode || matchedVar.barcode;
+                            if (parsedPrice !== null && parsedPrice >= 0) matchedVar.price = parsedPrice;
+                            else if (matchedVar.price == null) matchedVar.price = effPrice;
+                            if (parsedWholesale !== null && parsedWholesale >= 0) matchedVar.wholesale = parsedWholesale;
+                            else if (matchedVar.wholesale == null) matchedVar.wholesale = effWholesale;
+                            if (parsedCost !== null && parsedCost >= 0) matchedVar.cost = parsedCost;
+                            else if (matchedVar.cost == null) matchedVar.cost = effCost;
+
+                            if (parsedStock !== null) {
+                                if (!matchedVar.warehouseStocks) matchedVar.warehouseStocks = {};
+                                matchedVar.warehouseStocks[activeWH] = parsedStock;
+                                matchedVar.stock = Object.values(matchedVar.warehouseStocks).reduce((s, q) => s + (parseFloat(q) || 0), 0);
+                            }
                         } else {
+                            const initVarQty = parsedStock !== null ? parsedStock : 0;
                             targetProduct.variants.push({
                                 size: vSize,
                                 color: vColor,
                                 barcode: effVarBarcode,
-                                price: price || targetProduct.price,
-                                wholesale: wholesale || targetProduct.wholesale,
-                                cost: cost || targetProduct.cost,
-                                stock: rowStock,
-                                warehouseStocks: { [activeWH]: rowStock }
+                                price: effPrice,
+                                wholesale: effWholesale,
+                                cost: effCost,
+                                stock: initVarQty,
+                                warehouseStocks: { [activeWH]: initVarQty }
                             });
                         }
                         variantsProcessed++;
 
-                        // إعادة حساب إجمالي رصيد الصنف من كافة التشكيلات
-                        const totalVarStock = targetProduct.variants.reduce((s, v) => s + (parseFloat(v.stock) || 0), 0);
-                        targetProduct.stock = totalVarStock;
+                        // إعادة حساب إجمالي رصيد الصنف من كافة التشكيلات والمخازن بدون مسح أرصدة المخازن الأخرى
+                        targetProduct.stock = targetProduct.variants.reduce((s, v) => s + (parseFloat(v.stock) || 0), 0);
                         if (!targetProduct.warehouseStocks) targetProduct.warehouseStocks = {};
-                        targetProduct.warehouseStocks[activeWH] = targetProduct.variants.reduce((s, v) => s + (parseFloat(v.warehouseStocks?.[activeWH]) || 0), 0);
+                        targetProduct.warehouseStocks[activeWH] = targetProduct.variants.reduce((s, v) => {
+                            if (v.warehouseStocks && v.warehouseStocks[activeWH] !== undefined) {
+                                return s + (parseFloat(v.warehouseStocks[activeWH]) || 0);
+                            }
+                            return s;
+                        }, 0);
                     } else {
                         // صنف بدون مقاسات أو ألوان
-                        if (rawBarcode && rawBarcode !== "-") targetProduct.barcode = rawBarcode;
-                        targetProduct.stock = rowStock;
-                        if (!targetProduct.warehouseStocks) targetProduct.warehouseStocks = {};
-                        targetProduct.warehouseStocks[activeWH] = rowStock;
+                        if (rawBarcode && rawBarcode !== "-") {
+                            targetProduct.barcode = rawBarcode;
+                            byBarcode.set(rawBarcode, targetProduct);
+                        }
+                        if (parsedStock !== null) {
+                            if (!targetProduct.warehouseStocks) targetProduct.warehouseStocks = {};
+                            targetProduct.warehouseStocks[activeWH] = parsedStock;
+                            targetProduct.stock = Object.values(targetProduct.warehouseStocks).reduce((s, q) => s + (parseFloat(q) || 0), 0);
+                        }
                     }
 
-                    if (category && window.inventoryCategories && !window.inventoryCategories.includes(category)) {
-                        window.inventoryCategories.push(category);
+                    const effCat = category || targetProduct.category;
+                    if (effCat && window.inventoryCategories && !window.inventoryCategories.includes(effCat)) {
+                        window.inventoryCategories.push(effCat);
                         setStore('pos_inv_cats', JSON.stringify(window.inventoryCategories));
                     }
                 } catch (rowErr) {
@@ -2412,25 +2512,26 @@ async function importProductsFromExcel(event) {
 
             if (typeof saveData === 'function') await saveData();
             if (typeof invalidateStockCache === 'function') invalidateStockCache();
+            if (typeof updateWarehousesSummaryBoard === 'function') updateWarehousesSummaryBoard();
 
-            renderInventoryTable();
+            if (typeof renderInventoryTable === 'function') renderInventoryTable();
             if (typeof updateDatalists === 'function') updateDatalists();
             if (typeof renderProductsGrid === 'function') renderProductsGrid();
 
-            let summaryMsg = `✅ اكتملت عملية استيراد الإكسيل بنجاح:\n`;
+            let summaryMsg = `✅ اكتملت عملية استرداد الإكسيل بنجاح:\n`;
             summaryMsg += `🔹 إجمالي الأسطر المقروءة: ${totalScanned}\n`;
             summaryMsg += `🔹 أصناف جديدة أضيفت: ${added}\n`;
             summaryMsg += `🔹 أصناف تم تحديثها: ${updated}\n`;
             if (variantsProcessed > 0) summaryMsg += `🔹 تشكيلات (مقاسات وألوان) تم تجميعها: ${variantsProcessed}\n`;
             if (skippedEmpty > 0) summaryMsg += `🔹 أسطر فارغة تم تجاهلها: ${skippedEmpty}\n`;
-            summaryMsg += `\n🏢 تم إسناد الأرصدة إلى: [${activeWH}]`;
+            summaryMsg += `\n🏢 المخزن المستهدف للأرصدة: [${activeWH}]`;
 
             alert(summaryMsg);
-            event.target.value = ""; 
-
         } catch (err) {
             console.error('Import error:', err);
             alert("❌ حدث خطأ أثناء الاستيراد:\n" + err.message);
+        } finally {
+            if (inputEl) inputEl.value = "";
         }
     };
     reader.onerror = () => {
