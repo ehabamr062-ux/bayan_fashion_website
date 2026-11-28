@@ -1001,6 +1001,7 @@
                         CREATE INDEX IF NOT EXISTS idx_pv_prod_id ON product_variants(product_id);
                         CREATE INDEX IF NOT EXISTS idx_pv_sub_barcode ON product_variants(sub_barcode);
                         CREATE INDEX IF NOT EXISTS idx_pv_wh_size_color ON product_variants(warehouse, size, color);
+                        CREATE INDEX IF NOT EXISTS idx_pv_wh_prod_qty ON product_variants(warehouse, product_id, qty);
                         CREATE INDEX IF NOT EXISTS idx_pv_size_color ON product_variants(size, color);
                     `);
                 } catch (_) { }
@@ -1111,11 +1112,8 @@
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_invoiceId ON transactions(invoiceId);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_date_type_status ON transactions(dateISO, type, status);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_type_status_date ON transactions(type, status, dateISO);");
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_date ON transactions(partner, dateISO);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_date_time_id ON transactions(partner, dateISO, time, id);");
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_wh_date ON transactions(warehouse, dateISO);");
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_date_cashier ON transactions(dateISO, cashier);");
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_isHead ON transactions(isInvoiceHead);");
+                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_wh_date_status_type ON transactions(warehouse, dateISO, status, type);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_orig_inv ON transactions(originalInvoiceId);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_isHead_date_type ON transactions(isInvoiceHead, dateISO, type);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_cashier_date ON transactions(cashier, dateISO);");
@@ -1131,10 +1129,10 @@
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_products_cat_price ON products(category, price);");
                 // ⚡ فهرس مركب لتسريع تعديل وحذف الفواتير حسب رقم الفاتورة ونوعها
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_inv_type ON transactions(invoiceId, type);");
-                // ⚡ فهارس عمولات السيلز وكشف الحساب بالأرصدة والحالات
+                // ⚡ فهارس عمولات السيلز وكشف الحساب بالأرصدة والحالات والترتيب التنازلي
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_salesperson_date ON transactions(salesperson, dateISO, status);");
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_status_date ON transactions(partner, status, dateISO);");
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partnerId_date ON transactions(partnerId, dateISO);");
+                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_status_date_desc ON transactions(partner, status, dateISO DESC, id DESC);");
+                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partnerId_status_date_desc ON transactions(partnerId, status, dateISO DESC, id DESC);");
             } catch (e) { }
 
             // ⚡ تفعيل جدول البحث النصي الكامل FTS5 للأصناف (products_fts) مع Triggers المزامنة التلقائية
@@ -1317,13 +1315,13 @@
                 );
                 CREATE INDEX IF NOT EXISTS idx_acc_name ON accounts(name);
                 CREATE INDEX IF NOT EXISTS idx_acc_code ON accounts(code);
-                CREATE INDEX IF NOT EXISTS idx_acc_type ON accounts(type);
+                CREATE INDEX IF NOT EXISTS idx_acc_type_balance ON accounts(type, balance DESC);
                 CREATE INDEX IF NOT EXISTS idx_acc_mobile ON accounts(mobile);
                 CREATE INDEX IF NOT EXISTS idx_acc_balance ON accounts(balance);
             `);
             try { this.db.run("ALTER TABLE accounts ADD COLUMN debit REAL DEFAULT 0;"); } catch (e) { }
             try { this.db.run("ALTER TABLE accounts ADD COLUMN credit REAL DEFAULT 0;"); } catch (e) { }
-            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_acc_type ON accounts(type);"); } catch (e) { }
+            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_acc_type_balance ON accounts(type, balance DESC);"); } catch (e) { }
             try { this.db.run("CREATE INDEX IF NOT EXISTS idx_acc_mobile ON accounts(mobile);"); } catch (e) { }
 
             // 4. جدول الإعدادات العامة
@@ -1350,6 +1348,7 @@
                 CREATE TABLE IF NOT EXISTS trash (id INTEGER PRIMARY KEY, type TEXT, deletedAt TEXT, deleted_at TEXT, raw_json TEXT);
                 CREATE TABLE IF NOT EXISTS auditLogs (id INTEGER PRIMARY KEY, timestamp TEXT, action TEXT, raw_json TEXT);
                 CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON auditLogs(timestamp DESC);
+                CREATE INDEX IF NOT EXISTS idx_audit_action_time ON auditLogs(action, timestamp DESC);
                 CREATE TABLE IF NOT EXISTS treasuryAudit (id INTEGER PRIMARY KEY, date TEXT, category TEXT, raw_json TEXT);
                 CREATE INDEX IF NOT EXISTS idx_ta_date ON treasuryAudit(date);
                 CREATE INDEX IF NOT EXISTS idx_ta_cat_date ON treasuryAudit(category, date);
@@ -1454,6 +1453,44 @@
                     });
                 }
             } catch (_) { }
+
+            // ⚡ ترقية وضبط الفهارس المتقدمة لمرة واحدة (v5.1.9): ترشيد المكرر + ANALYZE + PRAGMA optimize
+            try {
+                let idxTuned = false;
+                if (this.isNative && this.nativeDb) {
+                    const rt = this.nativeDb.prepare("SELECT value FROM settings WHERE id = 'indexes_tuned_v519_done'").get();
+                    if (rt && String(rt.value) === '1') idxTuned = true;
+                } else {
+                    const resT = this.db.exec("SELECT value FROM settings WHERE id = 'indexes_tuned_v519_done'");
+                    if (resT && resT[0] && resT[0].values && resT[0].values.length > 0 && String(resT[0].values[0][0]) === '1') {
+                        idxTuned = true;
+                    }
+                }
+                if (!idxTuned) {
+                    this.runInTransaction(() => {
+                        const dropDupes = [
+                            'idx_ti_partner_date', 'idx_ti_size_color',
+                            'idx_tx_isHead', 'idx_tx_date_cashier', 'idx_tx_partner_date',
+                            'idx_tx_wh_date', 'idx_tx_partner_status_date', 'idx_tx_partnerId_date',
+                            'idx_acc_type'
+                        ];
+                        for (const dName of dropDupes) {
+                            try { this.db.run(`DROP INDEX IF EXISTS ${dName};`); } catch (_) { }
+                        }
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_pv_wh_prod_qty ON product_variants(warehouse, product_id, qty);");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_acc_type_balance ON accounts(type, balance DESC);");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_wh_date_status_type ON transactions(warehouse, dateISO, status, type);");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_status_date_desc ON transactions(partner, status, dateISO DESC, id DESC);");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partnerId_status_date_desc ON transactions(partnerId, status, dateISO DESC, id DESC);");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_audit_action_time ON auditLogs(action, timestamp DESC);");
+                        this.db.run("INSERT OR REPLACE INTO settings (id, value) VALUES ('indexes_tuned_v519_done', '1');");
+                    });
+                    try { this.db.run("ANALYZE;"); } catch (_) { }
+                    try { this.db.run("PRAGMA optimize;"); } catch (_) { }
+                }
+            } catch (idxTuneErr) {
+                console.warn("[SQLite] Index tuning notice:", idxTuneErr.message);
+            }
 
             // ⚡ هجرة سريعة لمرة واحدة لتعبئة originalInvoiceId الصريح لأي مرتجع قديم (لتفعيل فهرس idx_tx_orig_inv بنسبة 100%)
             try {

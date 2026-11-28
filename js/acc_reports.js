@@ -943,40 +943,22 @@
                         dbPriorCalculated = true;
                         window._cachedDailyReportPriorBalance = { key: priorCacheKey, val: 0 };
                     } else {
-                        // ⚡ استعلام تجميعي مباشر فائق السرعة عبر فهارس SQLite دون أي Subquery أو Group By معقد
+                        // ⚡ استعلام تجميعي مباشر فائق السرعة عبر أعمدة وفهارس SQLite دون فك raw_json
+                        const paidHeadExpr = `CASE 
+                            WHEN isInvoiceHead = 1 THEN paidAmount 
+                            WHEN isInvoiceHead = 0 THEN 0
+                            WHEN (invoiceId IS NULL OR invoiceId = '' OR invoiceId = '---') THEN COALESCE(paidAmount, total)
+                            ELSE CASE WHEN paidAmount > 0 THEN paidAmount ELSE 0 END
+                        END`;
                         let sql = `
                         SELECT COALESCE(SUM(
                             CASE 
                                 WHEN type LIKE '%قبض%' THEN total
                                 WHEN type LIKE '%صرف%' THEN -total
-                                WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN 
-                                    CASE 
-                                        WHEN isInvoiceHead = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 'true' THEN paidAmount 
-                                        WHEN (isInvoiceHead = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 'false') THEN 0
-                                        WHEN (invoiceId IS NULL OR invoiceId = '' OR invoiceId = '---') THEN COALESCE(paidAmount, total)
-                                        ELSE CASE WHEN paidAmount > 0 THEN paidAmount ELSE 0 END
-                                    END
-                                WHEN (type LIKE '%شراء%' OR type LIKE '%مشتريات%') AND type NOT LIKE '%مرتجع%' THEN 
-                                    -CASE 
-                                        WHEN isInvoiceHead = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 'true' THEN paidAmount 
-                                        WHEN (isInvoiceHead = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 'false') THEN 0
-                                        WHEN (invoiceId IS NULL OR invoiceId = '' OR invoiceId = '---') THEN COALESCE(paidAmount, total)
-                                        ELSE CASE WHEN paidAmount > 0 THEN paidAmount ELSE 0 END
-                                    END
-                                WHEN type LIKE '%مرتجع بيع%' THEN 
-                                    -CASE 
-                                        WHEN isInvoiceHead = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 'true' THEN paidAmount 
-                                        WHEN (isInvoiceHead = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 'false') THEN 0
-                                        WHEN (invoiceId IS NULL OR invoiceId = '' OR invoiceId = '---') THEN COALESCE(paidAmount, total)
-                                        ELSE CASE WHEN paidAmount > 0 THEN paidAmount ELSE 0 END
-                                    END
-                                WHEN type LIKE '%مرتجع شراء%' THEN 
-                                    CASE 
-                                        WHEN isInvoiceHead = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 'true' THEN paidAmount 
-                                        WHEN (isInvoiceHead = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 'false') THEN 0
-                                        WHEN (invoiceId IS NULL OR invoiceId = '' OR invoiceId = '---') THEN COALESCE(paidAmount, total)
-                                        ELSE CASE WHEN paidAmount > 0 THEN paidAmount ELSE 0 END
-                                    END
+                                WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN (${paidHeadExpr})
+                                WHEN (type LIKE '%شراء%' OR type LIKE '%مشتريات%') AND type NOT LIKE '%مرتجع%' THEN -(${paidHeadExpr})
+                                WHEN type LIKE '%مرتجع بيع%' THEN -(${paidHeadExpr})
+                                WHEN type LIKE '%مرتجع شراء%' THEN (${paidHeadExpr})
                                 ELSE 0
                             END
                         ), 0) AS balance
