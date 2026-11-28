@@ -144,12 +144,6 @@ body.dark-mode {
     padding: 8px 15px !important;
 }
 
-.purchase-theme .invoice-table thead th {
-    background: linear-gradient(135deg, var(--accent-gold), #8c6d31) !important;
-    color: #000 !important;
-    font-weight: 900 !important;
-}
-
 .purchase-theme .amount-box.box-gold-premium {
     background: #111113 !important;
     border: 2px solid var(--accent-gold) !important;
@@ -160,7 +154,7 @@ body.dark-mode {
     color: #000 !important;
 }
 
-/* 🛒 Premium Sales Theme (Emerald-Gold) */
+/* 🛒 Premium Sales & Purchase Table Header Theme (Emerald Green) */
 .sales-theme .panel-header {
     background: linear-gradient(135deg, #064e3b, #065f46) !important;
     border-bottom: 3.5px solid var(--accent-gold) !important;
@@ -168,7 +162,8 @@ body.dark-mode {
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
 }
 
-.sales-theme .invoice-table thead th {
+.sales-theme .invoice-table thead th,
+.purchase-theme .invoice-table thead th {
     background: linear-gradient(135deg, #059669, #047857) !important;
     color: #fff !important;
     font-weight: 800 !important;

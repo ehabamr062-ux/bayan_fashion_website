@@ -1061,7 +1061,9 @@ body:not(.dark-mode) .users-table td {
 .invoices-theme thead th,
 .invoices-theme .invoice-table thead th,
 .sales-theme thead th,
-.sales-theme .invoice-table thead th {
+.sales-theme .invoice-table thead th,
+.purchase-theme thead th,
+.purchase-theme .invoice-table thead th {
     color: #ffffff !important;
     font-weight: 900 !important;
 }
