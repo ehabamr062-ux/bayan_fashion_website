@@ -2260,6 +2260,10 @@ window.exportAccountStatementToExcel = function () {
         cols.forEach(col => {
             if (col.style.display !== 'none') {
                 rowData.push('"' + col.innerText.replace(/"/g, '""').trim() + '"');
+                const span = parseInt(col.getAttribute('colspan') || col.colSpan || 1, 10) || 1;
+                for (let s = 1; s < span; s++) {
+                    rowData.push('""');
+                }
             }
         });
         if (rowData.length > 0) csv += rowData.join(',') + "\r\n";

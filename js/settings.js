@@ -901,6 +901,10 @@ function applyPermissions() {
         const hasG3 = Array.from(group3.children).some(c => c.style.display !== 'none');
         group3.style.display = hasG3 ? 'flex' : 'none';
     }
+
+    if (typeof window.syncSalespersonAdminButtonsVisibility === 'function') {
+        window.syncSalespersonAdminButtonsVisibility();
+    }
 }
 
 // =========================================================================

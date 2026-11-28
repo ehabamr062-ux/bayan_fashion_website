@@ -74,6 +74,7 @@ const STATIC_FILES = [
     './lib/html2canvas.min.js',
     './lib/sql-wasm-binary.js',
     './lib/sql-wasm.js',
+    './lib/sql-wasm.wasm',
     './js/sqlite_manager.js',
     './js/db_adapter.js',
     './js/engine_invoices.js',

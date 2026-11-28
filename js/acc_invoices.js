@@ -2037,7 +2037,7 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     }
                 };
 
-                const applyMatchedPaymentMethod = (selectEl, targetMethod) => {
+                const applyMatchedPaymentMethod = (selectEl, targetMethod, shouldSelectMethod = true) => {
                     if (!selectEl) return;
                     if (typeof populatePaymentMethodSelects === 'function') populatePaymentMethodSelects();
                     if (selectEl.options.length === 0 && typeof populatePaymentMethodSelects === 'function') {
@@ -2070,8 +2070,10 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     }
                     if (matchedOpt) {
                         selectEl.value = matchedOpt.value;
+                    } else if (!shouldSelectMethod && targetMethod) {
+                        selectEl.value = targetMethod;
                     }
-                    if (typeof selectMethod === 'function') selectMethod(selectEl);
+                    if (shouldSelectMethod && typeof selectMethod === 'function') selectMethod(selectEl);
                 };
 
                 if (section === 'sales') {
@@ -2328,21 +2330,17 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     if (document.getElementById('salesReturnPartnerDisplay')) document.getElementById('salesReturnPartnerDisplay').innerText = partnerName || '---';
                     if (document.getElementById('salesReturnAccountInput')) document.getElementById('salesReturnAccountInput').value = partnerName || '';
                     if (document.getElementById('salesReturnInvoiceDisplay')) document.getElementById('salesReturnInvoiceDisplay').innerText = headOrigInvId || '---';
+                    const srReasonVal = head.reason || t.reason || firstItem.reason || '';
+                    if (srReasonVal && document.getElementById('salesReturnReason')) document.getElementById('salesReturnReason').value = srReasonVal;
+                    if (document.getElementById('salesReturnDiscount')) document.getElementById('salesReturnDiscount').value = discountVal > 0 ? discountVal : 0;
+                    if (document.getElementById('salesReturnDiscountType')) document.getElementById('salesReturnDiscountType').value = discountTypeVal;
+                    if (document.getElementById('salesReturnTax')) document.getElementById('salesReturnTax').value = taxVal > 0 ? taxVal : 0;
+                    if (document.getElementById('salesReturnTaxType')) document.getElementById('salesReturnTaxType').value = taxTypeVal;
                     setEditDateTimeInput('salesReturnDate', 'salesReturnTime');
                     if (document.getElementById('salesReturnBadgeID')) document.getElementById('salesReturnBadgeID').innerText = invId;
 
                     const returnMethodSelect = document.getElementById('sales-return-sectionPaymentMethodSelect') || document.getElementById('salesReturnPaymentMethodSelect');
-                    if (returnMethodSelect) {
-                        if (returnMethodSelect.options.length === 0 && typeof populatePaymentMethodSelects === 'function') {
-                            populatePaymentMethodSelects();
-                        }
-                        let matchedOpt = Array.from(returnMethodSelect.options).find(o => o.value === paymentMethod || o.text.trim() === paymentMethod);
-                        if (!matchedOpt && typeof window.isVodafonePaymentMethod === 'function' && window.isVodafonePaymentMethod(paymentMethod)) {
-                            matchedOpt = Array.from(returnMethodSelect.options).find(o => window.isVodafonePaymentMethod(o.value) || window.isVodafonePaymentMethod(o.text));
-                        }
-                        if (matchedOpt) returnMethodSelect.value = matchedOpt.value;
-                        if (typeof selectMethod === 'function') selectMethod(returnMethodSelect);
-                    }
+                    applyMatchedPaymentMethod(returnMethodSelect, paymentMethod);
 
                     renderReturnCart();
                     if (typeof calculateReturnTotals === 'function') calculateReturnTotals();
@@ -2385,21 +2383,17 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     if (document.getElementById('purReturnPartnerDisplay')) document.getElementById('purReturnPartnerDisplay').innerText = partnerName || '---';
                     if (document.getElementById('purReturnAccountInput')) document.getElementById('purReturnAccountInput').value = partnerName || '';
                     if (document.getElementById('purReturnInvoiceDisplay')) document.getElementById('purReturnInvoiceDisplay').innerText = headOrigInvId || '---';
+                    const prReasonVal = head.reason || t.reason || firstItem.reason || '';
+                    if (prReasonVal && document.getElementById('purReturnReason')) document.getElementById('purReturnReason').value = prReasonVal;
+                    if (document.getElementById('purReturnDiscount')) document.getElementById('purReturnDiscount').value = discountVal > 0 ? discountVal : 0;
+                    if (document.getElementById('purReturnDiscountType')) document.getElementById('purReturnDiscountType').value = discountTypeVal;
+                    if (document.getElementById('purReturnTax')) document.getElementById('purReturnTax').value = taxVal > 0 ? taxVal : 0;
+                    if (document.getElementById('purReturnTaxType')) document.getElementById('purReturnTaxType').value = taxTypeVal;
                     setEditDateTimeInput('purReturnDate', 'purReturnTime');
                     if (document.getElementById('purReturnBadgeID')) document.getElementById('purReturnBadgeID').innerText = invId;
 
                     const purReturnMethodSelect = document.getElementById('purchase-return-sectionPaymentMethodSelect') || document.getElementById('purReturnPaymentMethodSelect');
-                    if (purReturnMethodSelect) {
-                        if (purReturnMethodSelect.options.length === 0 && typeof populatePaymentMethodSelects === 'function') {
-                            populatePaymentMethodSelects();
-                        }
-                        let matchedOpt = Array.from(purReturnMethodSelect.options).find(o => o.value === paymentMethod || o.text.trim() === paymentMethod);
-                        if (!matchedOpt && typeof window.isVodafonePaymentMethod === 'function' && window.isVodafonePaymentMethod(paymentMethod)) {
-                            matchedOpt = Array.from(purReturnMethodSelect.options).find(o => window.isVodafonePaymentMethod(o.value) || window.isVodafonePaymentMethod(o.text));
-                        }
-                        if (matchedOpt) purReturnMethodSelect.value = matchedOpt.value;
-                        if (typeof selectMethod === 'function') selectMethod(purReturnMethodSelect);
-                    }
+                    applyMatchedPaymentMethod(purReturnMethodSelect, paymentMethod);
 
                     renderPurReturnCart();
                     if (typeof calculatePurReturnTotals === 'function') calculatePurReturnTotals();
@@ -2432,9 +2426,11 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     openTransferModal(true);
 
                     const applyValues = () => {
-                        if (wFrom) document.getElementById('transferFrom').value = wFrom;
-                        updateTransferToList();
-                        if (wTo) document.getElementById('transferTo').value = wTo;
+                        if (wFrom && document.getElementById('transferFrom')) document.getElementById('transferFrom').value = wFrom;
+                        if (typeof updateTransferToList === 'function') updateTransferToList();
+                        if (wTo && document.getElementById('transferTo')) document.getElementById('transferTo').value = wTo;
+                        setEditDateTimeInput('transferDate', 'transferTime');
+                        if (document.getElementById('transferNotes')) document.getElementById('transferNotes').value = notesVal;
                         renderTransferTable();
                     };
 
@@ -2445,21 +2441,15 @@ window.editTransaction = async function (invId, type, optTxId = '') {
 
                     const payerName = partnerName;
                     if (document.getElementById('receiptCustomer')) document.getElementById('receiptCustomer').value = payerName;
-                    if (document.getElementById('receiptAmount')) document.getElementById('receiptAmount').value = parseFloat(head.total || head.price || head.paidAmount || 0);
+                    if (document.getElementById('receiptAmount')) document.getElementById('receiptAmount').value = pickNum(head.total, head.price, head.paidAmount, t.total, t.price, t.paidAmount);
                     setEditDateTimeInput('receiptDate', 'receiptTime');
-                    if (document.getElementById('receiptNotes')) document.getElementById('receiptNotes').value = head.product || head.notes || '';
+                    if (document.getElementById('receiptNotes')) document.getElementById('receiptNotes').value = head.product || head.notes || t.product || t.notes || '';
                     if (document.getElementById('receiptID')) document.getElementById('receiptID').value = invId;
+                    const recCat = head.voucherCategory || t.voucherCategory;
+                    if (recCat && document.getElementById('receiptType')) document.getElementById('receiptType').value = recCat;
 
                     const rMethodSelect = document.getElementById('receiptTreasurySelect') || document.getElementById('receiptMethodSelect') || document.getElementById('receiptPaymentMethod');
-                    if (rMethodSelect) {
-                        if (rMethodSelect.options.length === 0 && typeof populatePaymentMethodSelects === 'function') populatePaymentMethodSelects();
-                        let opt = Array.from(rMethodSelect.options).find(o => o.value === paymentMethod || o.text.trim() === paymentMethod);
-                        if (!opt && typeof window.isVodafonePaymentMethod === 'function' && window.isVodafonePaymentMethod(paymentMethod)) {
-                            opt = Array.from(rMethodSelect.options).find(o => window.isVodafonePaymentMethod(o.value) || window.isVodafonePaymentMethod(o.text));
-                        }
-                        if (opt) rMethodSelect.value = opt.value;
-                        else rMethodSelect.value = paymentMethod || 'كاش (نقدي)';
-                    }
+                    applyMatchedPaymentMethod(rMethodSelect, paymentMethod, false);
 
                     if (payerName && typeof getAccountBalance === 'function') {
                         const bal = getAccountBalance(payerName);
@@ -2476,21 +2466,15 @@ window.editTransaction = async function (invId, type, optTxId = '') {
 
                     const payeeName = partnerName;
                     if (document.getElementById('disbursePayee')) document.getElementById('disbursePayee').value = payeeName;
-                    if (document.getElementById('disburseAmount')) document.getElementById('disburseAmount').value = parseFloat(head.total || head.price || head.paidAmount || 0);
+                    if (document.getElementById('disburseAmount')) document.getElementById('disburseAmount').value = pickNum(head.total, head.price, head.paidAmount, t.total, t.price, t.paidAmount);
                     setEditDateTimeInput('disburseDate', 'disburseTime');
-                    if (document.getElementById('disburseNotes')) document.getElementById('disburseNotes').value = head.product || head.notes || '';
+                    if (document.getElementById('disburseNotes')) document.getElementById('disburseNotes').value = head.product || head.notes || t.product || t.notes || '';
                     if (document.getElementById('disburseID')) document.getElementById('disburseID').value = invId;
+                    const disCat = head.voucherCategory || t.voucherCategory;
+                    if (disCat && document.getElementById('disburseType')) document.getElementById('disburseType').value = disCat;
 
                     const dMethodSelect = document.getElementById('disburseTreasurySelect') || document.getElementById('disburseMethodSelect') || document.getElementById('disbursePaymentMethod');
-                    if (dMethodSelect) {
-                        if (dMethodSelect.options.length === 0 && typeof populatePaymentMethodSelects === 'function') populatePaymentMethodSelects();
-                        let opt = Array.from(dMethodSelect.options).find(o => o.value === paymentMethod || o.text.trim() === paymentMethod);
-                        if (!opt && typeof window.isVodafonePaymentMethod === 'function' && window.isVodafonePaymentMethod(paymentMethod)) {
-                            opt = Array.from(dMethodSelect.options).find(o => window.isVodafonePaymentMethod(o.value) || window.isVodafonePaymentMethod(o.text));
-                        }
-                        if (opt) dMethodSelect.value = opt.value;
-                        else dMethodSelect.value = paymentMethod || 'كاش (نقدي)';
-                    }
+                    applyMatchedPaymentMethod(dMethodSelect, paymentMethod, false);
 
                     if (payeeName && typeof getAccountBalance === 'function') {
                         const bal = getAccountBalance(payeeName);

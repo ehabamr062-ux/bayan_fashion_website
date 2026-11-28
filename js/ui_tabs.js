@@ -972,6 +972,7 @@ function saveCurrentTabState() {
         }
         // حفظ بيانات المرتجعات (بيع)
         if (currentTab.type === 'sales-return') {
+            const srMethodEl = document.getElementById('sales-return-sectionPaymentMethodSelect') || document.getElementById('salesReturnPaymentMethodSelect');
             const rCart = (typeof returnCart !== 'undefined' && Array.isArray(returnCart)) ? returnCart : [];
             tabStates[activeTabId] = {
                 cart: [...rCart],
@@ -983,7 +984,10 @@ function saveCurrentTabState() {
                 dateTouched: Boolean(document.getElementById('salesReturnDate')?.dataset?.touched || document.getElementById('salesReturnDate')?.hasAttribute('data-touched')),
                 timeTouched: Boolean(document.getElementById('salesReturnTime')?.dataset?.touched || document.getElementById('salesReturnTime')?.hasAttribute('data-touched')),
                 discount: document.getElementById('salesReturnDiscount')?.value || 0,
+                discountType: document.getElementById('salesReturnDiscountType')?.value || 'val',
                 tax: document.getElementById('salesReturnTax')?.value || 0,
+                taxType: document.getElementById('salesReturnTaxType')?.value || 'val',
+                method: srMethodEl ? srMethodEl.value : '',
                 isEditMode: Boolean(isEditMode || window.isEditMode),
                 editingInvoiceId: editingInvoiceId || window.editingInvoiceId || null,
                 editingOriginalDate: editingOriginalDate || window.editingOriginalDate || null,
@@ -993,6 +997,7 @@ function saveCurrentTabState() {
         }
         // حفظ بيانات المرتجعات (شراء)
         if (currentTab.type === 'purchase-return') {
+            const prMethodEl = document.getElementById('purchase-return-sectionPaymentMethodSelect') || document.getElementById('purReturnPaymentMethodSelect');
             const prCart = (typeof purReturnCart !== 'undefined' && Array.isArray(purReturnCart)) ? purReturnCart : [];
             tabStates[activeTabId] = {
                 cart: [...prCart],
@@ -1004,7 +1009,10 @@ function saveCurrentTabState() {
                 dateTouched: Boolean(document.getElementById('purReturnDate')?.dataset?.touched || document.getElementById('purReturnDate')?.hasAttribute('data-touched')),
                 timeTouched: Boolean(document.getElementById('purReturnTime')?.dataset?.touched || document.getElementById('purReturnTime')?.hasAttribute('data-touched')),
                 discount: document.getElementById('purReturnDiscount')?.value || 0,
+                discountType: document.getElementById('purReturnDiscountType')?.value || 'val',
                 tax: document.getElementById('purReturnTax')?.value || 0,
+                taxType: document.getElementById('purReturnTaxType')?.value || 'val',
+                method: prMethodEl ? prMethodEl.value : '',
                 isEditMode: Boolean(isEditMode || window.isEditMode),
                 editingInvoiceId: editingInvoiceId || window.editingInvoiceId || null,
                 editingOriginalDate: editingOriginalDate || window.editingOriginalDate || null,
@@ -1030,6 +1038,7 @@ function saveCurrentTabState() {
         }
         // حفظ بيانات السندات (قبض/صرف)
         if (currentTab.type === 'receipt') {
+            const rMethodEl = document.getElementById('receiptTreasurySelect') || document.getElementById('receiptMethodSelect') || document.getElementById('receiptPaymentMethod');
             tabStates[activeTabId] = {
                 id: document.getElementById('receiptID')?.value || '',
                 date: document.getElementById('receiptDate')?.value || '',
@@ -1040,6 +1049,7 @@ function saveCurrentTabState() {
                 amount: document.getElementById('receiptAmount')?.value || '',
                 notes: document.getElementById('receiptNotes')?.value || '',
                 type: document.getElementById('receiptType')?.value || 'أخرى',
+                method: rMethodEl ? rMethodEl.value : '',
                 balance: document.getElementById('receiptAccountBalance') ? document.getElementById('receiptAccountBalance').innerText : '0.00',
                 isEditMode: Boolean(isEditMode || window.isEditMode),
                 editingInvoiceId: editingInvoiceId || window.editingInvoiceId || null,
@@ -1049,6 +1059,7 @@ function saveCurrentTabState() {
             };
         }
         if (currentTab.type === 'disbursement') {
+            const dMethodEl = document.getElementById('disburseTreasurySelect') || document.getElementById('disburseMethodSelect') || document.getElementById('disbursePaymentMethod');
             tabStates[activeTabId] = {
                 id: document.getElementById('disburseID')?.value || '',
                 date: document.getElementById('disburseDate')?.value || '',
@@ -1059,6 +1070,7 @@ function saveCurrentTabState() {
                 amount: document.getElementById('disburseAmount')?.value || '',
                 notes: document.getElementById('disburseNotes')?.value || '',
                 type: document.getElementById('disburseType')?.value || 'أخرى',
+                method: dMethodEl ? dMethodEl.value : '',
                 balance: document.getElementById('disburseAccountBalance') ? document.getElementById('disburseAccountBalance').innerText : '0.00',
                 isEditMode: Boolean(isEditMode || window.isEditMode),
                 editingInvoiceId: editingInvoiceId || window.editingInvoiceId || null,
@@ -1202,7 +1214,7 @@ function restoreTabState(tabId, type) {
         }
     }
 
-    function restoreMethodSelectSafely(selectEl, targetMethod) {
+    function restoreMethodSelectSafely(selectEl, targetMethod, shouldSelectMethod = true) {
         if (!selectEl) return;
         if (selectEl.options.length === 0 && typeof populatePaymentMethodSelects === 'function') {
             populatePaymentMethodSelects();
@@ -1215,6 +1227,9 @@ function restoreTabState(tabId, type) {
         if (!matchedOpt && (normTarget.includes('اجل') || (typeof window.isTransactionCredit === 'function' && window.isTransactionCredit(targetMethod)))) {
             matchedOpt = opts.find(o => o.getAttribute('data-type') === 'credit' || o.getAttribute('data-id') === 'credit' || norm(o.value).includes('اجل') || norm(o.text).includes('اجل'));
         }
+        if (!matchedOpt && typeof window.isVodafonePaymentMethod === 'function' && window.isVodafonePaymentMethod(targetMethod)) {
+            matchedOpt = opts.find(o => window.isVodafonePaymentMethod(o.value) || window.isVodafonePaymentMethod(o.text));
+        }
         if (!matchedOpt && (normTarget.includes('كاش') || normTarget.includes('نقدي') || !normTarget)) {
             matchedOpt = opts.find(o => norm(o.value).includes('كاش') || norm(o.value).includes('نقدي'));
         }
@@ -1223,7 +1238,7 @@ function restoreTabState(tabId, type) {
         } else if (selectEl.options.length > 0 && !selectEl.value) {
             selectEl.selectedIndex = 0;
         }
-        if (typeof selectMethod === 'function') selectMethod(selectEl);
+        if (shouldSelectMethod && typeof selectMethod === 'function') selectMethod(selectEl);
     }
 
     if (type === 'sales') {
@@ -1422,8 +1437,10 @@ function restoreTabState(tabId, type) {
             const invDisp = document.getElementById('salesReturnInvoiceDisplay');
             if (invDisp) invDisp.innerText = state.invoice;
             document.getElementById('salesReturnReason').value = state.reason;
-            if (state.discount) document.getElementById('salesReturnDiscount').value = state.discount;
-            if (state.tax) document.getElementById('salesReturnTax').value = state.tax;
+            if (document.getElementById('salesReturnDiscount')) document.getElementById('salesReturnDiscount').value = state.discount || 0;
+            if (document.getElementById('salesReturnDiscountType') && state.discountType) document.getElementById('salesReturnDiscountType').value = state.discountType;
+            if (document.getElementById('salesReturnTax')) document.getElementById('salesReturnTax').value = state.tax || 0;
+            if (document.getElementById('salesReturnTaxType') && state.taxType) document.getElementById('salesReturnTaxType').value = state.taxType;
 
             isEditMode = Boolean(state.isEditMode);
             window.isEditMode = isEditMode;
@@ -1437,6 +1454,11 @@ function restoreTabState(tabId, type) {
             window.editingOriginalItems = editingOriginalItems;
 
             applyRestoredDateTime('salesReturnDate', 'salesReturnTime', state, isEditMode, editingOriginalDate);
+
+            if (state.method) {
+                const srMethodEl = document.getElementById('sales-return-sectionPaymentMethodSelect') || document.getElementById('salesReturnPaymentMethodSelect');
+                restoreMethodSelectSafely(srMethodEl, state.method, true);
+            }
 
             updateActiveTabTitle(state.partner, isEditMode ? `تعديل #${editingInvoiceId}` : 'م.بيع');
         } else {
@@ -1474,6 +1496,7 @@ function restoreTabState(tabId, type) {
         }
 
         renderReturnCart();
+        if (typeof calculateReturnTotals === 'function') calculateReturnTotals();
     }
 
     if (type === 'purchase-return') {
@@ -1483,8 +1506,10 @@ function restoreTabState(tabId, type) {
             const invDisp = document.getElementById('purReturnInvoiceDisplay');
             if (invDisp) invDisp.innerText = state.invoice;
             document.getElementById('purReturnReason').value = state.reason;
-            if (state.discount) document.getElementById('purReturnDiscount').value = state.discount;
-            if (state.tax) document.getElementById('purReturnTax').value = state.tax;
+            if (document.getElementById('purReturnDiscount')) document.getElementById('purReturnDiscount').value = state.discount || 0;
+            if (document.getElementById('purReturnDiscountType') && state.discountType) document.getElementById('purReturnDiscountType').value = state.discountType;
+            if (document.getElementById('purReturnTax')) document.getElementById('purReturnTax').value = state.tax || 0;
+            if (document.getElementById('purReturnTaxType') && state.taxType) document.getElementById('purReturnTaxType').value = state.taxType;
 
             isEditMode = Boolean(state.isEditMode);
             window.isEditMode = isEditMode;
@@ -1498,6 +1523,11 @@ function restoreTabState(tabId, type) {
             window.editingOriginalItems = editingOriginalItems;
 
             applyRestoredDateTime('purReturnDate', 'purReturnTime', state, isEditMode, editingOriginalDate);
+
+            if (state.method) {
+                const prMethodEl = document.getElementById('purchase-return-sectionPaymentMethodSelect') || document.getElementById('purReturnPaymentMethodSelect');
+                restoreMethodSelectSafely(prMethodEl, state.method, true);
+            }
 
             updateActiveTabTitle(state.partner, isEditMode ? `تعديل #${editingInvoiceId}` : 'م.شراء');
         } else {
@@ -1535,6 +1565,7 @@ function restoreTabState(tabId, type) {
         }
 
         renderPurReturnCart();
+        if (typeof calculatePurReturnTotals === 'function') calculatePurReturnTotals();
     }
 
     if (type === 'adjustment') {
@@ -1600,6 +1631,11 @@ function restoreTabState(tabId, type) {
             if (document.getElementById('receiptType')) document.getElementById('receiptType').value = state.type || 'أخرى';
             if (document.getElementById('receiptAccountBalance')) document.getElementById('receiptAccountBalance').innerText = state.balance || '0.00';
 
+            if (state.method) {
+                const rMethodEl = document.getElementById('receiptTreasurySelect') || document.getElementById('receiptMethodSelect') || document.getElementById('receiptPaymentMethod');
+                restoreMethodSelectSafely(rMethodEl, state.method, false);
+            }
+
             isEditMode = Boolean(state.isEditMode);
             window.isEditMode = isEditMode;
             editingInvoiceId = state.editingInvoiceId || null;
@@ -1655,6 +1691,11 @@ function restoreTabState(tabId, type) {
             document.getElementById('disburseNotes').value = state.notes;
             if (document.getElementById('disburseType')) document.getElementById('disburseType').value = state.type || 'أخرى';
             if (document.getElementById('disburseAccountBalance')) document.getElementById('disburseAccountBalance').innerText = state.balance || '0.00';
+
+            if (state.method) {
+                const dMethodEl = document.getElementById('disburseTreasurySelect') || document.getElementById('disburseMethodSelect') || document.getElementById('disbursePaymentMethod');
+                restoreMethodSelectSafely(dMethodEl, state.method, false);
+            }
 
             isEditMode = Boolean(state.isEditMode);
             window.isEditMode = isEditMode;

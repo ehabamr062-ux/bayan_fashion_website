@@ -600,6 +600,4 @@
     } else {
         setTimeout(initSpUI, 100);
     }
-    // فحص دوري خفيف عند تبديل الحسابات (دخول مدير / كاشير)
-    setInterval(() => window.syncSalespersonAdminButtonsVisibility(), 1500);
 })();

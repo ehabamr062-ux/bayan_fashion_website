@@ -511,7 +511,7 @@
                 }
 
                 try {
-                    // تحميل مكتبة sql.js عبر WebAssembly
+                    // تحميل مكتبة sql.js عند الحاجة فقط (في الويب أو عند Fallback) دون تعطيل إقلاع الديسكتوب
                     if (typeof initSqlJs !== 'function') {
                         if (this.req) {
                             try {
@@ -521,32 +521,26 @@
                             } catch (reqErr) { }
                         }
                         if (typeof initSqlJs !== 'function') {
-                            await this._loadScript('lib/sql-wasm.js');
+                            await this._loadScript('lib/sql-wasm.js?v=5.1.9');
                         }
                     }
                     const config = {};
                     const appDir = this._getAppDirectory();
 
-                    // 🥇 أولوية 1: حزمة الـ WASM المدمجة مباشرة بالذاكرة (Zero Fetch / 100% Offline / فوري في 1ms)
-                    if (typeof window !== 'undefined' && window.SQL_WASM_BASE64) {
-                        try {
-                            const binStr = window.atob(window.SQL_WASM_BASE64);
-                            const len = binStr.length;
-                            const bytes = new Uint8Array(len);
-                            for (let i = 0; i < len; i++) {
-                                bytes[i] = binStr.charCodeAt(i);
-                            }
-                            config.wasmBinary = bytes;
-                            // 🧹 تحرير فوري لذاكرة الرام (حوالي 700KB) بعد فك ترميز الحزمة
-                            try { delete window.SQL_WASM_BASE64; } catch (e) { window.SQL_WASM_BASE64 = null; }
-                            console.log('📦 [SQLite] Loaded wasm binary instantly from embedded memory bundle (Zero Fetch / 100% Offline):', bytes.length, 'bytes');
-                        } catch (b64Err) {
-                            console.warn('[SQLite] Failed to decode SQL_WASM_BASE64:', b64Err.message);
+                    const decodeInlineBase64Wasm = () => {
+                        if (typeof window === 'undefined' || !window.SQL_WASM_BASE64) return null;
+                        const binStr = window.atob(window.SQL_WASM_BASE64);
+                        const len = binStr.length;
+                        const bytes = new Uint8Array(len);
+                        for (let i = 0; i < len; i++) {
+                            bytes[i] = binStr.charCodeAt(i);
                         }
-                    }
+                        try { delete window.SQL_WASM_BASE64; } catch (e) { window.SQL_WASM_BASE64 = null; }
+                        return bytes;
+                    };
 
-                    // 🥈 أولوية 2: قراءة الملف مباشرة من الهارد ديسك عبر Node fs
-                    if (!config.wasmBinary && this.fs && this.path) {
+                    // 🥇 أولوية 1: قراءة الملف مباشرة من الهارد ديسك في Electron عند التعثر لعدم فك Base64
+                    if (this.fs && this.path) {
                         try {
                             const candidates = [];
                             if (appDir) {
@@ -574,7 +568,7 @@
                         }
                     }
 
-                    // 🥉 أولوية 3: صمام أمان عبر XMLHttpRequest غير متزامن (Async XHR)
+                    // 🥈 أولوية 2: التحميل المباشر لـ sql-wasm.wasm عبر Async XHR (الأساسي للويب PWA)
                     if (!config.wasmBinary && typeof XMLHttpRequest !== 'undefined') {
                         try {
                             let baseHref = '';
@@ -586,6 +580,22 @@
                             console.log('📦 [SQLite] Loaded wasm binary via asynchronous XHR:', config.wasmBinary.byteLength, 'bytes');
                         } catch (xhrErr) {
                             console.warn('[SQLite] Async XHR wasm fallback notice:', xhrErr.message);
+                        }
+                    }
+
+                    // 🥉 أولوية 3: صمام أمان إذا تعذّر XHR/القرص (مثل file:// في المتصفح): تحميل sql-wasm-binary.js عند الحاجة فقط
+                    if (!config.wasmBinary && typeof window !== 'undefined') {
+                        try {
+                            if (!window.SQL_WASM_BASE64) {
+                                await this._loadScript('lib/sql-wasm-binary.js?v=5.1.9');
+                            }
+                            const decoded = decodeInlineBase64Wasm();
+                            if (decoded) {
+                                config.wasmBinary = decoded;
+                                console.log('📦 [SQLite] Loaded wasm binary via on-demand inline fallback:', decoded.length, 'bytes');
+                            }
+                        } catch (b64Err) {
+                            console.warn('[SQLite] Failed to load/decode SQL_WASM_BASE64 fallback:', b64Err.message);
                         }
                     }
 
