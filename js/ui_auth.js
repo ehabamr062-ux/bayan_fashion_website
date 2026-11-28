@@ -856,7 +856,115 @@ window.notifyLoginBackupForUpdate = function (newVer) {
 // =========================================================================
 // 📥 استرداد نسخة احتياطية طارئ مباشر من شاشة تسجيل الدخول (يفتح مجلد النسخ في Roaming مباشرة)
 // =========================================================================
+// 🔒 التحقق الرسمي الإلزامي من هوية المدير قبل أي عملية استعادة من شاشة القفل (يمنع تجاوز الدخول أو استبدال القاعدة لصلاحية مقيّدة)
+let _verifiedLoginRestoreExpiresAt = 0;
+
+window.isLoginRestoreAuthorized = function () {
+    return Date.now() < _verifiedLoginRestoreExpiresAt;
+};
+
+async function _authorizeLoginScreenRestore() {
+    if (window.currentUser) {
+        if (typeof checkPermission === 'function' && !checkPermission('general_settings')) {
+            if (typeof showToast === 'function') showToast('🚫 ليس لديك صلاحية استعادة النسخ الاحتياطية!', 'error');
+            return false;
+        }
+        _verifiedLoginRestoreExpiresAt = Date.now() + 30000;
+        return true;
+    }
+
+    if (typeof window.requireAdminPinForSensitiveAction === 'function') {
+        const ok = await window.requireAdminPinForSensitiveAction(
+            '🔐 تحقّق أمني قبل الاستعادة',
+            'أدخل رمز مرور المدير المسؤول الحالي للمتابعة في استعادة النسخة الاحتياطية من شاشة القفل:'
+        );
+        if (!ok) return false;
+        _verifiedLoginRestoreExpiresAt = Date.now() + 30000;
+        return true;
+    }
+
+    let adminUsers = (Array.isArray(window.users) ? window.users : (typeof users !== 'undefined' && Array.isArray(users) ? users : []))
+        .filter(u => u && (u.role === 'admin' || u.id === 1 || u.id === '1' || u.isAdmin));
+
+    if (adminUsers.length === 0 && window.BayanSQLite && window.BayanSQLite.db) {
+        try {
+            if (window.BayanSQLite.isNative && window.BayanSQLite.nativeDb) {
+                const rows = window.BayanSQLite.nativeDb.prepare("SELECT * FROM users WHERE role = 'admin' OR id = 1;").all();
+                adminUsers = (rows || []).map(r => (window.BayanSQLite._reconstructRow ? window.BayanSQLite._reconstructRow(r) : r));
+            } else {
+                const st = window.BayanSQLite.db.prepare("SELECT * FROM users WHERE role = 'admin' OR id = 1;");
+                while (st.step()) {
+                    const r = st.getAsObject();
+                    adminUsers.push(window.BayanSQLite._reconstructRow ? window.BayanSQLite._reconstructRow(r) : r);
+                }
+                st.free();
+            }
+        } catch (_) { }
+    }
+
+    const isInstalled = Boolean(
+        (typeof getStore === 'function' && (getStore('pos_settings') || getStore('bayan_install_date') || getStore('bayan_master_license'))) ||
+        (typeof localStorage !== 'undefined' && (localStorage.getItem('pos_settings') || localStorage.getItem('bayan_install_date') || localStorage.getItem('bayan_active') || localStorage.getItem('bayan_cached_users')))
+    );
+
+    const activeAdmins = adminUsers.filter(u => u && ((u.pin != null && String(u.pin).trim() !== '') || (u.pinHash != null && String(u.pinHash).trim() !== '')));
+    // التثبيت الجديد الفارغ تماماً بلا أي مدير مسجّل وبلا بيانات مثبتة يسمح بالاستعادة الأولية فقط
+    if (activeAdmins.length === 0 && !isInstalled) {
+        _verifiedLoginRestoreExpiresAt = Date.now() + 30000;
+        return true;
+    }
+
+    const enteredPin = (typeof window.showCustomPrompt === 'function')
+        ? await window.showCustomPrompt('🔐 تحقّق أمني: أدخل رمز مرور المدير المسؤول الحالي للمتابعة في الاستعادة من شاشة القفل:', '', 'password')
+        : (typeof prompt === 'function' ? prompt('🔐 تحقّق أمني: أدخل رمز مرور المدير المسؤول الحالي للمتابعة في الاستعادة من شاشة القفل:') : null);
+    if (enteredPin === null || enteredPin === undefined || !String(enteredPin).trim()) {
+        return false;
+    }
+
+    const cleanPin = String(enteredPin)
+        .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+        .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+        .trim();
+
+    let isMatched = false;
+    if (window.BayanSecurity && typeof window.BayanSecurity.verifyAdminPin === 'function') {
+        isMatched = Boolean(await window.BayanSecurity.verifyAdminPin(cleanPin));
+    }
+    if (!isMatched) {
+        for (const adm of activeAdmins) {
+            const stored = (adm.pin != null && String(adm.pin).trim() !== '') ? adm.pin : adm.pinHash;
+            if (!stored) continue;
+            if (window.BayanSecurity && typeof window.BayanSecurity.verifyPin === 'function') {
+                if (await window.BayanSecurity.verifyPin(cleanPin, stored)) {
+                    isMatched = true;
+                    break;
+                }
+            } else if (cleanPin === String(stored).trim()) {
+                isMatched = true;
+                break;
+            }
+        }
+    }
+
+    if (!isMatched) {
+        if (typeof showToast === 'function') showToast('🚫 رمز المدير غير صحيح — تم رفض الاستعادة لحماية البيانات!', 'error');
+        return false;
+    }
+
+    _verifiedLoginRestoreExpiresAt = Date.now() + 30000;
+    return true;
+}
+window._authorizeLoginScreenRestore = _authorizeLoginScreenRestore;
+
 window.triggerLoginEmergencyRestore = async function () {
+    const authorized = await _authorizeLoginScreenRestore();
+    if (!authorized) {
+        if (typeof window.resetLoginEmergencyRestoreCard === 'function') {
+            window.resetLoginEmergencyRestoreCard();
+        }
+        return;
+    }
+
     let ipc = null;
     try {
         if (typeof window !== 'undefined' && window.require) {
@@ -923,9 +1031,9 @@ window.triggerLoginEmergencyRestore = async function () {
             }
 
             if (typeof window.restoreDataFromContent === 'function') {
-                return await window.restoreDataFromContent(res.content, res.fileName, true, null);
+                return await window.restoreDataFromContent(res.content, res.fileName, null);
             } else if (typeof restoreDataFromContent === 'function') {
-                return await restoreDataFromContent(res.content, res.fileName, true, null);
+                return await restoreDataFromContent(res.content, res.fileName, null);
             }
         } catch (e) {
             console.warn("Fallback to file input in login restore:", e);
@@ -962,6 +1070,13 @@ window.resetLoginEmergencyRestoreCard = function () {
 
 window.executeLoginEmergencyRestore = async function (input) {
     if (!input || !input.files || input.files.length === 0) return;
+    const authorized = window.isLoginRestoreAuthorized() ? true : await _authorizeLoginScreenRestore();
+    if (!authorized) {
+        input.value = '';
+        window.resetLoginEmergencyRestoreCard();
+        return;
+    }
+
     const card = document.getElementById('loginEmergencyRestoreCard');
     const title = document.getElementById('loginRestoreTitle');
     const iconBox = document.getElementById('loginRestoreIconBox');
@@ -986,9 +1101,9 @@ window.executeLoginEmergencyRestore = async function (input) {
 
     try {
         if (typeof restoreData === 'function') {
-            await restoreData(input, true); // true = isEmergencyBypass
+            await restoreData(input);
         } else if (typeof window.restoreData === 'function') {
-            await window.restoreData(input, true);
+            await window.restoreData(input);
         } else {
             showToast("❌ محرك استعادة البيانات غير جاهز، يرجى المحاولة بعد قليل.", "error");
             window.resetLoginEmergencyRestoreCard();
@@ -1811,85 +1926,7 @@ if (document.readyState === 'loading') {
     bindDateFilterListeners();
 }
 
-// =========================================================================
-// 🔑 استعادة وإصلاح رمز المدير المسؤول في حالات الطوارئ (Emergency Reset Engine)
-// =========================================================================
-window.emergencyResetAdminPinPrompt = async function () {
-    const confirmMsg = "🔑 هل ترغب في إعادة ضبط رمز المدير المسؤول وتعيينه إلى (1234) للدخول فوراً؟\n\n(سيتم فك القفل وتعيين الرمز إلى 1234 لتتمكن من الدخول وتغييره لاحقاً من قسم الإعدادات)";
-    let confirmed = false;
-    if (typeof showCustomConfirm === 'function') {
-        confirmed = await new Promise(res => {
-            showCustomConfirm({
-                titleText: '🔑 استعادة حساب المدير المسؤول',
-                msg: confirmMsg,
-                confirmBtnText: 'نعم، تعيين إلى 1234',
-                cancelBtnText: 'إلغاء',
-                onConfirm: () => res(true),
-                onCancel: () => res(false)
-            });
-        });
-    } else {
-        confirmed = confirm(confirmMsg);
-    }
-
-    if (!confirmed) return;
-
-    try {
-        if (typeof setLoginLockoutState === 'function') {
-            setLoginLockoutState(0, 0);
-        }
-        const targetDb = window.db || window.bayanDB;
-        let adminUser = (window.users && Array.isArray(window.users))
-            ? window.users.find(u => u && (u.role === 'admin' || u.id === 1 || u.id === '1'))
-            : null;
-
-        if (!adminUser && targetDb && targetDb.users) {
-            const allU = await targetDb.users.toArray().catch(() => []);
-            adminUser = allU.find(u => u && (u.role === 'admin' || u.id === 1 || u.id === '1'));
-        }
-
-        const encP = (window.BayanSecurity && typeof window.BayanSecurity.encryptPin === 'function')
-            ? window.BayanSecurity.encryptPin('1234')
-            : '1234';
-
-        if (adminUser) {
-            adminUser.pin = '1234';
-            if (targetDb && targetDb.users) {
-                await targetDb.users.put({ ...adminUser, pin: encP });
-            }
-            if (window.BayanSQLite && window.BayanSQLite.isNative && window.BayanSQLite.nativeDb) {
-                try {
-                    window.BayanSQLite.nativeDb.prepare("UPDATE users SET pin = ? WHERE id = ? OR name = ?;").run(encP, adminUser.id, adminUser.name);
-                } catch (e) { }
-            }
-            if (Array.isArray(window.users)) {
-                window.users = window.users.map(u => (u.id === adminUser.id ? { ...u, pin: '1234' } : u));
-                if (typeof users !== 'undefined') users = window.users;
-            }
-            const uSelect = document.getElementById('loginUsernameInput');
-            if (uSelect) uSelect.value = adminUser.name;
-        } else {
-            if (window.BayanSQLite && window.BayanSQLite.isNative && window.BayanSQLite.nativeDb) {
-                try {
-                    window.BayanSQLite.nativeDb.prepare("UPDATE users SET pin = ? WHERE role = 'admin' OR id = 1;").run(encP);
-                } catch (e) { }
-            }
-        }
-
-        const pinInput = document.getElementById('loginPinInput');
-        if (pinInput) {
-            pinInput.value = '1234';
-            pinInput.focus();
-        }
-        const errEl = document.getElementById('loginErrorMsg');
-        if (errEl) errEl.style.display = 'none';
-
-        showToast('✅ تم ضبط رمز المدير المسؤول إلى (1234) بنجاح. اضغط تسجيل الدخول!', 'success');
-    } catch (e) {
-        console.error("Emergency reset error:", e);
-        showToast("⚠️ حدث خطأ أثناء استعادة الرمز: " + e.message, "error");
-    }
-};
+// 🔒 تمت إزالة ثغرة إعادة ضبط رمز المدير غير المصادق عليها — تغيير كلمة المرور يتم من الإعدادات بعد التحقق من الجلسة الصالحة فقط.
 
 // =========================================================================
 // 🧭 دعم وتأكيد تكامل صلاحيات التنقل والبحث (docs_navigate) مع محرك المستخدمين

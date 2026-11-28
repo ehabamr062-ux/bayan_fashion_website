@@ -213,9 +213,36 @@
                 try { this._unsubscribe(); } catch (_) { }
                 this._unsubscribe = null;
             }
+            if (this._unsubscribeCoupons) {
+                try { this._unsubscribeCoupons(); } catch (_) { }
+                this._unsubscribeCoupons = null;
+            }
+            this._couponsMap = new Map();
+            this._couponsLoaded = false;
 
             const shopId = this.getShopId();
             const colRef = db.collection('shops').doc(shopId).collection('orders');
+
+            try {
+                const couponsRef = db.collection('shops').doc(shopId).collection('coupons');
+                this._unsubscribeCoupons = couponsRef.onSnapshot(
+                    (cSnap) => {
+                        const nextMap = new Map();
+                        cSnap.forEach(doc => {
+                            const cData = doc.data() || {};
+                            const code = String(cData.code || doc.id || '').trim().toUpperCase();
+                            if (code) nextMap.set(code, cData);
+                        });
+                        this._couponsMap = nextMap;
+                        this._couponsLoaded = true;
+                        const sec = document.getElementById('online-orders-section');
+                        if (sec && !sec.classList.contains('hidden')) {
+                            this.renderTable();
+                        }
+                    },
+                    () => { /* تجاهل تعذر قراءة الكوبونات في وضع أوفلاين أو صلاحيات مقيدة */ }
+                );
+            } catch (_) { }
 
             try {
                 this._unsubscribe = colRef.onSnapshot(
@@ -1110,6 +1137,7 @@
                 const dtStr = o.date ? new Date(o.date).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '-';
                 const isConverted = Boolean(o.posInvoiceNo || stKey === 'confirmed');
                 const bd = this._getOrderMoneyBreakdown(o);
+                const pv = this.verifyOrderPricingAgainstPOS(o);
 
                 return `
                     <tr style="${isChecked ? 'background:#fef2f2;' : ''}">
@@ -1123,8 +1151,9 @@
                             <div style="font-size:0.78rem; color:#64748b;">📱 ${this._esc(o.phone1 || '-')} • 📍 ${this._esc(o.city || '-')}</div>
                         </td>
                         <td style="text-align:center; font-weight:900;">${itemsCount}</td>
-                        <td style="text-align:center; font-weight:900; color:#059669;">
+                        <td style="text-align:center; font-weight:900; color:${pv.hasMismatch ? '#dc2626' : '#059669'};">
                             <div>${bd.codDue.toFixed(2)} ج.م</div>
+                            ${pv.hasMismatch ? `<div style="font-size:0.7rem; color:#991b1b; background:#fee2e2; border:1px solid #fca5a5; border-radius:6px; padding:1px 6px; display:inline-block; margin-top:2px; font-weight:900;" title="${this._esc(pv.issues.join(' | '))}">⚠️ فرق تسعير (POS: ${pv.verifiedCodDue.toFixed(2)} ج.م)</div>` : ''}
                             ${bd.isPrepaid ? `<div style="font-size:0.7rem; color:#b45309; background:#fef3c7; border:1px solid #fde68a; border-radius:6px; padding:1px 6px; display:inline-block; margin-top:2px;">💳 شحن مقدم -${bd.prepaidShip.toFixed(0)} ج.م</div>` : ''}
                         </td>
                         <td style="text-align:center;">
@@ -1230,6 +1259,182 @@
             }
         },
 
+        // 🛡️ إعادة التحقق الصارم من أسعار الأصناف والخصومات والكوبون والإجمالي مقابل بيانات الكاشير الرسمية (POS)
+        verifyOrderPricingAgainstPOS(order) {
+            const items = Array.isArray(order && order.items) ? order.items : [];
+            const bd = this._getOrderMoneyBreakdown(order);
+            const issues = [];
+            const verifiedItems = [];
+
+            let submittedItemsSub = 0;
+            let verifiedItemsSub = 0;
+            let unmatchedCount = 0;
+            let hasPriceMismatch = false;
+
+            items.forEach((it) => {
+                const match = this.matchOrderItemToPOS(it);
+                const qty = parseFloat(it && it.qty);
+                const submittedPrice = parseFloat(it && it.price);
+                const validQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+                const safeSubmittedPrice = Number.isFinite(submittedPrice) ? submittedPrice : 0;
+
+                if (!Number.isFinite(qty) || qty <= 0) {
+                    issues.push(`كمية غير صالحة للصنف "${(it && it.name) || 'غير محدد'}"`);
+                    hasPriceMismatch = true;
+                }
+                if (!Number.isFinite(submittedPrice) || submittedPrice < 0) {
+                    issues.push(`سعر سالب أو غير صالح للصنف "${(it && it.name) || 'غير محدد'}"`);
+                    hasPriceMismatch = true;
+                }
+
+                let posUnitPrice = null;
+                if (match.matched && match.product) {
+                    const varPrice = match.variant && parseFloat(match.variant.price);
+                    const prodPrice = parseFloat(match.product.price);
+                    posUnitPrice = (Number.isFinite(varPrice) && varPrice > 0)
+                        ? varPrice
+                        : (Number.isFinite(prodPrice) ? prodPrice : 0);
+                } else {
+                    unmatchedCount++;
+                }
+
+                const effectiveUnitPrice = (posUnitPrice !== null) ? posUnitPrice : Math.max(0, safeSubmittedPrice);
+                const itemMismatch = (posUnitPrice !== null) && Math.abs(safeSubmittedPrice - posUnitPrice) > 0.01;
+                if (itemMismatch) {
+                    hasPriceMismatch = true;
+                    issues.push(`اختلاف سعر "${(it && it.name) || (match.product && match.product.name) || 'صنف'}": بالطلب ${safeSubmittedPrice.toFixed(2)} ج.م مقابل سعر الكاشير ${posUnitPrice.toFixed(2)} ج.م`);
+                }
+
+                submittedItemsSub += Math.max(0, safeSubmittedPrice) * validQty;
+                verifiedItemsSub += effectiveUnitPrice * validQty;
+
+                verifiedItems.push({
+                    rawItem: it,
+                    match,
+                    qty: validQty,
+                    submittedPrice: safeSubmittedPrice,
+                    posUnitPrice,
+                    verifiedUnitPrice: effectiveUnitPrice,
+                    hasPriceMismatch: itemMismatch
+                });
+            });
+
+            const submittedSubtotalField = (order && order.subtotal !== undefined && order.subtotal !== null && order.subtotal !== '')
+                ? parseFloat(order.subtotal)
+                : submittedItemsSub;
+            const safeSubField = Number.isFinite(submittedSubtotalField) ? submittedSubtotalField : 0;
+            if (safeSubField < -0.01 || Math.abs(safeSubField - verifiedItemsSub) > 0.5) {
+                hasPriceMismatch = true;
+                if (Math.abs(safeSubField - submittedItemsSub) > 0.5 || safeSubField < 0) {
+                    issues.push(`اختلاف المجموع الفرعي: بالطلب ${safeSubField.toFixed(2)} ج.م مقابل المحسوب ${verifiedItemsSub.toFixed(2)} ج.م`);
+                }
+            }
+
+            const rawDisc = bd.rawDisc;
+            const rawShip = bd.rawShip;
+            let verifiedDiscount = rawDisc;
+            let couponMismatch = false;
+            const couponCode = String((order && order.couponCode) || '').trim().toUpperCase();
+
+            if (rawDisc < -0.01 || rawShip < -0.01) {
+                hasPriceMismatch = true;
+                issues.push('قيمة خصم أو شحن سالبة غير صالحة');
+            }
+            if (rawDisc > verifiedItemsSub + 0.01) {
+                couponMismatch = true;
+                verifiedDiscount = 0;
+                issues.push(`قيمة الخصم (${rawDisc.toFixed(2)} ج.م) تتجاوز إجمالي الأصناف (${verifiedItemsSub.toFixed(2)} ج.م)`);
+            }
+
+            if (couponCode) {
+                const couponsMap = (this._couponsMap instanceof Map) ? this._couponsMap : new Map();
+                const couponDoc = couponsMap.get(couponCode);
+                if (this._couponsLoaded && !couponDoc) {
+                    couponMismatch = true;
+                    verifiedDiscount = 0;
+                    issues.push(`الكوبون "${couponCode}" غير موجود في كوبونات المتجر المعتمدة`);
+                } else if (couponDoc) {
+                    if (couponDoc.active === false) {
+                        couponMismatch = true;
+                        verifiedDiscount = 0;
+                        issues.push(`الكوبون "${couponCode}" معطّل وغير مفعّل`);
+                    }
+                    const orderTs = order && order.date ? new Date(order.date).getTime() : Date.now();
+                    if (couponDoc.expireAt && Number.isFinite(orderTs) && new Date(couponDoc.expireAt).getTime() < orderTs) {
+                        couponMismatch = true;
+                        verifiedDiscount = 0;
+                        issues.push(`الكوبون "${couponCode}" منتهي الصلاحية`);
+                    }
+                    const docVal = parseFloat(couponDoc.value) || 0;
+                    const docType = String(couponDoc.type || 'fixed');
+                    const ordVal = parseFloat(order.couponValue);
+                    if ((order.couponType && String(order.couponType) !== docType) || (Number.isFinite(ordVal) && Math.abs(ordVal - docVal) > 0.01)) {
+                        couponMismatch = true;
+                        issues.push(`بيانات الكوبون "${couponCode}" بالطلب لا تطابق القيمة الرسمية (${docType === 'percent' ? docVal + '%' : docVal + ' ج.م'})`);
+                    }
+                    const minOrder = parseFloat(couponDoc.minOrder) || 0;
+                    if (minOrder > 0 && verifiedItemsSub + 0.01 < minOrder) {
+                        couponMismatch = true;
+                        verifiedDiscount = 0;
+                        issues.push(`إجمالي الطلب (${verifiedItemsSub.toFixed(2)}) أقل من الحد الأدنى للكوبون (${minOrder.toFixed(2)})`);
+                    }
+                    const expectedCouponDisc = (docType === 'percent')
+                        ? Math.round(verifiedItemsSub * (Math.max(0, Math.min(100, docVal)) / 100))
+                        : Math.min(verifiedItemsSub, Math.max(0, docVal));
+                    const totalQtyAll = verifiedItems.reduce((s, vi) => s + vi.qty, 0);
+                    if (!couponMismatch && rawDisc > expectedCouponDisc + 0.5 && (items.length === 1 && totalQtyAll <= 1)) {
+                        couponMismatch = true;
+                        verifiedDiscount = expectedCouponDisc;
+                        issues.push(`الخصم المطبق (${rawDisc.toFixed(2)} ج.م) أكبر من قيمة الكوبون الفعلية (${expectedCouponDisc.toFixed(2)} ج.م)`);
+                    }
+                } else {
+                    const ordVal = parseFloat(order.couponValue) || 0;
+                    if (order.couponType === 'percent' && (ordVal < 0 || ordVal > 100)) {
+                        couponMismatch = true;
+                        verifiedDiscount = 0;
+                        issues.push(`نسبة خصم كوبون غير صالحة (${ordVal}%)`);
+                    }
+                }
+            } else if (rawDisc > 0) {
+                const totalQtyAll = verifiedItems.reduce((s, vi) => s + vi.qty, 0);
+                if (items.length === 1 && totalQtyAll <= 1 && rawDisc > 0.5) {
+                    couponMismatch = true;
+                    verifiedDiscount = 0;
+                    issues.push(`خصم غير مبرر (${rawDisc.toFixed(2)} ج.م) بدون كوبون أو عرض كميات`);
+                }
+            }
+
+            if (couponMismatch) hasPriceMismatch = true;
+
+            const safeVerifiedDiscount = Math.max(0, Math.min(verifiedItemsSub, verifiedDiscount));
+            const verifiedNetProducts = Math.max(0, verifiedItemsSub - safeVerifiedDiscount);
+            const verifiedTotalWithShip = verifiedNetProducts + Math.max(0, rawShip);
+            const verifiedCodDue = bd.isPrepaid ? verifiedNetProducts : verifiedTotalWithShip;
+
+            if ((order && order.grandTotal !== undefined && (parseFloat(order.grandTotal) || 0) < -0.01) || Math.abs(bd.codDue - verifiedCodDue) > 0.5) {
+                hasPriceMismatch = true;
+                issues.push(`عدم تطابق الإجمالي المستحق: المرسل ${(bd.codDue).toFixed(2)} ج.م مقابل المحسوب بالـ POS ${verifiedCodDue.toFixed(2)} ج.م`);
+            }
+
+            return {
+                hasMismatch: hasPriceMismatch,
+                couponMismatch,
+                unmatchedCount,
+                issues,
+                verifiedItems,
+                submittedItemsSub,
+                verifiedItemsSub,
+                submittedDiscount: rawDisc,
+                verifiedDiscount: safeVerifiedDiscount,
+                shippingFee: Math.max(0, rawShip),
+                verifiedNetProducts,
+                verifiedTotalWithShip,
+                verifiedCodDue,
+                submittedCodDue: bd.codDue,
+                totalDiff: bd.codDue - verifiedCodDue
+            };
+        },
+
         _getOrderMoneyBreakdown(order) {
             const items = Array.isArray(order && order.items) ? order.items : [];
             const rawSub = parseFloat(order && order.subtotal) || items.reduce((s, it) => s + ((parseFloat(it.price) || 0) * (parseFloat(it.qty) || 1)), 0);
@@ -1262,9 +1467,11 @@
             const items = Array.isArray(order.items) ? order.items : [];
             const isConverted = Boolean(order.posInvoiceNo || order.status === 'confirmed');
             const stMeta = STATUS_META[order.status || 'new'] || STATUS_META.new;
+            const pv = this.verifyOrderPricingAgainstPOS(order);
 
             const itemRowsHtml = items.map((it, idx) => {
-                const match = this.matchOrderItemToPOS(it);
+                const vItem = pv.verifiedItems[idx] || {};
+                const match = vItem.match || this.matchOrderItemToPOS(it);
                 let stockTag = '';
                 if (!match.matched) {
                     stockTag = '<span style="background:#fee2e2; color:#991b1b; padding:2px 7px; border-radius:6px; font-size:0.74rem; font-weight:800;">⚠️ غير مربوط بالـ POS</span>';
@@ -1273,18 +1480,35 @@
                 } else {
                     stockTag = `<span style="background:#dcfce7; color:#166534; padding:2px 7px; border-radius:6px; font-size:0.74rem; font-weight:800;">✅ متوفر (${match.availableStock})</span>`;
                 }
+                const subPrice = parseFloat(it.price) || 0;
+                const priceCellHtml = vItem.hasPriceMismatch && vItem.posUnitPrice !== null
+                    ? `<div style="color:#dc2626; text-decoration:line-through; font-size:0.78rem;">${subPrice.toFixed(2)}</div><div style="color:#059669; font-weight:900;">${vItem.posUnitPrice.toFixed(2)} (POS)</div>`
+                    : `${subPrice.toFixed(2)}`;
                 return `
-                    <tr style="border-bottom:1px solid #e2e8f0;">
+                    <tr style="border-bottom:1px solid #e2e8f0; ${vItem.hasPriceMismatch ? 'background:#fef2f2;' : ''}">
                         <td style="padding:8px; text-align:center;">${idx + 1}</td>
                         <td style="padding:8px; font-weight:800;">${this._esc(it.name)}</td>
                         <td style="padding:8px; text-align:center;">${this._esc(it.size || '-')}</td>
                         <td style="padding:8px; text-align:center;">${this._esc(it.color || '-')}</td>
                         <td style="padding:8px; text-align:center; font-weight:900;">${parseFloat(it.qty) || 1}</td>
-                        <td style="padding:8px; text-align:center;">${(parseFloat(it.price) || 0).toFixed(2)}</td>
+                        <td style="padding:8px; text-align:center;">${priceCellHtml}</td>
                         <td style="padding:8px; text-align:center;">${stockTag}</td>
                     </tr>
                 `;
             }).join('');
+
+            const pricingWarningHtml = pv.hasMismatch ? `
+                <div style="background:#fef2f2; border:2px solid #f87171; border-radius:12px; padding:12px 14px; margin-bottom:14px; color:#7f1d1d;">
+                    <div style="font-weight:900; font-size:0.95rem; margin-bottom:6px;">🚨 تحذير أمان: اختلاف في الأسعار أو الخصم عن تسعير الكاشير الرسمي (POS)</div>
+                    <ul style="margin:0 0 8px 0; padding-right:18px; font-size:0.84rem; font-weight:700;">
+                        ${pv.issues.map(msg => `<li>${this._esc(msg)}</li>`).join('')}
+                    </ul>
+                    <div style="font-size:0.84rem; font-weight:900; color:#991b1b;">
+                        ✅ المستحق الفعلي وفق أسعار الكاشير: <span>${pv.verifiedCodDue.toFixed(2)} ج.م</span>
+                        (بدلاً من المرسل: <span>${pv.submittedCodDue.toFixed(2)} ج.م</span>)
+                    </div>
+                </div>
+            ` : '';
 
             const bd = this._getOrderMoneyBreakdown(order);
             const rawSub = bd.rawSub;
@@ -1336,6 +1560,8 @@
                         </thead>
                         <tbody>${itemRowsHtml}</tbody>
                     </table>
+
+                    ${pricingWarningHtml}
 
                     <div style="background:#ecfdf5; border:1.5px solid #a7f3d0; padding:14px 16px; border-radius:12px; margin-bottom:16px; display:flex; flex-direction:column; gap:6px;">
                         <div style="display:flex; justify-content:space-between; font-size:0.88rem; color:#334155; font-weight:800;">
@@ -1432,6 +1658,17 @@
                 return;
             }
 
+            const pv = this.verifyOrderPricingAgainstPOS(order);
+            if (pv.hasMismatch && typeof confirm === 'function') {
+                const summaryIssues = pv.issues.slice(0, 4).join('\n• ');
+                const proceed = confirm(
+                    `⚠️ تحذير: تم رصد اختلاف في أسعار أو خصم الطلب #${order.seqId || order.id} عن أسعار الكاشير:\n\n• ${summaryIssues}\n\n` +
+                    `الإجمالي بالطلب: ${pv.submittedCodDue.toFixed(2)} ج.م — المحسوب بالكاشير: ${pv.verifiedCodDue.toFixed(2)} ج.م\n\n` +
+                    `سيتم تحميل الأصناف بأسعار الكاشير الرسمية للمراجعة. هل تريد المتابعة؟`
+                );
+                if (!proceed) return;
+            }
+
             const modal = document.getElementById('onlineOrderDetailsModal');
             if (modal) modal.remove();
 
@@ -1441,9 +1678,13 @@
                 window.cart.length = 0;
 
                 const items = Array.isArray(order.items) ? order.items : [];
-                items.forEach(it => {
+                items.forEach((it, idx) => {
                     const m = this.matchOrderItemToPOS(it);
                     const p = m.product;
+                    const verifiedRow = pv.verifiedItems[idx];
+                    const verifiedPrice = verifiedRow
+                        ? verifiedRow.verifiedUnitPrice
+                        : ((m.variant && parseFloat(m.variant.price) > 0) ? parseFloat(m.variant.price) : (p ? (parseFloat(p.price) || 0) : (parseFloat(it.price) || 0)));
                     window.cart.push({
                         id: p ? p.id : (it.pos_id || Date.now() + Math.random()),
                         name: p ? p.name : it.name,
@@ -1453,8 +1694,8 @@
                         color: (m.variant && m.variant.color) || it.color || '',
                         selectedSize: (m.variant && m.variant.size) || it.size || '',
                         selectedColor: (m.variant && m.variant.color) || it.color || '',
-                        qty: parseFloat(it.qty) || 1,
-                        price: parseFloat(it.price) || (p ? parseFloat(p.price) : 0),
+                        qty: verifiedRow ? verifiedRow.qty : (parseFloat(it.qty) || 1),
+                        price: verifiedPrice,
                         cost: (m.variant && parseFloat(m.variant.cost)) || (p ? parseFloat(p.cost) : 0) || 0,
                         unit: (p && p.unit) || 'قطعة',
                         unitFactor: 1
@@ -1465,12 +1706,18 @@
                 if (custInp) custInp.value = order.customerName || 'عميل أونلاين';
                 const bdNotes = this._getOrderMoneyBreakdown(order);
                 const notesInp = document.getElementById('salesNotes');
-                if (notesInp) notesInp.value = `طلب أونلاين #${order.id} | ${order.city || ''} - ${order.address || ''} | ${order.phone1 || ''}${bdNotes.isPrepaid ? ` | شحن مدفوع مقدماً (-${bdNotes.prepaidShip.toFixed(0)} ج.م) والمطلوب عند الاستلام ${bdNotes.codDue.toFixed(0)} ج.م` : ''}`;
+                if (notesInp) notesInp.value = `طلب أونلاين #${order.id} | ${order.city || ''} - ${order.address || ''} | ${order.phone1 || ''}${bdNotes.isPrepaid ? ` | شحن مدفوع مقدماً (-${bdNotes.prepaidShip.toFixed(0)} ج.م) والمطلوب عند الاستلام ${pv.verifiedCodDue.toFixed(0)} ج.م` : ''}${pv.hasMismatch ? ' | [تم التحقق بأسعار POS الرسمية]' : ''}`;
 
-                window._pendingOnlineOrderForPos = { firestoreId: order.firestoreId || order.id, id: order.id };
+                window._pendingOnlineOrderForPos = { firestoreId: order.firestoreId || order.id, id: order.id, pricingMismatch: pv.hasMismatch ? pv : null };
                 if (typeof renderCart === 'function') renderCart();
                 if (typeof updateTotal === 'function') updateTotal();
-                if (typeof showToast === 'function') showToast(`🛒 تم تحميل طلب أونلاين #${order.id} في شاشة الكاشير بنجاح!`, 'success');
+                if (typeof showToast === 'function') {
+                    if (pv.hasMismatch) {
+                        showToast(`⚠️ تنبيه: تم تحميل طلب #${order.id} بأسعار POS الرسمية لوجود فرق سعر/خصم عن الطلب!`, 'warning', 7000);
+                    } else {
+                        showToast(`🛒 تم تحميل طلب أونلاين #${order.id} في شاشة الكاشير بنجاح!`, 'success');
+                    }
+                }
             }, 120);
         },
 
@@ -1484,6 +1731,17 @@
             if (order.posInvoiceNo || order.status === 'confirmed') {
                 if (typeof showToast === 'function') showToast('⚠️ هذا الطلب محوّل مسبقاً إلى فاتورة بيع!', 'warning');
                 return;
+            }
+
+            const pv = this.verifyOrderPricingAgainstPOS(order);
+            if (pv.hasMismatch && typeof confirm === 'function') {
+                const summaryIssues = pv.issues.slice(0, 4).join('\n• ');
+                const proceed = confirm(
+                    `⚠️ تحذير أمان: اختلاف سعر/خصم في الطلب #${order.seqId || order.id}:\n\n• ${summaryIssues}\n\n` +
+                    `الإجمالي بالطلب: ${pv.submittedCodDue.toFixed(2)} ج.م — الإجمالي الرسمي بالـ POS: ${pv.verifiedCodDue.toFixed(2)} ج.م\n\n` +
+                    `سيتم اعتماد أسعار وإجمالي الـ POS الرسمي عند الحفظ. هل تريد تأكيد التحويل؟`
+                );
+                if (!proceed) return;
             }
             this._convertingOrders.add(lockKey);
 
@@ -1501,11 +1759,15 @@
 
             items.forEach((it, idx) => {
                 const m = this.matchOrderItemToPOS(it);
-                const qty = parseFloat(it.qty) || 1;
-                const price = parseFloat(it.price) || 0;
+                const verifiedRow = pv.verifiedItems[idx];
+                const qty = verifiedRow ? verifiedRow.qty : (parseFloat(it.qty) || 1);
+                const price = verifiedRow
+                    ? verifiedRow.verifiedUnitPrice
+                    : ((m.variant && parseFloat(m.variant.price) > 0) ? parseFloat(m.variant.price) : (m.product ? (parseFloat(m.product.price) || 0) : (parseFloat(it.price) || 0)));
                 const cost = (m.variant && parseFloat(m.variant.cost)) || (m.product ? parseFloat(m.product.cost) : 0) || 0;
                 const lineTotal = qty * price;
                 const lineProfit = (price - cost) * qty;
+                const verifiedInvTotal = (pv.verifiedCodDue > 0 || pv.verifiedNetProducts >= 0) ? pv.verifiedCodDue : lineTotal;
 
                 if (m.matched && m.product && window.FashionStockEngine) {
                     window.FashionStockEngine.applyMovement({
@@ -1536,16 +1798,16 @@
                     cost,
                     total: lineTotal,
                     profit: lineProfit,
-                    paid: idx === 0 ? (parseFloat(order.grandTotal) || lineTotal) : 0,
-                    paidAmount: idx === 0 ? (parseFloat(order.grandTotal) || lineTotal) : 0,
+                    paid: idx === 0 ? verifiedInvTotal : 0,
+                    paidAmount: idx === 0 ? verifiedInvTotal : 0,
                     remaining: 0,
                     method: 'كاش',
                     warehouse: activeWH,
                     cashier: cashierName,
                     user: cashierName,
                     isInvoiceHead: idx === 0 ? 1 : 0,
-                    invoiceGrandTotal: parseFloat(order.grandTotal) || lineTotal,
-                    notes: `طلب أونلاين #${order.id} | ${order.city || ''} - ${order.address || ''}${this._getOrderMoneyBreakdown(order).isPrepaid ? ` | شحن مدفوع مقدماً (-${this._getOrderMoneyBreakdown(order).prepaidShip.toFixed(0)} ج.م)` : ''}`
+                    invoiceGrandTotal: verifiedInvTotal,
+                    notes: `طلب أونلاين #${order.id} | ${order.city || ''} - ${order.address || ''}${this._getOrderMoneyBreakdown(order).isPrepaid ? ` | شحن مدفوع مقدماً (-${this._getOrderMoneyBreakdown(order).prepaidShip.toFixed(0)} ج.م)` : ''}${pv.hasMismatch ? ' | [معتمد بتسعير POS]' : ''}`
                 });
             });
 

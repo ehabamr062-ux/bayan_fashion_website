@@ -1090,14 +1090,17 @@ window.selectVariantAndAddToCart = selectVariantAndAddToCart;
 window.showVariantSelectionModal = showVariantSelectionModal;
 
 function renderVariantSelectElements(item, index, cartType = 'sales') {
+    const _escVar = (typeof escapeHtml === 'function')
+        ? escapeHtml
+        : (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
     // 🔒 إذا كان المرتجع مربوطاً بفاتورة أصلية، يتم تثبيت المقاس واللون منعاً للتلاعب أو تغيير التشكيلة
     const hasLinkedOriginalInvoice = !!(
         (item.invoiceId && item.invoiceId !== '-' && item.invoiceId !== '---') ||
         (item.originalInvoiceId && item.originalInvoiceId !== '-' && item.originalInvoiceId !== '---')
     );
     if ((cartType === 'return' || cartType === 'purReturn') && hasLinkedOriginalInvoice) {
-        const displaySize = item.selectedSize || item.size || 'عام';
-        const displayColor = item.selectedColor || item.color || 'عام';
+        const displaySize = _escVar(item.selectedSize || item.size || 'عام');
+        const displayColor = _escVar(item.selectedColor || item.color || 'عام');
         const sizeElement = `<span style="background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; padding:3px 10px; border-radius:6px; font-weight:900; font-size:0.82rem; display:inline-flex; align-items:center; gap:3px;" title="المقاس مثبت من الفاتورة الأصلية">${displaySize} <span style="font-size:0.7rem;">🔒</span></span>`;
         const colorElement = `<span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:3px 10px; border-radius:6px; font-weight:900; font-size:0.82rem; display:inline-flex; align-items:center; gap:3px;" title="اللون مثبت من الفاتورة الأصلية">${displayColor} <span style="font-size:0.7rem;">🔒</span></span>`;
         return { sizeElement, colorElement };
@@ -1159,17 +1162,17 @@ function renderVariantSelectElements(item, index, cartType = 'sales') {
             const st = getVarStockInWH(s, currentColor);
             const isSelected = (item.selectedSize || currentSize) === s;
             const stockLabel = showStock ? ` (${st > 0 ? st : '0 ❌'})` : '';
-            return `<option value="${s}" ${isSelected ? 'selected' : ''} ${showStock && st <= 0 && !isSelected ? 'style="color:#94a3b8;"' : ''}>${s}${stockLabel}</option>`;
+            return `<option value="${_escVar(s)}" ${isSelected ? 'selected' : ''} ${showStock && st <= 0 && !isSelected ? 'style="color:#94a3b8;"' : ''}>${_escVar(s)}${stockLabel}</option>`;
         }).join('');
-        sizeElement = `<select onchange="updateItemVariantAttr(${index}, 'size', this.value, '${cartType}')" title="اختر المقاس"
+        sizeElement = `<select onchange="updateItemVariantAttr(${index}, 'size', this.value, '${_escVar(cartType)}')" title="اختر المقاس"
             style="width: 90px; max-width: 100%; border: 1.5px solid #a7f3d0; background: #ecfdf5; color: #047857; border-radius: 6px; padding: 4px 2px; font-weight: 900; font-size: 0.82rem; outline: none; cursor: pointer; text-align: center;">
             ${sizeOptions}
         </select>`;
     } else if (availableSizes.length === 1) {
         const displaySize = availableSizes[0];
-        sizeElement = `<span style="background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; padding:2px 8px; border-radius:6px; font-weight:900; font-size:0.82rem;">${displaySize}</span>`;
+        sizeElement = `<span style="background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; padding:2px 8px; border-radius:6px; font-weight:900; font-size:0.82rem;">${_escVar(displaySize)}</span>`;
     } else if (currentSize && currentSize !== '-' && currentSize !== 'عام' && currentSize !== 'قياسي') {
-        sizeElement = `<span style="background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; padding:2px 8px; border-radius:6px; font-weight:900; font-size:0.82rem;">${currentSize}</span>`;
+        sizeElement = `<span style="background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; padding:2px 8px; border-radius:6px; font-weight:900; font-size:0.82rem;">${_escVar(currentSize)}</span>`;
     }
 
     // 2. خيارات الألوان: مرتبطة بالمقاس الحالي المحدد حصراً
@@ -1200,17 +1203,17 @@ function renderVariantSelectElements(item, index, cartType = 'sales') {
             const st = getVarStockInWH(currentSize, c);
             const isSelected = (item.selectedColor || currentColor) === c;
             const stockLabel = showStock ? ` (${st > 0 ? st : '0 ❌'})` : '';
-            return `<option value="${c}" ${isSelected ? 'selected' : ''} ${showStock && st <= 0 && !isSelected ? 'style="color:#94a3b8;"' : ''}>${c}${stockLabel}</option>`;
+            return `<option value="${_escVar(c)}" ${isSelected ? 'selected' : ''} ${showStock && st <= 0 && !isSelected ? 'style="color:#94a3b8;"' : ''}>${_escVar(c)}${stockLabel}</option>`;
         }).join('');
-        colorElement = `<select onchange="updateItemVariantAttr(${index}, 'color', this.value, '${cartType}')" title="اختر اللون"
+        colorElement = `<select onchange="updateItemVariantAttr(${index}, 'color', this.value, '${_escVar(cartType)}')" title="اختر اللون"
             style="width: 90px; max-width: 100%; border: 1.5px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; border-radius: 6px; padding: 4px 2px; font-weight: 900; font-size: 0.82rem; outline: none; cursor: pointer; text-align: center;">
             ${colorOptions}
         </select>`;
     } else if (availableColors.length === 1) {
         const displayColor = availableColors[0];
-        colorElement = `<span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:2px 8px; border-radius:6px; font-weight:900; font-size:0.82rem;">${displayColor}</span>`;
+        colorElement = `<span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:2px 8px; border-radius:6px; font-weight:900; font-size:0.82rem;">${_escVar(displayColor)}</span>`;
     } else if (currentColor && currentColor !== '-' && currentColor !== 'عام' && currentColor !== 'موحد') {
-        colorElement = `<span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:2px 8px; border-radius:6px; font-weight:900; font-size:0.82rem;">${currentColor}</span>`;
+        colorElement = `<span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:2px 8px; border-radius:6px; font-weight:900; font-size:0.82rem;">${_escVar(currentColor)}</span>`;
     }
 
     // مزامنة صامتة لكائن التشكيلة item.selectedVariant لضمان مطابقة الذاكرة مع المقاس واللون المعروض

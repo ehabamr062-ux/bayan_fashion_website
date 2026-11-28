@@ -35,6 +35,24 @@
             return clean.startsWith('SHOP_') && clean !== 'SHOP_DEFAULT' && clean.length >= 10;
         },
 
+        // 🔒 التحقق الصارم من ملكية أي سجل سحابي للمحل (يمنع تسرب SQL LIKE '_' wildcard أو تشابه الأسماء)
+        _isOwnedByShop: function (row, shopId, expectedIdPrefix = null) {
+            if (!row || typeof row !== 'object' || !this.isValidShopId(shopId)) return false;
+            const raw = (row.raw_json && typeof row.raw_json === 'object') ? row.raw_json : {};
+            const colShop = row.shop_id != null ? String(row.shop_id).trim() : '';
+            const rawShop = raw.shop_id != null ? String(raw.shop_id).trim() : '';
+            if (colShop && colShop !== shopId) return false;
+            if (rawShop && rawShop !== shopId) return false;
+
+            const rowId = row.id != null ? String(row.id) : '';
+            const idMatchesShop = expectedIdPrefix
+                ? rowId.startsWith(expectedIdPrefix)
+                : (rowId === shopId || rowId.startsWith(`${shopId}_`) || rowId.startsWith(`PAIR_EVENT_${shopId}_`) || rowId.startsWith(`CONFIG_CUSTOMERS_LIST_${shopId}`));
+
+            if (rowId && !idMatchesShop) return false;
+            return colShop === shopId || rawShop === shopId || Boolean(rowId && idMatchesShop);
+        },
+
         // 🔒 التحقق الحاسم من ترخيص المزامنة السحابية قبل أي اتصال بالسحابة (حظر قاطع وفوري لأي باقة بدون ترخيص سحابي صريح)
         _isAllowed: function () {
             try {
@@ -432,13 +450,17 @@
             if (!cfg.supabaseUrl || !cfg.supabaseKey) {
                 return { success: false, message: 'بيانات رابط المشروع أو المفتاح غير مكتملة' };
             }
+            const shopId = typeof this.getShopId === 'function' ? this.getShopId() : (cfg.shopId || '');
+            if (!this.isValidShopId(shopId)) {
+                return { success: false, message: '⚠️ كود المتجر (shopId) غير صالح أو غير مهيأ — تم إيقاف الاتصال لحماية عزل البيانات' };
+            }
             try {
-                let res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/products?select=id&limit=1`, {
+                let res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/products?id=like.${encodeURIComponent(shopId + '_PROD_%')}&select=id&limit=1`, {
                     method: 'GET',
                     headers: this._getHeaders()
                 });
                 if (!res.ok) {
-                    res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/?limit=1`, {
+                    res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/shop_settings?id=eq.${encodeURIComponent(shopId)}&select=id&limit=1`, {
                         method: 'GET',
                         headers: this._getHeaders()
                     });
@@ -669,8 +691,10 @@
         },
 
         _buildTransactionCloudRow: function (data, shopId) {
-            if (!data) return null;
-            if (data.id && data.invoice_id && data.raw_json) return data;
+            if (!data || !this.isValidShopId(shopId)) return null;
+            if (data.id && data.invoice_id && data.raw_json) {
+                return this._isOwnedByShop(data, shopId) ? data : null;
+            }
 
             const rows = Array.isArray(data) ? data : [data];
             const headRow = rows.find(r => r && r.isInvoiceHead) || rows[0];
@@ -740,8 +764,10 @@
         },
 
         _buildProductCloudRow: function (p, shopId) {
-            if (!p) return null;
-            if (p.id && String(p.id).startsWith(`${shopId}_PROD_`) && p.raw_json) return p;
+            if (!p || !this.isValidShopId(shopId)) return null;
+            if (p.id && String(p.id).startsWith(`${shopId}_PROD_`) && p.raw_json) {
+                return this._isOwnedByShop(p, shopId, `${shopId}_PROD_`) ? p : null;
+            }
             const localProdId = String(p.id || p.barcode || Math.random().toString(36).substring(2, 9));
             return {
                 id: `${shopId}_PROD_${localProdId}`,
@@ -793,6 +819,16 @@
                         try {
                             data = typeof qItem.raw_json === 'string' ? JSON.parse(qItem.raw_json) : qItem.raw_json;
                         } catch (e) {
+                            invalidIds.push(qItem.id);
+                            continue;
+                        }
+
+                        // 🔒 عزل المتاجر قبل رفع أي بند من طابور المزامنة
+                        if (data && data.shop_id && String(data.shop_id).trim() !== shopId) {
+                            invalidIds.push(qItem.id);
+                            continue;
+                        }
+                        if (data && data.raw_json && data.raw_json.shop_id && String(data.raw_json.shop_id).trim() !== shopId) {
                             invalidIds.push(qItem.id);
                             continue;
                         }
@@ -913,9 +949,10 @@
 
         _pushSingleTransactionData: async function (data, shopId, cfg) {
             try {
-                if (!data) return false;
+                if (!data || !this.isValidShopId(shopId)) return false;
                 // إذا كانت البيانات مجهزة مسبقاً بصيغة جدول transactions في Supabase
                 if (data.id && data.invoice_id && data.raw_json) {
+                    if (!this._isOwnedByShop(data, shopId)) return false;
                     const res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?on_conflict=id`, {
                         method: 'POST',
                         headers: this._getHeaders(),
@@ -1223,8 +1260,8 @@
                     if (Array.isArray(vpRows) && vpRows.length > 0) {
                         let deletedAnyProd = false;
                         for (const vp of vpRows) {
+                            if (!this._isOwnedByShop(vp, shopId, `${shopId}_VOIDPROD_`)) continue;
                             const rawVp = vp.raw_json || {};
-                            if (rawVp.shop_id && rawVp.shop_id !== shopId) continue;
                             const delPid = String(rawVp.productId || vp.id.replace(`${shopId}_VOIDPROD_`, '')).trim();
                             if (!delPid) continue;
                             for (let pi = pList.length - 1; pi >= 0; pi--) {
@@ -1357,9 +1394,8 @@
                     const productsToPersist = [];
 
                     for (const remProd of remoteRows) {
+                        if (!this._isOwnedByShop(remProd, shopId, `${shopId}_PROD_`)) continue;
                         const rj = remProd.raw_json || {};
-                        const rowShopId = rj.shop_id || (remProd.id.startsWith(shopId + '_') ? shopId : null);
-                        if (rowShopId !== shopId) continue;
 
                         const rawLocalId = String(rj.localId || rj.id || remProd.id.replace(`${shopId}_PROD_`, ''));
                         const remBarcode = String(remProd.barcode || '').trim();
@@ -1661,10 +1697,9 @@
                 }
 
                 remoteList.forEach(item => {
+                    // 🔒 عزل المتاجر الصارم: رفض أي حركة لا تنتمي للمحل (حتى مع تشابه أسماء المتاجر)
+                    if (!this._isOwnedByShop(item, shopId)) return;
                     const raw = item.raw_json || {};
-                    const itemShopId = raw.shop_id || (item.id && item.id.startsWith(shopId + '_') ? shopId : null);
-                    // 🔒 عزل المتاجر الصارم: رفض أي حركة لا تنتمي للمحل
-                    if (itemShopId !== shopId || (raw.shop_id && raw.shop_id !== shopId)) return;
 
                     const invId = cleanInvId(item.invoice_id || raw.invoiceId || item.id);
                     if (!invId) return;
@@ -1946,6 +1981,7 @@
                             const currentPin = this.getPairingPin();
                             let rotated = false;
                             for (const ev of pairEvRows) {
+                                if (!this._isOwnedByShop(ev, shopId, `PAIR_EVENT_${shopId}_`)) continue;
                                 if (!ev || !ev.id || seenEv.includes(ev.id)) continue;
                                 seenEv.push(ev.id);
                                 const usedPin = String(ev.raw_json?.usedPin || '').trim();
@@ -1976,9 +2012,8 @@
                         if (Array.isArray(voidRows) && voidRows.length > 0) {
                             let hasVoidChanges = false;
                             for (const vRow of voidRows) {
+                                if (!this._isOwnedByShop(vRow, shopId, `${shopId}_VOID_`)) continue;
                                 const rawV = vRow.raw_json || {};
-                                const rowShopId = rawV.shop_id || (vRow.id && vRow.id.startsWith(shopId + '_') ? shopId : null);
-                                if (rowShopId !== shopId) continue;
 
                                 const voidInvId = String(rawV.invoiceId || vRow.id.replace(`${shopId}_VOID_`, '').replace('VOID_', '')).trim();
                                 const cleanVoidId = cleanInvId(voidInvId);
@@ -2791,6 +2826,7 @@
                                     if (a.name) byName.set(String(a.name).trim().toLowerCase(), a);
                                 });
                                 remoteItems.forEach(r => {
+                                    if (!this._isOwnedByShop(r, shopId, `${shopId}_${prefix}_`)) return;
                                     const raw = (r && r.raw_json && typeof r.raw_json === 'object') ? r.raw_json : {};
                                     const cleanName = String(raw.name || r.name || '').trim();
                                     if (!cleanName) return;
@@ -2846,6 +2882,7 @@
                             } else if (tableName === 'warehouses') {
                                 const existingNames = new Set(localArr.map(w => String(typeof w === 'string' ? w : (w && w.name || '')).trim().toLowerCase()));
                                 remoteItems.forEach(r => {
+                                    if (!this._isOwnedByShop(r, shopId, `${shopId}_${prefix}_`)) return;
                                     const raw = (r && r.raw_json && typeof r.raw_json === 'object') ? r.raw_json : {};
                                     const whName = String(raw.name || r.name || '').trim();
                                     if (whName && !existingNames.has(whName.toLowerCase())) {
@@ -2899,7 +2936,7 @@
             // مزامنة إعدادات المحل وطرق الدفع عبر جدول shop_settings (مع تجاهل آمن إن لم يُنشأ بعد)
             try {
                 if (!(this._missingRemoteTables && this._missingRemoteTables.has('shop_settings'))) {
-                    const probe = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/shop_settings?select=id&limit=1`, {
+                    const probe = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/shop_settings?id=eq.${encodeURIComponent(shopId)}&select=id&limit=1`, {
                         method: 'GET',
                         headers: this._getHeaders()
                     });
@@ -3014,8 +3051,7 @@
                         if (msg && msg.event === 'postgres_changes') {
                             if (this.isSyncing || (Date.now() - (this._lastLocalPushAt || 0) < 2000)) return;
                             const rec = msg.payload?.data?.record || msg.payload?.data?.old_record || {};
-                            const recShop = rec.shop_id || (rec.raw_json && rec.raw_json.shop_id) || '';
-                            if (rec.id && !String(rec.id).includes(shopId) && recShop !== shopId) return;
+                            if (!this._isOwnedByShop(rec, shopId)) return;
 
                             const tableName = msg.payload?.data?.table
                                 || (typeof msg.topic === 'string' ? msg.topic.split(':')[2] : '')

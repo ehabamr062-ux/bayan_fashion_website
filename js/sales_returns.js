@@ -1,6 +1,16 @@
 // ============================================================
 //  مرتجع ومستبدل المبيعات والمشتريات (Sales & Purchase Returns)
 // ============================================================
+function _escapeReturnHtml(val) {
+    if (typeof escapeHtml === 'function') return escapeHtml(val);
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
 function updateReturnTotal(type) {
 
     let data = returnCart;
@@ -317,15 +327,17 @@ function renderReturnCart() {
             (item.product && p.name === item.product) ||
             (item.code && (p.code === item.code || p.barcode === item.code))
         );
+        const esc = _escapeReturnHtml;
         const displayName = item.name || item.product || item.productName || (product ? product.name : '') || 'صنف غير محدد';
+        const displayCode = item.code || item.barcode || (product ? (product.code || product.barcode) : '---');
 
-        let unitOptions = `<option value="base" ${!item.selectedUnit ? 'selected' : ''}>${(product ? (product.unit || 'قطعة') : 'قطعة')}</option>`;
+        let unitOptions = `<option value="base" ${!item.selectedUnit ? 'selected' : ''}>${esc(product ? (product.unit || 'قطعة') : 'قطعة')}</option>`;
 
         if (product && product.units && product.units.length > 0) {
 
             unitOptions = product.units.map(u =>
 
-                `<option value="${u.unitName}" ${item.selectedUnit && item.selectedUnit.unitName === u.unitName ? 'selected' : ''}>${u.unitName}</option>`
+                `<option value="${esc(u.unitName)}" ${item.selectedUnit && item.selectedUnit.unitName === u.unitName ? 'selected' : ''}>${esc(u.unitName)}</option>`
 
             ).join('');
 
@@ -338,8 +350,8 @@ function renderReturnCart() {
         tr.style.transition = "0.2s";
         tr.innerHTML = `
                     <td style="text-align: center; color: #94a3b8; font-size: 0.8rem;">${idx + 1}</td>
-                    <td style="font-size: 0.85rem; color: #64748b; text-align: center; font-family: monospace;">${item.code || item.barcode || (product ? (product.code || product.barcode) : '---')}</td>
-                    <td style="font-weight: 600; color: #1e293b;">${displayName}</td>
+                    <td style="font-size: 0.85rem; color: #64748b; text-align: center; font-family: monospace;">${esc(displayCode)}</td>
+                    <td style="font-weight: 600; color: #1e293b;">${esc(displayName)}</td>
                     <td class="col-variant-size" style="text-align: center;">${sizeElement}</td>
                     <td class="col-variant-color" style="text-align: center;">${colorElement}</td>
                     <td>
@@ -351,7 +363,7 @@ function renderReturnCart() {
 
                     <td>
 
-                        <input type="text" value="${item.qty}" 
+                        <input type="text" value="${esc(item.qty ?? 0)}" 
 
                                inputmode="decimal"
 
@@ -698,39 +710,44 @@ async function saveSalesReturn(force = false, accountChecked = false) {
                     );
                 }
 
+                const esc = (typeof escapeHtml === 'function')
+                    ? escapeHtml
+                    : (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+                const reqReturnQty = parseFloat(item.qty) || 0;
                 const totalSoldQty = origItems.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
-
-                if (totalSoldQty > 0) {
-                    let otherReturns = (window.transactions || transactions || []).filter(t =>
-                        String(t.originalInvoiceId) === String(originalInvoiceId) &&
+                let otherReturns = (window.transactions || transactions || []).filter(t =>
+                    String(t.originalInvoiceId) === String(originalInvoiceId) &&
+                    (cleanStr(t.product) === itemClean || cleanStr(t.productName) === itemClean || (item.id && (t.productId == item.id || t.product == item.id))) &&
+                    (!itemSize || (t.size || t.selectedSize || '').trim() === itemSize) &&
+                    (!itemColor || (t.color || t.selectedColor || '').trim() === itemColor) &&
+                    t.type && t.type.includes('مرتجع') &&
+                    String(t.status || '').toLowerCase() !== 'void' &&
+                    (!isEditMode || String(t.invoiceId) !== String(editingInvoiceId))
+                );
+                if (otherReturns.length === 0 && prevR && prevR.length > 0) {
+                    otherReturns = prevR.filter(t =>
                         (cleanStr(t.product) === itemClean || cleanStr(t.productName) === itemClean || (item.id && (t.productId == item.id || t.product == item.id))) &&
                         (!itemSize || (t.size || t.selectedSize || '').trim() === itemSize) &&
                         (!itemColor || (t.color || t.selectedColor || '').trim() === itemColor) &&
-                        t.type && t.type.includes('مرتجع') &&
+                        String(t.status || '').toLowerCase() !== 'void' &&
                         (!isEditMode || String(t.invoiceId) !== String(editingInvoiceId))
                     );
-                    if (otherReturns.length === 0 && prevR && prevR.length > 0) {
-                        otherReturns = prevR.filter(t =>
-                            (cleanStr(t.product) === itemClean || cleanStr(t.productName) === itemClean || (item.id && (t.productId == item.id || t.product == item.id))) &&
-                            (!itemSize || (t.size || t.selectedSize || '').trim() === itemSize) &&
-                            (!itemColor || (t.color || t.selectedColor || '').trim() === itemColor) &&
-                            (!isEditMode || String(t.invoiceId) !== String(editingInvoiceId))
-                        );
-                    }
-                    const alreadyReturned = otherReturns.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
-                    const maxAllowed = Math.max(0, totalSoldQty - alreadyReturned);
+                }
+                const alreadyReturned = otherReturns.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
+                const maxAllowed = Math.max(0, totalSoldQty - alreadyReturned);
 
-                    if (item.qty > maxAllowed) {
-                        const varLabel = (itemSize || itemColor) ? ` (${[itemSize, itemColor].filter(Boolean).join(' - ')})` : '';
-                        saveBtns.forEach(b => { b.disabled = false; b.style.pointerEvents = 'auto'; b.style.opacity = '1'; });
-                        window.isSavingTransaction = false;
-                        showCustomAlert({
-                            type: 'error',
-                            titleText: '⚠️ خطأ في كمية المرتجع',
-                            msg: `الكمية المراد إرجاعها للصنف "<b>${item.name}${varLabel}</b>" هي (<b>${item.qty}</b>) وتتجاوز أقصى كمية مسموح بإرجاعها من الفاتورة الأصلية رقم #${originalInvoiceId} وهي (<b>${maxAllowed}</b>).`
-                        });
-                        return false;
-                    }
+                if (totalSoldQty <= 0 || reqReturnQty <= 0 || reqReturnQty > maxAllowed) {
+                    const varLabel = (itemSize || itemColor) ? ` (${[itemSize, itemColor].filter(Boolean).join(' - ')})` : '';
+                    saveBtns.forEach(b => { b.disabled = false; b.style.pointerEvents = 'auto'; b.style.opacity = '1'; });
+                    window.isSavingTransaction = false;
+                    showCustomAlert({
+                        type: 'error',
+                        titleText: '⚠️ خطأ في كمية المرتجع',
+                        msg: totalSoldQty <= 0
+                            ? `الصنف "<b>${esc(item.name)}${esc(varLabel)}</b>" غير موجود في الفاتورة الأصلية رقم #${esc(originalInvoiceId)} أو كميته المتاحة (<b>0</b>). لا يمكن تمرير مرتجع بدون رصيد مباع في الفاتورة الأصلية.`
+                            : `الكمية المراد إرجاعها للصنف "<b>${esc(item.name)}${esc(varLabel)}</b>" هي (<b>${esc(reqReturnQty)}</b>) وتتجاوز أقصى كمية مسموح بإرجاعها من الفاتورة الأصلية رقم #${esc(originalInvoiceId)} وهي (<b>${esc(maxAllowed)}</b>).`
+                    });
+                    return false;
                 }
             }
         }
@@ -1313,15 +1330,17 @@ function renderPurReturnCart() {
             (item.product && p.name === item.product) ||
             (item.code && (p.code === item.code || p.barcode === item.code))
         );
+        const esc = _escapeReturnHtml;
         const displayName = item.name || item.product || item.productName || (product ? product.name : '') || 'صنف غير محدد';
+        const displayCode = item.code || item.barcode || (product ? (product.code || product.barcode) : '---');
 
-        let unitOptions = `<option value="base" ${!item.selectedUnit ? 'selected' : ''}>${(product ? product.unit : 'قطعة') || 'قطعة'}</option>`;
+        let unitOptions = `<option value="base" ${!item.selectedUnit ? 'selected' : ''}>${esc(product ? (product.unit || 'قطعة') : 'قطعة')}</option>`;
 
         if (product && product.units && product.units.length > 0) {
 
             unitOptions = product.units.map(u =>
 
-                `<option value="${u.unitName}" ${item.selectedUnit && item.selectedUnit.unitName === u.unitName ? 'selected' : ''}>${u.unitName}</option>`
+                `<option value="${esc(u.unitName)}" ${item.selectedUnit && item.selectedUnit.unitName === u.unitName ? 'selected' : ''}>${esc(u.unitName)}</option>`
 
             ).join('');
 
@@ -1333,8 +1352,8 @@ function renderPurReturnCart() {
         tr.setAttribute('data-index', idx);
         tr.innerHTML = `
                     <td style="text-align: center; color: #94a3b8; font-size: 0.8rem;">${idx + 1}</td>
-                    <td style="font-size: 0.85rem; color: #64748b; text-align: center; font-family: monospace;">${item.code || item.barcode || (product ? (product.code || product.barcode) : '---')}</td>
-                    <td style="font-weight: 600; color: #1e293b;">${displayName}</td>
+                    <td style="font-size: 0.85rem; color: #64748b; text-align: center; font-family: monospace;">${esc(displayCode)}</td>
+                    <td style="font-weight: 600; color: #1e293b;">${esc(displayName)}</td>
                     <td class="col-variant-size" style="text-align: center;">${sizeElement}</td>
                     <td class="col-variant-color" style="text-align: center;">${colorElement}</td>
                     <td>
@@ -1346,7 +1365,7 @@ function renderPurReturnCart() {
 
                     <td>
 
-                        <input type="text" value="${item.qty}" 
+                        <input type="text" value="${esc(item.qty ?? 0)}" 
 
                                inputmode="decimal"
 
@@ -1630,36 +1649,58 @@ async function savePurchaseReturn(force = false, accountChecked = false) {
                 }
 
                 const totalBoughtQty = origItems.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
+                const reqReturnQty = parseFloat(item.qty) || 0;
+                const varLabel = (itemSize || itemColor) ? ` (${[itemSize, itemColor].filter(Boolean).join(' - ')})` : '';
+                const safeItemName = _escapeReturnHtml(item.name || '');
+                const safeVarLabel = _escapeReturnHtml(varLabel);
+                const safeOrigId = _escapeReturnHtml(originalInvoiceId);
 
-                if (totalBoughtQty > 0) {
-                    let otherReturns = (window.transactions || transactions || []).filter(t =>
-                        String(t.originalInvoiceId) === String(originalInvoiceId) &&
+                if (totalBoughtQty <= 0) {
+                    showCustomAlert({
+                        type: 'error',
+                        titleText: '⚠️ خطأ في صنف المرتجع',
+                        msg: `الصنف "<b>${safeItemName}${safeVarLabel}</b>" غير موجود في فاتورة الشراء الأصلية رقم #${safeOrigId} أو كميته المشتراة تساوي صفراً.`
+                    });
+                    return false;
+                }
+
+                if (reqReturnQty <= 0) {
+                    showCustomAlert({
+                        type: 'error',
+                        titleText: '⚠️ كمية غير صالحة',
+                        msg: `يرجى إدخال كمية مرتجع موجبة وصحيحة للصنف "<b>${safeItemName}${safeVarLabel}</b>".`
+                    });
+                    return false;
+                }
+
+                let otherReturns = (window.transactions || transactions || []).filter(t =>
+                    String(t.originalInvoiceId) === String(originalInvoiceId) &&
+                    (cleanStr(t.product) === itemClean || cleanStr(t.productName) === itemClean || (item.id && (t.productId == item.id || t.product == item.id))) &&
+                    (!itemSize || (t.size || t.selectedSize || '').trim() === itemSize) &&
+                    (!itemColor || (t.color || t.selectedColor || '').trim() === itemColor) &&
+                    t.type && t.type.includes('مرتجع') &&
+                    t.status !== 'void' &&
+                    (!isEditMode || String(t.invoiceId) !== String(editingInvoiceId))
+                );
+                if (otherReturns.length === 0 && prevR && prevR.length > 0) {
+                    otherReturns = prevR.filter(t =>
                         (cleanStr(t.product) === itemClean || cleanStr(t.productName) === itemClean || (item.id && (t.productId == item.id || t.product == item.id))) &&
                         (!itemSize || (t.size || t.selectedSize || '').trim() === itemSize) &&
                         (!itemColor || (t.color || t.selectedColor || '').trim() === itemColor) &&
-                        t.type && t.type.includes('مرتجع') &&
+                        t.status !== 'void' &&
                         (!isEditMode || String(t.invoiceId) !== String(editingInvoiceId))
                     );
-                    if (otherReturns.length === 0 && prevR && prevR.length > 0) {
-                        otherReturns = prevR.filter(t =>
-                            (cleanStr(t.product) === itemClean || cleanStr(t.productName) === itemClean || (item.id && (t.productId == item.id || t.product == item.id))) &&
-                            (!itemSize || (t.size || t.selectedSize || '').trim() === itemSize) &&
-                            (!itemColor || (t.color || t.selectedColor || '').trim() === itemColor) &&
-                            (!isEditMode || String(t.invoiceId) !== String(editingInvoiceId))
-                        );
-                    }
-                    const alreadyReturned = otherReturns.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
-                    const maxAllowed = Math.max(0, totalBoughtQty - alreadyReturned);
+                }
+                const alreadyReturned = otherReturns.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
+                const maxAllowed = Math.max(0, totalBoughtQty - alreadyReturned);
 
-                    if (item.qty > maxAllowed) {
-                        const varLabel = (itemSize || itemColor) ? ` (${[itemSize, itemColor].filter(Boolean).join(' - ')})` : '';
-                        showCustomAlert({
-                            type: 'error',
-                            titleText: '⚠️ خطأ في كمية المرتجع',
-                            msg: `الكمية المراد إرجاعها للصنف "<b>${item.name}${varLabel}</b>" هي (<b>${item.qty}</b>) وتتجاوز أقصى كمية مسموح بإرجاعها من الفاتورة الأصلية رقم #${originalInvoiceId} وهي (<b>${maxAllowed}</b>).`
-                        });
-                        return false;
-                    }
+                if (reqReturnQty > maxAllowed) {
+                    showCustomAlert({
+                        type: 'error',
+                        titleText: '⚠️ خطأ في كمية المرتجع',
+                        msg: `الكمية المراد إرجاعها للصنف "<b>${safeItemName}${safeVarLabel}</b>" هي (<b>${reqReturnQty}</b>) وتتجاوز أقصى كمية مسموح بإرجاعها من الفاتورة الأصلية رقم #${safeOrigId} وهي (<b>${maxAllowed}</b>).`
+                    });
+                    return false;
                 }
             }
         }

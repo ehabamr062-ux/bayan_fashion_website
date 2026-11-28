@@ -11,10 +11,27 @@ async function backupData() {
     await window.executeAutoBackupToFile(false, true);
 }
 
-function restoreData(input, isEmergencyBypass = false) {
-    if (!isEmergencyBypass && typeof checkPermission === 'function' && !checkPermission('general_settings')) {
+async function _ensureRestoreAuthorized() {
+    if (window.currentUser) {
+        if (typeof checkPermission === 'function' && !checkPermission('general_settings')) {
+            if (typeof showToast === 'function') showToast("🚫 ليس لديك صلاحية استعادة النسخ الاحتياطية!", "error");
+            return false;
+        }
+        return true;
+    }
+    if (typeof window.isLoginRestoreAuthorized === 'function' && window.isLoginRestoreAuthorized()) {
+        return true;
+    }
+    if (typeof window._authorizeLoginScreenRestore === 'function') {
+        return await window._authorizeLoginScreenRestore();
+    }
+    return false;
+}
+
+async function restoreData(input) {
+    if (!(await _ensureRestoreAuthorized())) {
         if (input) input.value = '';
-        return showToast("🚫 ليس لديك صلاحية استعادة النسخ الاحتياطية!", "error");
+        return;
     }
     const file = input ? input.files[0] : null;
     if (!file) {
@@ -159,7 +176,7 @@ function restoreData(input, isEmergencyBypass = false) {
                 }
             }
         }
-        await window.restoreDataFromContent(content, file ? file.name : '', isEmergencyBypass, input);
+        await window.restoreDataFromContent(content, file ? file.name : '', input);
     };
     reader.readAsText(file);
 }
@@ -168,7 +185,11 @@ window.restoreData = restoreData;
 // =========================================================================
 // 📥 المعالج المركزي لاستعادة البيانات من نص JSON (يدعم IPC والمتصفح ويوجه للـ Roaming تلقائياً)
 // =========================================================================
-window.restoreDataFromContent = async function (jsonContent, fileName = '', isEmergencyBypass = false, input = null) {
+window.restoreDataFromContent = async function (jsonContent, fileName = '', input = null) {
+    if (!(await _ensureRestoreAuthorized())) {
+        if (input) input.value = '';
+        return;
+    }
     const titleEl = document.getElementById('loginRestoreTitle');
     const subEl = document.getElementById('loginRestoreSubtitle');
     if (titleEl) {
@@ -1010,7 +1031,7 @@ window.triggerAppRestore = async function() {
                 }
                 return;
             }
-            return await window.restoreDataFromContent(res.content, res.fileName, false, null);
+            return await window.restoreDataFromContent(res.content, res.fileName, null);
         } catch(e) {
             console.warn("Fallback to file input:", e);
         }
