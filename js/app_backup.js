@@ -578,7 +578,10 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', isEm
                     setStore('bayan_payment_methods', JSON.stringify(data.paymentMethods));
                 }
                 if (data.globalUnits && Array.isArray(data.globalUnits) && data.globalUnits.length > 0) {
-                    setStore('bayan_global_units', JSON.stringify(data.globalUnits));
+                    const normalizedUnits = typeof window.normalizeGlobalUnitsList === 'function'
+                        ? window.normalizeGlobalUnitsList(data.globalUnits).list
+                        : data.globalUnits;
+                    setStore('bayan_global_units', JSON.stringify(normalizedUnits));
                 }
 
                 if (data.businessLogo) {
@@ -1485,7 +1488,7 @@ window.compileBayanBackupPayload = async function() {
         inventoryCategories: (window.inventoryCategories && window.inventoryCategories.length > 0) ? window.inventoryCategories : _safeParse(getStore('bayan_inventory_categories'), []),
         barcodeLabelSettings: _safeParse(getStore('bayan_barcode_label_settings'), {}),
         paymentMethods: _safeParse(getStore('bayan_payment_methods'), []),
-        globalUnits: _safeParse(getStore('bayan_global_units'), []),
+        globalUnits: typeof window.getGlobalUnits === 'function' ? window.getGlobalUnits() : _safeParse(getStore('bayan_global_units'), ['قطعة']),
         businessLogo: getStore('bayan_business_logo') || '',
         userConfirmedCustomLogo: getStore('bayan_user_confirmed_custom_logo') || '',
         theme: getStore('pos_theme') || '',

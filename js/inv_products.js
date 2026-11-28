@@ -114,8 +114,11 @@ async function saveNewItem(mode = 'save') {
         const sQty = parseFloat(rows[i].cells[2].querySelector('input').value) || 1;
         const cLabel = rows[i].querySelector('.u-cost-label');
 
+        const rawUnitVal = (unitSelect.value || '').trim();
+        const safeUnitName = (!rawUnitVal || rawUnitVal.toLowerCase() === '[object object]') ? 'قطعة' : rawUnitVal;
+
         units.push({
-            unitName: unitSelect.value,
+            unitName: safeUnitName,
             base_qty: bQty,
             sub_unit_quantity: sQty,
             factor: bQty / sQty,
@@ -874,7 +877,11 @@ function fillProductModal(p) {
         tbody.innerHTML = '';
         if (p.units && p.units.length > 0 && typeof addProductUnitRow === 'function') {
             p.units.forEach((u, idx) => {
-                addProductUnitRow(u.unitName, u.base_qty || u.factor || 1, u.sub_unit_quantity || 1, u.unitBarcode || '');
+                const rawU = u && u.unitName;
+                const cleanUName = (rawU && typeof rawU === 'object')
+                    ? (rawU.unitName || rawU.name || 'قطعة')
+                    : ((rawU && String(rawU).trim().toLowerCase() !== '[object object]') ? String(rawU).trim() : (p.unit && String(p.unit).trim().toLowerCase() !== '[object object]' ? p.unit : 'قطعة'));
+                addProductUnitRow(cleanUName, u.base_qty || u.factor || 1, u.sub_unit_quantity || 1, u.unitBarcode || '');
                 const lastRow = tbody.rows[tbody.rows.length - 1];
 
                 const wInp = lastRow.cells[3].querySelector('input');

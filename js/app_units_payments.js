@@ -1,21 +1,93 @@
 // ============================================================
 //  الوحدات المتعددة وطرق الدفع والعملات (Units, Payments & Currency)
 // ============================================================
+        const FIXED_BASE_UNIT = 'قطعة';
+        const DEFAULT_GLOBAL_UNITS = [FIXED_BASE_UNIT, 'علبة', 'كرتونة', 'رابطة', 'بالتة', 'رول'];
+
+        function _extractUnitLabel(raw) {
+            let label = '';
+            if (typeof raw === 'string') {
+                label = raw.trim();
+            } else if (raw && typeof raw === 'object') {
+                label = String(raw.unitName || raw.name || raw.title || raw.label || '').trim();
+            }
+            if (!label || label.toLowerCase() === '[object object]') return '';
+            return label;
+        }
+
+        function _escapeUnitHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function normalizeGlobalUnitsList(rawInput) {
+            let arr = rawInput;
+            let changed = false;
+            if (typeof rawInput === 'string') {
+                try {
+                    arr = JSON.parse(rawInput);
+                } catch (e) {
+                    arr = [];
+                    changed = true;
+                }
+            }
+            if (!Array.isArray(arr)) {
+                return { list: [...DEFAULT_GLOBAL_UNITS], changed: rawInput != null };
+            }
+
+            const seen = new Set();
+            const cleaned = [];
+            for (let i = 0; i < arr.length; i++) {
+                const rawItem = arr[i];
+                const label = _extractUnitLabel(rawItem);
+                if (typeof rawItem !== 'string' || rawItem.trim() !== label || !label) {
+                    changed = true;
+                }
+                if (label && !seen.has(label)) {
+                    seen.add(label);
+                    cleaned.push(label);
+                } else if (label && seen.has(label)) {
+                    changed = true;
+                }
+            }
+
+            // ضمان وجود وحدة "قطعة" ثابتة دائماً في أول القائمة
+            const fixedIdx = cleaned.indexOf(FIXED_BASE_UNIT);
+            if (fixedIdx === -1) {
+                cleaned.unshift(FIXED_BASE_UNIT);
+                changed = true;
+            } else if (fixedIdx > 0) {
+                cleaned.splice(fixedIdx, 1);
+                cleaned.unshift(FIXED_BASE_UNIT);
+                changed = true;
+            }
+
+            return { list: cleaned, changed };
+        }
+
         function getGlobalUnits() {
             try {
                 const stored = getStore('bayan_global_units');
                 if (stored) {
-                    const parsed = JSON.parse(stored);
-                    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+                    const { list, changed } = normalizeGlobalUnitsList(stored);
+                    if (changed && typeof setStore === 'function') {
+                        setStore('bayan_global_units', JSON.stringify(list));
+                    }
+                    return list;
                 }
             } catch (e) {
                 console.error("خطأ في قراءة الوحدات المحفوظة:", e);
             }
-            return ['قطعة', 'علبة', 'كرتونة', 'رابطة', 'بالتة', 'رول'];
+            return [...DEFAULT_GLOBAL_UNITS];
         }
 
         function saveGlobalUnits(unitsArray) {
-            setStore('bayan_global_units', JSON.stringify(unitsArray));
+            const { list } = normalizeGlobalUnitsList(unitsArray);
+            setStore('bayan_global_units', JSON.stringify(list));
         }
 
         function openGlobalUnitsManager() {
@@ -30,20 +102,26 @@
             if (countSpan) countSpan.innerText = units.length;
 
             if (listDiv) {
-                listDiv.innerHTML = units.map((u, i) => `
-                    <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 15px; background: white; border: 1px solid #e2e8f0; border-radius: 12px; transition: 0.3s; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
-                        <div style="display: flex; align-items: center; gap: 10px;">
-                            <span style="color: #94a3b8; font-size: 0.8rem;">${i + 1}#</span>
-                            <span style="font-weight: 800; color: #1e293b;">${u}</span>
-                        </div>
-                        <div style="display: flex; gap: 5px;">
+                listDiv.innerHTML = units.map((u, i) => {
+                    const isFixedCore = (u === FIXED_BASE_UNIT);
+                    const safeName = _escapeUnitHtml(u);
+                    const actionsHtml = isFixedCore
+                        ? `<span style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; border-radius: 8px; padding: 4px 10px; font-size: 0.76rem; font-weight: 800; display: inline-flex; align-items: center; gap: 4px;">🔒 ثابتة</span>`
+                        : `<div style="display: flex; gap: 5px;">
                             <button onclick="editGlobalUnit(${i})" 
                                 style="width: 32px; height: 32px; border-radius: 8px; border: none; background: #f1f5f9; color: #475569; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.9rem;" title="تعديل">✏️</button>
                             <button onclick="deleteGlobalUnit(${i})" 
                                 style="width: 32px; height: 32px; border-radius: 8px; border: none; background: #fee2e2; color: #ef4444; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.9rem;" title="حذف">🗑️</button>
+                        </div>`;
+                    return `
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 15px; background: white; border: 1px solid #e2e8f0; border-radius: 12px; transition: 0.3s; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <span style="color: #94a3b8; font-size: 0.8rem;">${i + 1}#</span>
+                            <span style="font-weight: 800; color: #1e293b;">${safeName}</span>
                         </div>
-                    </div>
-                `).join('');
+                        ${actionsHtml}
+                    </div>`;
+                }).join('');
             }
             updateAllUnitSelects();
         }
@@ -51,13 +129,18 @@
         async function editGlobalUnit(index) {
             const units = getGlobalUnits();
             const oldName = units[index];
+            if (!oldName || oldName === FIXED_BASE_UNIT) {
+                if (typeof showToast === 'function') showToast(`🔒 وحدة "${FIXED_BASE_UNIT}" ثابتة بالنظام ولا يمكن تعديلها`, "warning");
+                return;
+            }
             const newName = await showCustomPrompt("📝 تعديل اسم الوحدة:", oldName);
+            const cleanNew = _extractUnitLabel(newName);
 
-            if (newName && newName.trim() !== "" && newName !== oldName) {
-                if (units.includes(newName.trim())) {
+            if (cleanNew && cleanNew !== oldName) {
+                if (units.includes(cleanNew)) {
                     return alert("⚠️ هذا الاسم موجود بالفعل!");
                 }
-                units[index] = newName.trim();
+                units[index] = cleanNew;
                 saveGlobalUnits(units);
                 showToast("✅ تم تعديل اسم الوحدة بنجاح", "success");
                 renderGlobalUnitsList();
@@ -66,7 +149,7 @@
 
         function addGlobalUnit() {
             const inputEl = document.getElementById('newGlobalUnitName');
-            const name = inputEl ? inputEl.value.trim() : "";
+            const name = _extractUnitLabel(inputEl ? inputEl.value : "");
             if (!name) return;
             const units = getGlobalUnits();
             if (units.includes(name)) return alert("⚠️ هذا النوع موجود بالفعل");
@@ -79,6 +162,10 @@
 
         function deleteGlobalUnit(index) {
             const units = getGlobalUnits();
+            if (units[index] === FIXED_BASE_UNIT) {
+                if (typeof showToast === 'function') showToast(`🔒 وحدة "${FIXED_BASE_UNIT}" ثابتة بالنظام ولا يمكن حذفها`, "warning");
+                return;
+            }
             if (confirm("🚨 هل أنت متأكد من حذف نوع الوحدة هذا؟ سيؤثر ذلك على القوائم المتاحة فقط.")) {
                 units.splice(index, 1);
                 saveGlobalUnits(units);
@@ -90,16 +177,25 @@
         function updateAllUnitSelects() {
             const units = getGlobalUnits();
             const selects = document.querySelectorAll('.unit-type-select');
-            const optionsHtml = units.map(u => `<option value="${u}">${u}</option>`).join('');
+            const baseOptionsHtml = units.map(u => {
+                const safeU = _escapeUnitHtml(u);
+                return `<option value="${safeU}" style="background:#ffffff; color:#000000;">${safeU}</option>`;
+            }).join('');
             selects.forEach(s => {
-                const currentVal = s.value;
-                s.innerHTML = optionsHtml;
-                if (currentVal && units.includes(currentVal)) {
-                    s.value = currentVal;
+                const currentVal = _extractUnitLabel(s.value);
+                let html = baseOptionsHtml;
+                if (currentVal && !units.includes(currentVal)) {
+                    const safeCur = _escapeUnitHtml(currentVal);
+                    html += `<option value="${safeCur}" style="background:#ffffff; color:#000000;">${safeCur}</option>`;
                 }
+                s.innerHTML = html;
+                s.value = (currentVal && Array.from(s.options).some(o => o.value === currentVal))
+                    ? currentVal
+                    : FIXED_BASE_UNIT;
             });
         }
 
+        window.normalizeGlobalUnitsList = normalizeGlobalUnitsList;
         window.getGlobalUnits = getGlobalUnits;
         window.openGlobalUnitsManager = openGlobalUnitsManager;
         window.renderGlobalUnitsList = renderGlobalUnitsList;
@@ -130,10 +226,13 @@
             const tbody = document.getElementById('productUnitsTableBody');
             const tr = document.createElement('tr');
             const units = getGlobalUnits();
+            const targetUnit = _extractUnitLabel(unitName) || FIXED_BASE_UNIT;
+            const rowUnits = units.includes(targetUnit) ? units : [...units, targetUnit];
 
             let selectHtml = `<select class="unit-type-select" style="width:100%; border:1px solid var(--border-color); background:#ffffff; color:#000000; text-align:center; cursor:pointer; border-radius:4px; padding:2px;">`;
-            units.forEach(u => {
-                selectHtml += `<option value="${u}" ${u === unitName ? 'selected' : ''} style="background:#ffffff; color:#000000;">${u}</option>`;
+            rowUnits.forEach(u => {
+                const safeU = _escapeUnitHtml(u);
+                selectHtml += `<option value="${safeU}" ${u === targetUnit ? 'selected' : ''} style="background:#ffffff; color:#000000;">${safeU}</option>`;
             });
             selectHtml += `</select>`;
 
@@ -844,9 +943,19 @@ window.deletePaymentMethod = deletePaymentMethod;
 window.movePaymentMethodUp = movePaymentMethodUp;
 window.movePaymentMethodDown = movePaymentMethodDown;
 
-// تشغيل وسائط الدفع عند بدء التطبيق
+// تشغيل وسائط الدفع والوحدات عند بدء التطبيق
 document.addEventListener('DOMContentLoaded', () => {
+    const unitInput = document.getElementById('newGlobalUnitName');
+    if (unitInput) {
+        unitInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                addGlobalUnit();
+            }
+        });
+    }
     setTimeout(() => {
+        updateAllUnitSelects();
         populatePaymentMethodSelects();
         renderPaymentMethodsSettings();
     }, 400);
