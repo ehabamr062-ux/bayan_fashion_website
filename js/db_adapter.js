@@ -851,7 +851,7 @@
         async exportFullDatabaseJSON() {
             await this._ensureReady();
             const exportData = {
-                version: window.appVersion || '5.1.8',
+                version: window.appVersion || '5.1.9',
                 engine: 'SQLite',
                 exportedAt: new Date().toISOString(),
                 tables: {}

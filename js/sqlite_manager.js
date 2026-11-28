@@ -1210,7 +1210,7 @@
                 this.hasFts5 = false;
             }
 
-            // ⚡ هجرة تلقائية لمرة واحدة (v5.1.8) لملء الأعمدة الجديدة وجدول product_variants لقواعد البيانات الحالية
+            // ⚡ هجرة تلقائية لمرة واحدة (v5.1.9) لملء الأعمدة الجديدة وجدول product_variants لقواعد البيانات الحالية
             try {
                 let backfillDone = false;
                 if (this.isNative && this.nativeDb) {
@@ -4631,9 +4631,8 @@
                     return curStock;
                 };
 
-                // حساب الرصيد التراكمي العام للصنف ورصيد التشكيلة (المقاس/اللون) لكل حركة بدءاً من الأحدث إلى الأقدم
+                // حساب الرصيد التراكمي لكل حركة بدءاً من الأحدث إلى الأقدم
                 const runningTracker = new Map();
-                const totalRunningTracker = new Map();
                 for (let i = 0; i < rows.length; i++) {
                     const row = rows[i];
                     const pName = String(row.product || '').trim();
@@ -4643,20 +4642,12 @@
                     const normColor = (typeof window.cleanVariantAttr === 'function') ? window.cleanVariantAttr(sColor) : sColor.toLowerCase();
                     const groupKey = `${pName}___${normSize}___${normColor}`;
 
-                    if (!totalRunningTracker.has(pName)) {
-                        totalRunningTracker.set(pName, getProductLiveStock(pName, '', ''));
-                    }
                     if (!runningTracker.has(groupKey)) {
                         runningTracker.set(groupKey, getProductLiveStock(pName, sSize, sColor));
                     }
 
-                    const totalRunning = totalRunningTracker.get(pName);
                     const running = runningTracker.get(groupKey);
-                    row.balanceAfter = totalRunning;
-                    row.balanceAfterTotal = totalRunning;
-                    if (sSize || sColor) {
-                        row.variantBalanceAfter = running;
-                    }
+                    row.balanceAfter = running;
 
                     const factor = parseFloat(row.unitFactor) || 1;
                     const qty = (parseFloat(row.qty) || 0) * factor;
@@ -4690,7 +4681,6 @@
                     }
 
                     runningTracker.set(groupKey, running - delta);
-                    totalRunningTracker.set(pName, totalRunning - delta);
                 }
 
                 return {
