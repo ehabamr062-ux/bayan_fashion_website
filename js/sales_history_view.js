@@ -604,7 +604,7 @@ async function renderHistoryTable(filterName = null) {
                         `;
                     }
 
-                    // الرصيد بعد العملية التراكمي الفعلي
+                    // الرصيد بعد العملية التراكمي الفعلي (الإجمالي العام + تفصيل المقاس/اللون إن وجد)
                     const bal = t.balanceAfter;
                     let balHtml = '<span style="color:#94a3b8; font-weight:700;">—</span>';
                     if (bal !== undefined && bal !== null) {
@@ -614,6 +614,11 @@ async function renderHistoryTable(filterName = null) {
                             balHtml = `<span style="color: #dc2626; font-weight: 900;">▼ ${Math.abs(bal % 1 === 0 ? bal : bal.toFixed(2))}</span>`;
                         } else {
                             balHtml = `<span style="color: #94a3b8; font-weight: 800;">0</span>`;
+                        }
+                        if ((sSize || sColor) && t.variantBalanceAfter !== undefined && t.variantBalanceAfter !== null) {
+                            const vBal = t.variantBalanceAfter;
+                            const vStr = vBal % 1 === 0 ? vBal : Number(vBal).toFixed(2);
+                            balHtml += `<div style="font-size:0.7rem; color:#475569; font-weight:700; margin-top:2px;">المقاس/اللون: ${vStr}</div>`;
                         }
                     }
 
