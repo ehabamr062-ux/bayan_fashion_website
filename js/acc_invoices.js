@@ -1928,17 +1928,27 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     invItems = memItems;
                 }
             }
-            const head = invItems.find(x => x.isInvoiceHead) || invItems[0] || t;
+            const head = invItems.find(x => x && x.isInvoiceHead) || memItems.find(x => x && x.isInvoiceHead) || t || invItems[0] || {};
+            const firstItem = invItems[0] || head;
+            const pickNum = (...vals) => {
+                for (let i = 0; i < vals.length; i++) {
+                    if (vals[i] !== undefined && vals[i] !== null && vals[i] !== '') {
+                        const n = parseFloat(vals[i]);
+                        if (!isNaN(n)) return n;
+                    }
+                }
+                return 0;
+            };
 
-            // استخراج أدق البيانات الأصلية للفاتورة
-            const partnerName = head.partner || head.customer || head.supplier || head.account || t.partner || '';
-            const paymentMethod = String(head.method || head.paymentMethod || t.method || t.paymentMethod || 'نقدي').trim();
-            const paidValue = head.paidAmount !== undefined ? parseFloat(head.paidAmount) : (head.paid !== undefined ? parseFloat(head.paid) : (t.paidAmount !== undefined ? parseFloat(t.paidAmount) : 0));
-            const discountVal = head.invoiceDiscount !== undefined ? parseFloat(head.invoiceDiscount) : (head.discount !== undefined ? parseFloat(head.discount) : 0);
-            const discountTypeVal = head.invoiceDiscountType || head.discountType || 'val';
-            const taxVal = head.invoiceTax !== undefined ? parseFloat(head.invoiceTax) : (head.tax !== undefined ? parseFloat(head.tax) : 0);
-            const taxTypeVal = head.invoiceTaxType || head.taxType || 'val';
-            const notesVal = head.notes || t.notes || '';
+            // استخراج أدق البيانات الأصلية للفاتورة مع الرجوع الدائم لسجل الرأس الأصلي عند قراءة البنود من transaction_items
+            const partnerName = head.partner || head.customer || head.supplier || head.account || t.partner || firstItem.partner || '';
+            const paymentMethod = String(head.method || head.paymentMethod || t.method || t.paymentMethod || firstItem.method || firstItem.paymentMethod || 'نقدي').trim();
+            const paidValue = pickNum(head.paidAmount, head.paid, t.paidAmount, t.paid, firstItem.paidAmount, firstItem.paid);
+            const discountVal = pickNum(head.invoiceDiscount, t.invoiceDiscount, head.discount, t.discount);
+            const discountTypeVal = head.invoiceDiscountType || t.invoiceDiscountType || head.discountType || t.discountType || 'val';
+            const taxVal = pickNum(head.invoiceTax, t.invoiceTax, head.tax, t.tax);
+            const taxTypeVal = head.invoiceTaxType || t.invoiceTaxType || head.taxType || t.taxType || 'val';
+            const notesVal = head.notes || t.notes || firstItem.notes || '';
 
             // استخراج التاريخ والوقت بدقة كاملة عبر الدالة الموحدة لمنع أي تغيير في تاريخ الفاتورة الأصلي
             const extracted = (typeof window.extractIsoDateAndTimeString === 'function')
@@ -2027,6 +2037,43 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     }
                 };
 
+                const applyMatchedPaymentMethod = (selectEl, targetMethod) => {
+                    if (!selectEl) return;
+                    if (typeof populatePaymentMethodSelects === 'function') populatePaymentMethodSelects();
+                    if (selectEl.options.length === 0 && typeof populatePaymentMethodSelects === 'function') {
+                        populatePaymentMethodSelects();
+                    }
+                    const norm = (s) => String(s || '').trim().replace(/[أإآ]/g, 'ا').toLowerCase();
+                    const normTarget = norm(targetMethod);
+                    const opts = Array.from(selectEl.options);
+                    let matchedOpt = opts.find(o => o.value === targetMethod || o.text.trim() === targetMethod)
+                        || opts.find(o => norm(o.value) === normTarget || norm(o.text) === normTarget);
+                    if (!matchedOpt) {
+                        const isCreditTarget = normTarget.includes('اجل') || (typeof window.isTransactionCredit === 'function' && window.isTransactionCredit(targetMethod));
+                        if (typeof window.isVodafonePaymentMethod === 'function' && window.isVodafonePaymentMethod(targetMethod)) {
+                            matchedOpt = opts.find(o => window.isVodafonePaymentMethod(o.value) || window.isVodafonePaymentMethod(o.text));
+                        } else if (isCreditTarget) {
+                            matchedOpt = opts.find(o =>
+                                o.getAttribute('data-type') === 'credit' ||
+                                o.getAttribute('data-id') === 'credit' ||
+                                norm(o.value).includes('اجل') ||
+                                norm(o.text).includes('اجل')
+                            );
+                        } else if (normTarget.includes('تحويل') || normTarget.includes('بنك') || normTarget.includes('شيك') || normTarget.includes('فيزا') || normTarget.includes('شبك')) {
+                            matchedOpt = opts.find(o => norm(o.value).includes('تحويل') || norm(o.value).includes('بنك') || norm(o.value).includes('شيك') || norm(o.value).includes('فيزا') || norm(o.value).includes('شبك'));
+                        } else {
+                            matchedOpt = opts.find(o => {
+                                const isNon = (typeof window.isNonCashPaymentMethod === 'function') ? window.isNonCashPaymentMethod(o.value) : false;
+                                return !isNon && (norm(o.value).includes('نقدي') || norm(o.value).includes('كاش'));
+                            });
+                        }
+                    }
+                    if (matchedOpt) {
+                        selectEl.value = matchedOpt.value;
+                    }
+                    if (typeof selectMethod === 'function') selectMethod(selectEl);
+                };
+
                 if (section === 'sales') {
 
                     cart = invItems.filter(x => (x.product || x.productName || x.name)).map(it => {
@@ -2103,7 +2150,7 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     // تثبيت اسم العميل والتاريخ والوقت واسم السيلز الأصلي للفاتورة
                     const custInp = document.getElementById('customerName');
                     if (custInp) custInp.value = partnerName;
-                    const savedSalesperson = (invoiceItems.find(it => it && it.salesperson && String(it.salesperson).trim()) || {}).salesperson || (t && t.salesperson) || '';
+                    const savedSalesperson = (invItems.find(it => it && it.salesperson && String(it.salesperson).trim()) || {}).salesperson || (head && head.salesperson) || (t && t.salesperson) || '';
                     if (typeof window.refreshPosSalespersonDropdown === 'function') {
                         window.refreshPosSalespersonDropdown(savedSalesperson);
                     } else {
@@ -2114,32 +2161,8 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     if (document.getElementById('salesBadgeID')) document.getElementById('salesBadgeID').innerText = invId;
 
                     // 1. استرجاع وتثبيت طريقة الدفع الأصلية الحقيقية (آجل / كاش / بنك)
-                    if (typeof populatePaymentMethodSelects === 'function') populatePaymentMethodSelects();
                     const methodSelect = document.getElementById('sales-sectionPaymentMethodSelect') || document.getElementById('salesPaymentMethodSelect');
-                    if (methodSelect) {
-                        if (methodSelect.options.length === 0 && typeof populatePaymentMethodSelects === 'function') {
-                            populatePaymentMethodSelects();
-                        }
-                        let matchedOpt = Array.from(methodSelect.options).find(o => o.value === paymentMethod || o.text.trim() === paymentMethod);
-                        if (!matchedOpt) {
-                            if (typeof window.isVodafonePaymentMethod === 'function' && window.isVodafonePaymentMethod(paymentMethod)) {
-                                matchedOpt = Array.from(methodSelect.options).find(o => window.isVodafonePaymentMethod(o.value) || window.isVodafonePaymentMethod(o.text));
-                            } else if (paymentMethod.includes('آجل') || paymentMethod.includes('اجل')) {
-                                matchedOpt = Array.from(methodSelect.options).find(o => o.value.includes('آجل') || o.value.includes('اجل'));
-                            } else if (paymentMethod.includes('تحويل') || paymentMethod.includes('بنك') || paymentMethod.includes('شيك') || paymentMethod.includes('فيزا') || paymentMethod.includes('شبكة')) {
-                                matchedOpt = Array.from(methodSelect.options).find(o => o.value.includes('تحويل') || o.value.includes('بنك') || o.value.includes('شيك'));
-                            } else {
-                                matchedOpt = Array.from(methodSelect.options).find(o => {
-                                    const isNon = (typeof window.isNonCashPaymentMethod === 'function') ? window.isNonCashPaymentMethod(o.value) : false;
-                                    return !isNon && (o.value.includes('نقدي') || o.value.includes('كاش'));
-                                });
-                            }
-                        }
-                        if (matchedOpt) {
-                            methodSelect.value = matchedOpt.value;
-                        }
-                        if (typeof selectMethod === 'function') selectMethod(methodSelect);
-                    }
+                    applyMatchedPaymentMethod(methodSelect, paymentMethod);
                     selectedMethod = methodSelect ? methodSelect.value : paymentMethod;
                     window.selectedMethod = selectedMethod;
 
@@ -2242,32 +2265,8 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                     if (document.getElementById('purchaseBadgeID')) document.getElementById('purchaseBadgeID').innerText = invId;
 
                     // 1. استرجاع طريقة الدفع للشراء
-                    if (typeof populatePaymentMethodSelects === 'function') populatePaymentMethodSelects();
                     const purMethodSelect = document.getElementById('purchase-sectionPaymentMethodSelect') || document.getElementById('purchasePaymentMethodSelect');
-                    if (purMethodSelect) {
-                        if (purMethodSelect.options.length === 0 && typeof populatePaymentMethodSelects === 'function') {
-                            populatePaymentMethodSelects();
-                        }
-                        let matchedOpt = Array.from(purMethodSelect.options).find(o => o.value === paymentMethod || o.text.trim() === paymentMethod);
-                        if (!matchedOpt) {
-                            if (typeof window.isVodafonePaymentMethod === 'function' && window.isVodafonePaymentMethod(paymentMethod)) {
-                                matchedOpt = Array.from(purMethodSelect.options).find(o => window.isVodafonePaymentMethod(o.value) || window.isVodafonePaymentMethod(o.text));
-                            } else if (paymentMethod.includes('آجل') || paymentMethod.includes('اجل')) {
-                                matchedOpt = Array.from(purMethodSelect.options).find(o => o.value.includes('آجل') || o.value.includes('اجل'));
-                            } else if (paymentMethod.includes('شيك') || paymentMethod.includes('تحويل') || paymentMethod.includes('بنك')) {
-                                matchedOpt = Array.from(purMethodSelect.options).find(o => o.value.includes('شيك') || o.value.includes('تحويل') || o.value.includes('بنك'));
-                            } else {
-                                matchedOpt = Array.from(purMethodSelect.options).find(o => {
-                                    const isNon = (typeof window.isNonCashPaymentMethod === 'function') ? window.isNonCashPaymentMethod(o.value) : false;
-                                    return !isNon && (o.value.includes('نقدي') || o.value.includes('كاش'));
-                                });
-                            }
-                        }
-                        if (matchedOpt) {
-                            purMethodSelect.value = matchedOpt.value;
-                        }
-                        if (typeof selectMethod === 'function') selectMethod(purMethodSelect);
-                    }
+                    applyMatchedPaymentMethod(purMethodSelect, paymentMethod);
 
                     // 2. الخصم والضريبة والمدفوع
                     const purDiscInput = document.getElementById('purchaseDiscount');
@@ -2587,6 +2586,9 @@ window.editTransaction = async function (invId, type, optTxId = '') {
                 window.editingOriginalDate = editingOriginalDate;
                 editingInvoiceType = targetType;
                 window.editingInvoiceType = targetType;
+                window.editingOriginalPartner = partnerName;
+                window.editingOriginalMethod = paymentMethod;
+                window.editingOriginalUser = t.user || t.cashier || t.userName || t.user_name || t.createdBy || '';
                 editingOriginalItems = JSON.parse(JSON.stringify(invItems));
                 window.editingOriginalItems = editingOriginalItems;
 

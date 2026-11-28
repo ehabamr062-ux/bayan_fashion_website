@@ -931,6 +931,8 @@ function saveCurrentTabState() {
                 dateTouched: Boolean(document.getElementById('salesDate')?.dataset?.touched || document.getElementById('salesDate')?.hasAttribute('data-touched')),
                 timeTouched: Boolean(document.getElementById('salesTime')?.dataset?.touched || document.getElementById('salesTime')?.hasAttribute('data-touched')),
                 method: salesMethodSelect ? salesMethodSelect.value : (document.querySelector('#sales-section .payment-methods .method-btn.selected')?.innerText || 'نقدي'),
+                notes: document.getElementById('salesNotes')?.value || '',
+                salesperson: document.getElementById('posSalesperson')?.value || '',
                 isEditMode: Boolean(isEditMode || window.isEditMode),
                 editingInvoiceId: editingInvoiceId || window.editingInvoiceId || null,
                 editingOriginalDate: editingOriginalDate || window.editingOriginalDate || null,
@@ -960,6 +962,7 @@ function saveCurrentTabState() {
                 dateTouched: Boolean(document.getElementById('purchaseDate')?.dataset?.touched || document.getElementById('purchaseDate')?.hasAttribute('data-touched')),
                 timeTouched: Boolean(document.getElementById('purchaseTime')?.dataset?.touched || document.getElementById('purchaseTime')?.hasAttribute('data-touched')),
                 method: purMethodSelect ? purMethodSelect.value : 'نقدي',
+                notes: document.getElementById('purchaseNotes')?.value || '',
                 isEditMode: Boolean(isEditMode || window.isEditMode),
                 editingInvoiceId: editingInvoiceId || window.editingInvoiceId || null,
                 editingOriginalDate: editingOriginalDate || window.editingOriginalDate || null,
@@ -1199,6 +1202,30 @@ function restoreTabState(tabId, type) {
         }
     }
 
+    function restoreMethodSelectSafely(selectEl, targetMethod) {
+        if (!selectEl) return;
+        if (selectEl.options.length === 0 && typeof populatePaymentMethodSelects === 'function') {
+            populatePaymentMethodSelects();
+        }
+        const norm = (s) => String(s || '').trim().replace(/[أإآ]/g, 'ا').toLowerCase();
+        const normTarget = norm(targetMethod);
+        const opts = Array.from(selectEl.options);
+        let matchedOpt = opts.find(o => o.value === targetMethod || o.text.trim() === targetMethod)
+            || opts.find(o => norm(o.value) === normTarget || norm(o.text) === normTarget);
+        if (!matchedOpt && (normTarget.includes('اجل') || (typeof window.isTransactionCredit === 'function' && window.isTransactionCredit(targetMethod)))) {
+            matchedOpt = opts.find(o => o.getAttribute('data-type') === 'credit' || o.getAttribute('data-id') === 'credit' || norm(o.value).includes('اجل') || norm(o.text).includes('اجل'));
+        }
+        if (!matchedOpt && (normTarget.includes('كاش') || normTarget.includes('نقدي') || !normTarget)) {
+            matchedOpt = opts.find(o => norm(o.value).includes('كاش') || norm(o.value).includes('نقدي'));
+        }
+        if (matchedOpt) {
+            selectEl.value = matchedOpt.value;
+        } else if (selectEl.options.length > 0 && !selectEl.value) {
+            selectEl.selectedIndex = 0;
+        }
+        if (typeof selectMethod === 'function') selectMethod(selectEl);
+    }
+
     if (type === 'sales') {
         if (state) {
             cart = state.cart;
@@ -1208,6 +1235,16 @@ function restoreTabState(tabId, type) {
             if (state.discountType) document.getElementById('discountType').value = state.discountType;
             document.getElementById('taxInput').value = state.tax || 0;
             if (state.taxType) document.getElementById('taxType').value = state.taxType;
+            if (state.notes !== undefined && document.getElementById('salesNotes')) {
+                document.getElementById('salesNotes').value = state.notes || '';
+            }
+            if (state.salesperson !== undefined) {
+                if (typeof window.refreshPosSalespersonDropdown === 'function') {
+                    window.refreshPosSalespersonDropdown(state.salesperson || '');
+                } else if (document.getElementById('posSalesperson')) {
+                    document.getElementById('posSalesperson').value = state.salesperson || '';
+                }
+            }
 
             // استعادة حالة التعديل المعزولة لهذا التبويب
             isEditMode = Boolean(state.isEditMode);
@@ -1242,20 +1279,14 @@ function restoreTabState(tabId, type) {
 
             applyRestoredDateTime('salesDate', 'salesTime', state, isEditMode, editingOriginalDate);
 
-            // استعادة طريقة الدفع بدقة وأمان لمنع فراغ القائمة
+            // استعادة طريقة الدفع بدقة وأمان لمنع فراغ القائمة والحفاظ على المدفوع الجزئي في الآجل
             const salesMethodSelect = document.getElementById('sales-sectionPaymentMethodSelect') || document.getElementById('salesPaymentMethodSelect');
             if (salesMethodSelect) {
-                const targetMethod = state.method || '';
-                let matchedOpt = Array.from(salesMethodSelect.options).find(o => o.value === targetMethod || o.text.trim() === targetMethod);
-                if (!matchedOpt && (targetMethod.includes('كاش') || targetMethod.includes('نقدي') || !targetMethod)) {
-                    matchedOpt = Array.from(salesMethodSelect.options).find(o => o.value.includes('كاش') || o.value.includes('نقدي'));
+                restoreMethodSelectSafely(salesMethodSelect, state.method || '');
+                if (state.received !== undefined && state.received !== null && state.received !== '') {
+                    const tendEl = document.getElementById('tenderedAmount');
+                    if (tendEl) tendEl.value = state.received;
                 }
-                if (matchedOpt) {
-                    salesMethodSelect.value = matchedOpt.value;
-                } else if (salesMethodSelect.options.length > 0 && !salesMethodSelect.value) {
-                    salesMethodSelect.selectedIndex = 0;
-                }
-                if (typeof selectMethod === 'function') selectMethod(salesMethodSelect);
                 const curVal = salesMethodSelect.value || '';
                 document.querySelectorAll('#sales-section .payment-methods .method-btn').forEach(btn => {
                     btn.classList.toggle('selected', btn.innerText.includes(curVal));
@@ -1264,30 +1295,34 @@ function restoreTabState(tabId, type) {
 
             updateActiveTabTitle(state.customer, isEditMode ? `تعديل #${editingInvoiceId}` : 'بيع');
         } else {
-            // تبويب جديد كلياً: تصفير كامل وجذري دائماً للشاشة والسلة
-            if (typeof resetBill === 'function') {
-                resetBill();
+            // تبويب جديد كلياً: تصفير كامل وجذري للشاشة والسلة فقط إذا لم نكن في وضع تعديل فاتورة جاري تحميلها
+            if (!window.isEditMode) {
+                if (typeof resetBill === 'function') {
+                    resetBill();
+                } else {
+                    cart = [];
+                    isEditMode = false;
+                    window.isEditMode = false;
+                    editingInvoiceId = null;
+                    window.editingInvoiceId = null;
+                    editingOriginalDate = null;
+                    window.editingOriginalDate = null;
+                    editingInvoiceType = null;
+                    window.editingInvoiceType = null;
+                    editingOriginalItems = [];
+                    window.editingOriginalItems = [];
+                    window._posCurrentNavState = { invoiceId: null, dateISO: null, id: null };
+                    window._posInvoiceModified = false;
+                    document.getElementById('customerName').value = '';
+                    document.getElementById('tenderedAmount').value = '';
+                    document.getElementById('discountInput').value = '0';
+                    document.getElementById('taxInput').value = '0';
+                    applyRestoredDateTime('salesDate', 'salesTime', null, false, null);
+                }
+                updateActiveTabTitle('عميل نقدي', 'بيع');
             } else {
-                cart = [];
-                isEditMode = false;
-                window.isEditMode = false;
-                editingInvoiceId = null;
-                window.editingInvoiceId = null;
-                editingOriginalDate = null;
-                window.editingOriginalDate = null;
-                editingInvoiceType = null;
-                window.editingInvoiceType = null;
-                editingOriginalItems = [];
-                window.editingOriginalItems = [];
-                window._posCurrentNavState = { invoiceId: null, dateISO: null, id: null };
-                window._posInvoiceModified = false;
-                document.getElementById('customerName').value = '';
-                document.getElementById('tenderedAmount').value = '';
-                document.getElementById('discountInput').value = '0';
-                document.getElementById('taxInput').value = '0';
-                applyRestoredDateTime('salesDate', 'salesTime', null, false, null);
+                applyRestoredDateTime('salesDate', 'salesTime', null, true, window.editingOriginalDate);
             }
-            updateActiveTabTitle('عميل نقدي', 'بيع');
         }
 
         // تمييز أو إعادة تعيين زر الحفظ
@@ -1303,6 +1338,7 @@ function restoreTabState(tabId, type) {
         }
 
         renderCart();
+        if (typeof calculateTotals === 'function') calculateTotals();
     }
 
     if (type === 'purchase') {
@@ -1314,6 +1350,9 @@ function restoreTabState(tabId, type) {
             if (document.getElementById('purchaseDiscountType') && state.discountType) document.getElementById('purchaseDiscountType').value = state.discountType;
             if (document.getElementById('purchaseTax')) document.getElementById('purchaseTax').value = state.tax || 0;
             if (document.getElementById('purchaseTaxType') && state.taxType) document.getElementById('purchaseTaxType').value = state.taxType;
+            if (state.notes !== undefined && document.getElementById('purchaseNotes')) {
+                document.getElementById('purchaseNotes').value = state.notes || '';
+            }
 
             isEditMode = Boolean(state.isEditMode);
             window.isEditMode = isEditMode;
@@ -1331,16 +1370,11 @@ function restoreTabState(tabId, type) {
             if (state.method) {
                 const purMethodSelect = document.getElementById('purchase-sectionPaymentMethodSelect') || document.getElementById('purchasePaymentMethodSelect');
                 if (purMethodSelect) {
-                    let matchedOpt = Array.from(purMethodSelect.options).find(o => o.value === state.method);
-                    if (!matchedOpt && (state.method.includes('كاش') || state.method.includes('نقدي'))) {
-                        matchedOpt = Array.from(purMethodSelect.options).find(o => o.value.includes('كاش') || o.value.includes('نقدي'));
+                    restoreMethodSelectSafely(purMethodSelect, state.method);
+                    if (state.received !== undefined && state.received !== null && state.received !== '') {
+                        const purPaidEl = document.getElementById('purchasePaid');
+                        if (purPaidEl) purPaidEl.value = state.received;
                     }
-                    if (matchedOpt) {
-                        purMethodSelect.value = matchedOpt.value;
-                    } else {
-                        purMethodSelect.value = state.method;
-                    }
-                    if (typeof selectMethod === 'function') selectMethod(purMethodSelect);
                 }
             }
 
@@ -1378,6 +1412,7 @@ function restoreTabState(tabId, type) {
         }
 
         renderPurchaseCart_Finalized_V3();
+        if (typeof calculatePurchaseTotals === 'function') calculatePurchaseTotals();
     }
 
     if (type === 'sales-return') {
