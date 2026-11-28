@@ -1252,9 +1252,9 @@ window.printStatement = function () {
                         .info-val { font-size: 1.3rem; font-weight: 900; color: #0f172a; }
                         .info-val.green { color: #10b981; }
                         .date-period { margin-bottom: 15px; font-size: 0.9rem; background: #f1f5f9; padding: 8px 15px; border-radius: 5px; display: inline-block; font-weight: bold; color: #334155; border: 1px solid #cbd5e1; }
-                        table { width: 100%; max-width: 100%; border-collapse: collapse; margin-bottom: 40px; font-size: 0.8rem; }
-                        th { background: #e2e8f0; color: #1e293b; padding: 8px 4px; border: 1px solid #cbd5e1; font-weight: 900; text-align: center; }
-                        td { padding: 6px 4px; border: 1px solid #cbd5e1; text-align: center; color: #334155; font-weight: bold; }
+                        table { width: 100%; max-width: 100%; border-collapse: collapse; margin-bottom: 40px; font-size: 0.72rem; }
+                        th { background: #e2e8f0; color: #1e293b; padding: 6px 3px; border: 1px solid #cbd5e1; font-weight: 900; text-align: center; }
+                        td { padding: 5px 3px; border: 1px solid #cbd5e1; text-align: center; color: #334155; font-weight: bold; }
                         tbody tr:nth-child(even) { background: #f8fafc; }
                         .signatures { margin-top: 50px; display: flex; justify-content: space-between; padding: 0 50px; }
                         .sig-box { text-align: center; }
@@ -1523,7 +1523,7 @@ async function generateAccountStatement(accountId) {
     }
 
     if (!targetId) {
-        document.getElementById('statementTableBody').innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 30px; font-weight: bold; color: #64748b;">الرجاء اختيار الحساب أولاً لعرض التقرير</td></tr>';
+        document.getElementById('statementTableBody').innerHTML = '<tr><td colspan="13" style="text-align:center; padding: 30px; font-weight: bold; color: #64748b;">الرجاء اختيار الحساب أولاً لعرض التقرير</td></tr>';
         document.getElementById('statementDetailsBody').innerHTML = '<tr><td colspan="12" style="padding: 40px; color: #94a3b8; font-size: 1.1rem; text-align: center;">اضغط على إحدى الحركات بالأعلى لعرض تفاصيلها هنا</td></tr>';
         if (document.getElementById('statementTableFoot')) document.getElementById('statementTableFoot').innerHTML = '';
         document.getElementById('stmtFinalBalance').innerText = '0.00';
@@ -1785,6 +1785,9 @@ async function generateAccountStatement(accountId) {
                         <td style="font-weight:900; color:#334155;">رصيد سابق (حتى ${fromDate})</td>
                         <td>-</td>
                         <td>-</td>
+                        <td>-</td>
+                        <td>-</td>
+                        <td>-</td>
                         <td style="font-weight:900; color:${runningBalance >= 0 ? '#c0392b' : 'var(--main-green)'};">${runningBalance.toFixed(2)}</td>
                         <td>-</td>
                         <td>-</td>
@@ -1801,6 +1804,9 @@ async function generateAccountStatement(accountId) {
                         <td>-</td>
                         <td>-</td>
                         <td style="font-weight:900; color:#854d0e;">رصيد افتتاحي (بداية المدة)</td>
+                        <td>-</td>
+                        <td>-</td>
+                        <td>-</td>
                         <td style="color:#c0392b; font-weight:bold;">${openDebit > 0 ? openDebit.toFixed(2) : '-'}</td>
                         <td style="color:var(--main-green); font-weight:bold;">${openCredit > 0 ? openCredit.toFixed(2) : '-'}</td>
                         <td style="font-weight:900; color:${runningBalance >= 0 ? '#c0392b' : 'var(--main-green)'};">${runningBalance.toFixed(2)}</td>
@@ -1823,30 +1829,37 @@ async function generateAccountStatement(accountId) {
 
         let periodCredit = 0;
 
+        let periodInvTotal = 0;
+        let periodInvPaid = 0;
+        let periodInvRem = 0;
+
         let filteredRunningBal = runningBalance;
 
         displayTrans.forEach(t => {
 
             let debit = 0; let credit = 0;
+            let invTotal = 0; let invPaid = 0; let invRem = 0;
 
             if (t.isInvoice) {
-                const rawRem = (parseFloat(t.total) || 0) - (parseFloat(t.paid) || 0);
-                const rem = Math.max(0, rawRem);
+                invTotal = parseFloat(t.total) || 0;
+                invPaid = parseFloat(t.paid) || 0;
+                const rawRem = invTotal - invPaid;
+                invRem = Math.max(0, rawRem);
                 if (t.type.includes('بيع')) {
                     if (t.type.includes('مرتجع')) {
                         debit = 0;
-                        credit = rem;
+                        credit = invRem;
                     } else {
-                        debit = rem;
+                        debit = invRem;
                         credit = 0;
                     }
                 } else if (t.type.includes('شراء')) {
                     if (t.type.includes('مرتجع')) {
-                        debit = rem;
+                        debit = invRem;
                         credit = 0;
                     } else {
                         debit = 0;
-                        credit = rem;
+                        credit = invRem;
                     }
                 }
             } else {
@@ -1883,9 +1896,20 @@ async function generateAccountStatement(accountId) {
 
                 periodCredit += credit;
 
+                if (t.isInvoice) {
+                    periodInvTotal += invTotal;
+                    periodInvPaid += invPaid;
+                    periodInvRem += invRem;
+                }
+
                 filteredRunningBal += (debit - credit);
 
                 const rowDisplayBalance = (typeFilter === 'all') ? runningBalance : filteredRunningBal;
+
+                const invTotalCell = t.isInvoice ? invTotal.toFixed(2) : '-';
+                const invPaidCell = t.isInvoice ? invPaid.toFixed(2) : '-';
+                const invRemCell = t.isInvoice ? invRem.toFixed(2) : '-';
+                const invRemColor = (t.isInvoice && invRem > 0) ? '#ea580c' : '#64748b';
 
                 rowsHTML += `
                         <tr data-trans-id="${t.invoiceId || ''}" data-type="${t.type}" data-total="${t.total}" onclick="loadStatementDetails('${t.invoiceId || ''}', '${t.type}', this)">
@@ -1893,6 +1917,9 @@ async function generateAccountStatement(accountId) {
                             <td>${t.timeISO || '-'}</td>
                             <td style="color:#64748b; font-size:0.85rem;">${t.editDate || '-'}</td>
                             <td>${t.type}</td>
+                            <td style="color:#0f172a; font-weight:900;">${invTotalCell}</td>
+                            <td style="color:#059669; font-weight:800;">${invPaidCell}</td>
+                            <td style="color:${invRemColor}; font-weight:800;">${invRemCell}</td>
                             <td style="color:#c0392b; font-weight:bold;">${debit > 0 ? debit.toFixed(2) : '-'}</td>
                             <td style="color:var(--main-green); font-weight:bold;">${credit > 0 ? credit.toFixed(2) : '-'}</td>
                             <td style="font-weight:bold; background:rgba(0,0,0,0.02); color:${rowDisplayBalance >= 0 ? '#c0392b' : 'var(--main-green)'};">${rowDisplayBalance.toFixed(2)}</td>
@@ -1918,6 +1945,9 @@ async function generateAccountStatement(accountId) {
                         <td colspan="4" style="text-align: right; color: #475569; padding: 7px 12px;">
                             📊 حركات الفترة المعروضة:
                         </td>
+                        <td style="color:#0f172a; font-weight:900; text-align: center;">${periodInvTotal > 0 ? periodInvTotal.toFixed(2) : '0.00'}</td>
+                        <td style="color:#059669; font-weight:800; text-align: center;">${periodInvPaid > 0 ? periodInvPaid.toFixed(2) : '0.00'}</td>
+                        <td style="color:${periodInvRem > 0 ? '#ea580c' : '#64748b'}; font-weight:800; text-align: center;">${periodInvRem > 0 ? periodInvRem.toFixed(2) : '0.00'}</td>
                         <td style="color:#c0392b; font-weight:800; text-align: center;">${periodDebit > 0 ? periodDebit.toFixed(2) : '0.00'}</td>
                         <td style="color:var(--main-green); font-weight:800; text-align: center;">${periodCredit > 0 ? periodCredit.toFixed(2) : '0.00'}</td>
                         <td style="font-weight:800; text-align: center; color: ${netPeriod >= 0 ? '#c0392b' : 'var(--main-green)'};">
@@ -1932,6 +1962,9 @@ async function generateAccountStatement(accountId) {
                         <td colspan="4" style="text-align: right; color: #0f172a; padding: 9px 12px; font-weight: 900;">
                             🏁 الرصيد الختامي الإجمالي (شاملاً الرصيد السابق):
                         </td>
+                        <td style="text-align: center; color: #64748b;">-</td>
+                        <td style="text-align: center; color: #64748b;">-</td>
+                        <td style="text-align: center; color: #64748b;">-</td>
                         <td style="color:#b91c1c; font-weight:900; text-align: center; font-size: 1rem;">${totalGrandDebit.toFixed(2)}</td>
                         <td style="color:#047857; font-weight:900; text-align: center; font-size: 1rem;">${totalGrandCredit.toFixed(2)}</td>
                         <td style="font-weight:900; text-align: center; font-size: 1.05rem; background: #ffffff; color: ${finalBalance >= 0 ? '#b91c1c' : '#047857'}; border-left: 1px solid #cbd5e1; border-right: 1px solid #cbd5e1;">

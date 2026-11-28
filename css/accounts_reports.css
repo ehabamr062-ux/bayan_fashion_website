@@ -1659,13 +1659,13 @@ body.dark-mode .panel-header {
         .stmt-table th {
             position: sticky;
             top: 0;
-            background: #f1f5f9;
-            padding: 12px;
-            color: #475569;
+            background: #0f172a;
+            padding: 10px 8px;
+            color: #ffffff;
             font-weight: 900;
             text-align: center;
-            border-bottom: 2px solid #e2e8f0;
-            z-index: 10;
+            border-bottom: 2px solid #334155;
+            z-index: 15;
             white-space: nowrap;
         }
 
