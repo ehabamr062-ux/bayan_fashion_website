@@ -906,27 +906,27 @@
                     </div>
 
                     <!-- 5ب. المقاس -->
-                    <div class="header-column col-variant-size" style="width: 88px; min-width: 80px;">
+                    <div class="header-column col-variant-size" style="width: 78px; min-width: 72px;">
                         <div class="header-label-badge"
                             style="background: #f0fdfa; color: #0f766e; font-weight: 900; border: 1.5px solid #99f6e4; border-radius: 6px; font-size: 0.72rem; padding: 2px 5px;">
                             📏 المقاس</div>
                         <select id="headerSize" class="header-input-unified" disabled
                             onchange="if(typeof onSalesHeaderSizeChange==='function') onSalesHeaderSizeChange()"
                             onkeydown="if(event.key === 'Enter') { event.preventDefault(); if(typeof focusNextAfterSalesHeaderSize==='function') focusNextAfterSalesHeaderSize(); }"
-                            style="width: 100%; height: 40px; border: 1.5px solid #0d9488; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.85rem; font-weight: 900; padding: 0 4px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
+                            style="width: 100%; height: 40px; border: 1.5px solid #0d9488; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.85rem; font-weight: 900; padding: 0 6px 0 18px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
                             <option value="">--</option>
                         </select>
                     </div>
 
                     <!-- 5ج. اللون -->
-                    <div class="header-column col-variant-color" style="width: 96px; min-width: 86px;">
+                    <div class="header-column col-variant-color" style="width: 132px; min-width: 118px;">
                         <div class="header-label-badge"
                             style="background: #fdf2f8; color: #9d174d; font-weight: 900; border: 1.5px solid #fbcfe8; border-radius: 6px; font-size: 0.72rem; padding: 2px 5px;">
                             🎨 اللون</div>
                         <select id="headerColor" class="header-input-unified" disabled
                             onchange="if(typeof onSalesHeaderColorChange==='function') onSalesHeaderColorChange()"
                             onkeydown="if(event.key === 'Enter') { event.preventDefault(); const q=document.getElementById('headerQty'); if(q){q.focus(); setTimeout(()=>q.select(),10);} }"
-                            style="width: 100%; height: 40px; border: 1.5px solid #db2777; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.85rem; font-weight: 900; padding: 0 4px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
+                            style="width: 100%; height: 40px; border: 1.5px solid #db2777; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.84rem; font-weight: 900; padding: 0 6px 0 18px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
                             <option value="">--</option>
                         </select>
                     </div>

@@ -2826,6 +2826,22 @@
         }
 
         /* 📏🎨 محددات المقاس واللون في شريط البيع العلوي + طريقة الدفع المدمجة بالشريط السفلي */
+        #sales-section #headerSize,
+        #sales-section #headerColor {
+            padding-right: 6px !important;
+            padding-left: 18px !important;
+            background-position: left 5px center !important;
+            background-size: 12px 12px !important;
+            font-size: 0.84rem !important;
+        }
+
+        #sales-section #sales-sectionPaymentMethodSelect {
+            padding-right: 4px !important;
+            padding-left: 18px !important;
+            background-position: left 4px center !important;
+            background-size: 12px 12px !important;
+        }
+
         #headerSize:disabled,
         #headerColor:disabled {
             background: #f1f5f9 !important;

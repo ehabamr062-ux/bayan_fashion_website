@@ -777,11 +777,13 @@ function resetSalesHeaderVariantControls() {
     if (sizeSel) {
         sizeSel.innerHTML = '<option value="">--</option>';
         sizeSel.value = '';
+        sizeSel.title = '';
         setHeaderSelectDisabledState(sizeSel, true);
     }
     if (colorSel) {
         colorSel.innerHTML = '<option value="">--</option>';
         colorSel.value = '';
+        colorSel.title = '';
         setHeaderSelectDisabledState(colorSel, true);
     }
 }
@@ -810,6 +812,19 @@ function clearSalesProductHeader(focusSearch = false) {
 function applySalesHeaderVariantToUI(product, variant) {
     if (!product) return;
     window._pendingSalesVariant = variant || null;
+
+    const sizeSel = document.getElementById('headerSize');
+    const colorSel = document.getElementById('headerColor');
+    if (variant) {
+        const activeWH = getSalesHeaderActiveWarehouse();
+        const st = getVariantStockForSalesHeader(variant, activeWH);
+        if (sizeSel && !sizeSel.disabled) {
+            sizeSel.title = `${String(variant.size || sizeSel.value || 'موحد').trim()} — المتاح: ${st}`;
+        }
+        if (colorSel && !colorSel.disabled) {
+            colorSel.title = `${String(variant.color || colorSel.value || 'افتراضي').trim()} — المتاح: ${st}`;
+        }
+    }
 
     const hPrice = document.getElementById('headerPrice');
     if (hPrice) {
@@ -862,7 +877,8 @@ function syncSalesHeaderColorOptions(product, selectedSize, preferredColor = nul
         colorStocks.forEach((stockVal, colorKey) => {
             const opt = document.createElement('option');
             opt.value = colorKey;
-            opt.textContent = `${colorKey || 'افتراضي'} (${stockVal})`;
+            opt.textContent = colorKey || 'افتراضي';
+            opt.title = `${colorKey || 'افتراضي'} — المتاح: ${stockVal}`;
             colorSel.appendChild(opt);
         });
         setHeaderSelectDisabledState(colorSel, false);
@@ -885,6 +901,8 @@ function syncSalesHeaderColorOptions(product, selectedSize, preferredColor = nul
 
     if (colorSel && chosenColor !== null && chosenColor !== undefined) {
         colorSel.value = chosenColor;
+        const chosenStock = colorStocks.get(chosenColor);
+        colorSel.title = `${chosenColor || 'افتراضي'}${chosenStock !== undefined ? ` — المتاح: ${chosenStock}` : ''}`;
     }
 
     return pool.find(v => String(v.color || '').trim() === String(chosenColor || '').trim() && getVariantStockForSalesHeader(v, activeWH) > 0)
@@ -920,7 +938,8 @@ function populateSalesHeaderVariants(product, preferredVariant = null) {
             sizeStocks.forEach((stockVal, sizeKey) => {
                 const opt = document.createElement('option');
                 opt.value = sizeKey;
-                opt.textContent = `${sizeKey || 'موحد'} (${stockVal})`;
+                opt.textContent = sizeKey || 'موحد';
+                opt.title = `${sizeKey || 'موحد'} — المتاح: ${stockVal}`;
                 sizeSel.appendChild(opt);
             });
             setHeaderSelectDisabledState(sizeSel, false);
@@ -928,10 +947,15 @@ function populateSalesHeaderVariants(product, preferredVariant = null) {
 
         const prefSize = initialVariant ? String(initialVariant.size || '').trim() : '';
         chosenSize = sizeStocks.has(prefSize) ? prefSize : (sizeStocks.keys().next().value || '');
-        if (sizeSel) sizeSel.value = chosenSize;
+        if (sizeSel) {
+            sizeSel.value = chosenSize;
+            const chosenSzStock = sizeStocks.get(chosenSize);
+            sizeSel.title = `${chosenSize || 'موحد'}${chosenSzStock !== undefined ? ` — المتاح: ${chosenSzStock}` : ''}`;
+        }
     } else if (sizeSel) {
         sizeSel.innerHTML = '<option value="">--</option>';
         sizeSel.value = '';
+        sizeSel.title = '';
         setHeaderSelectDisabledState(sizeSel, true);
     }
 
