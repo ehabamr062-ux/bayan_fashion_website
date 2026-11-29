@@ -2721,7 +2721,7 @@
             display: flex;
             gap: 6px !important;
             align-items: center !important;
-            flex: 1 !important;
+            flex: 0 0 auto !important;
             overflow-x: auto !important;
             scrollbar-width: none !important;
         }
@@ -2823,4 +2823,53 @@
             justify-content: center;
             padding: 12px;
             box-sizing: border-box;
+        }
+
+        /* 📏🎨 محددات المقاس واللون في شريط البيع العلوي + طريقة الدفع المدمجة بالشريط السفلي */
+        #headerSize:disabled,
+        #headerColor:disabled {
+            background: #f1f5f9 !important;
+            color: #64748b !important;
+            opacity: 0.72;
+            cursor: default !important;
+        }
+
+        #headerSize:focus {
+            border-color: #0d9488 !important;
+            box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.16);
+        }
+
+        #headerColor:focus {
+            border-color: #db2777 !important;
+            box-shadow: 0 0 0 3px rgba(219, 39, 119, 0.16);
+        }
+
+        #posPaymentMethodToolsWrap:focus-within {
+            border-color: #3b82f6 !important;
+            background: #ffffff !important;
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.14);
+        }
+
+        body.dark-mode #posPaymentMethodToolsWrap {
+            background: #1e293b !important;
+            border-color: #475569 !important;
+        }
+
+        body.dark-mode #posPaymentMethodToolsWrap > span:first-child {
+            color: #e2e8f0 !important;
+        }
+
+        body.dark-mode #sales-sectionPaymentMethodSelect {
+            color: #f8fafc !important;
+        }
+
+        body.dark-mode #sales-sectionPaymentMethodSelect option {
+            background: #1e293b;
+            color: #f8fafc;
+        }
+
+        body.dark-mode #headerSize:disabled,
+        body.dark-mode #headerColor:disabled {
+            background: #1e293b !important;
+            color: #94a3b8 !important;
         }

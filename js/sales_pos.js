@@ -317,9 +317,13 @@ async function selectProductToHeader(productId) {
     if (resultsDiv) resultsDiv.style.display = 'none';
     window._lastAddedByEnterTime = Date.now();
 
-    // إذا كان الصنف تشكيلة فاشون بها مقاسات أو ألوان، نفتح نافذة المقاسات واللون فوراً لاختيارها أولاً
-    const isVariantsActive = !document.body.classList.contains('bayan-variants-disabled') && (document.body.classList.contains('bayan-variants-enabled') || (product.variants && product.variants.length > 0));
-    if (isVariantsActive && product.variants && Array.isArray(product.variants) && product.variants.length > 0) {
+    const sizeSel = document.getElementById('headerSize');
+    const colorSel = document.getElementById('headerColor');
+    const hasHeaderVariantControls = !!(sizeSel && colorSel);
+    const hasVariants = isSalesProductVariantsEnabled(product);
+
+    // احتياطي: إذا لم تتوافر خانات الهيدر في DOM نفتح النافذة المنبثقة
+    if (hasVariants && !hasHeaderVariantControls) {
         if (typeof showVariantSelectionModal === 'function') {
             showVariantSelectionModal(product, 'sales');
             return;
@@ -334,11 +338,32 @@ async function selectProductToHeader(productId) {
     const hPrice = document.getElementById('headerPrice');
 
     // 1. كتابة اسم الصنف في مربع البحث
-
     if (pSearch) pSearch.value = product.name;
 
-    // 2. تحديد السعر التلقائي بناءً على مستوى السعر
+    // 2. إذا كان الصنف يدعم المقاسات والألوان، نعبئ محددي المقاس واللون بالهيدر مباشرة
+    if (hasVariants && hasHeaderVariantControls) {
+        currentHeaderUnit = (product.units && product.units.length > 0)
+            ? (product.units.find(u => u.isBaseUnit) || product.units[0])
+            : null;
+        populateSalesHeaderVariants(product);
 
+        if (hQty) hQty.value = 1;
+        if (sizeSel && !sizeSel.disabled) {
+            sizeSel.focus();
+        } else if (colorSel && !colorSel.disabled) {
+            colorSel.focus();
+        } else if (hQty) {
+            hQty.focus();
+            setTimeout(() => hQty.select(), 10);
+        }
+
+        if (resultsDiv) resultsDiv.style.display = 'none';
+        return;
+    }
+
+    resetSalesHeaderVariantControls();
+
+    // 3. تحديد السعر التلقائي بناءً على مستوى السعر للأصناف بدون تشكيلات مقاسات
     if (hPrice) {
 
         const priceLevelSelect = document.getElementById('salesPriceLevel');
@@ -351,7 +376,7 @@ async function selectProductToHeader(productId) {
 
         if (product.units && product.units.length > 1) {
 
-            const resultsDiv = document.getElementById('searchResults'); if (resultsDiv) resultsDiv.style.display = 'none';
+            if (resultsDiv) resultsDiv.style.display = 'none';
 
             showUnitSelectionModal(product, 'sales-header');
 
@@ -377,7 +402,7 @@ async function selectProductToHeader(productId) {
 
     }
 
-    // 3. تصفير الكمية لـ 1 والتركيز عليها (دورة الإنتر تبدأ هنا)
+    // 4. تصفير الكمية لـ 1 والتركيز عليها (دورة الإنتر تبدأ هنا)
 
     if (hQty) {
 
@@ -389,7 +414,7 @@ async function selectProductToHeader(productId) {
 
     }
 
-    // 4. إخفاء نتائج البحث
+    // 5. إخفاء نتائج البحث
 
     if (resultsDiv) resultsDiv.style.display = 'none';
 
@@ -429,6 +454,11 @@ async function handleSearch(query) {
     if (!query || !query.trim()) {
         resultsDiv.innerHTML = '';
         resultsDiv.style.display = 'none';
+        currentHeaderProductId = null;
+        currentHeaderUnit = null;
+        resetSalesHeaderVariantControls();
+        const hPriceReset = document.getElementById('headerPrice');
+        if (hPriceReset) hPriceReset.value = '';
         return;
     }
 
@@ -669,16 +699,14 @@ function fillSalesHeaderWithUnit(product, unit) {
 
     if (pSearch) pSearch.value = product.name;
 
-    if (hPrice) {
-
-        const priceLevelSelect = document.getElementById('salesPriceLevel');
-
-        const priceLevel = priceLevelSelect ? priceLevelSelect.value : 'retail';
-
-        let p = (priceLevel === 'wholesale') ? (unit.wholesale || unit.price) : unit.price;
-
-        hPrice.value = parseFloat(p).toFixed(2);
-
+    if (isSalesProductVariantsEnabled(product)) {
+        populateSalesHeaderVariants(product, window._pendingSalesVariant || null);
+    } else {
+        resetSalesHeaderVariantControls();
+        if (hPrice) {
+            const effPrice = computeSalesHeaderEffectivePrice(product, null, unit);
+            hPrice.value = parseFloat(effPrice || 0).toFixed(2);
+        }
     }
 
     if (hQty) {
@@ -694,6 +722,301 @@ function fillSalesHeaderWithUnit(product, unit) {
     if (resultsDiv) resultsDiv.style.display = 'none';
 
 }
+
+// ================= 📏🎨 ربط محددي المقاس واللون في شريط البيع العلوي =================
+
+function getSalesHeaderActiveWarehouse() {
+    return ((typeof currentUser !== 'undefined' && currentUser && currentUser.warehouseName)
+        ? currentUser.warehouseName
+        : 'المخزن الرئيسي').trim();
+}
+
+function getSalesHeaderProduct(explicitProduct = null) {
+    if (explicitProduct) return explicitProduct;
+    if (typeof currentHeaderProductId === 'undefined' || currentHeaderProductId === null) return null;
+    if (typeof productsDB === 'undefined' || !Array.isArray(productsDB)) return null;
+    return productsDB.find(p => p.id === currentHeaderProductId || p.id == currentHeaderProductId) || null;
+}
+
+function isSalesProductVariantsEnabled(product) {
+    if (document.body.classList.contains('bayan-variants-disabled')) return false;
+    return !!(product && Array.isArray(product.variants) && product.variants.length > 0);
+}
+
+function getVariantStockForSalesHeader(variant, activeWH) {
+    if (!variant) return 0;
+    return window.FashionStockEngine
+        ? window.FashionStockEngine.getVariantStock(variant, activeWH)
+        : (parseFloat(variant.stock) || 0);
+}
+
+function computeSalesHeaderEffectivePrice(product, variant, unit) {
+    const priceLevelSelect = document.getElementById('salesPriceLevel');
+    const priceLevel = priceLevelSelect ? priceLevelSelect.value : 'retail';
+
+    if (variant) {
+        if (priceLevel === 'wholesale') {
+            return parseFloat(variant.wholesale) || parseFloat(variant.price) || parseFloat(product.wholesale) || parseFloat(product.price) || 0;
+        }
+        return parseFloat(variant.price) || parseFloat(product.price) || 0;
+    }
+    if (unit) {
+        return (priceLevel === 'wholesale')
+            ? (parseFloat(unit.wholesale) || parseFloat(unit.price) || 0)
+            : (parseFloat(unit.price) || 0);
+    }
+    if (product) {
+        return (priceLevel === 'wholesale')
+            ? (parseFloat(product.wholesale) || parseFloat(product.price) || 0)
+            : (parseFloat(product.price) || 0);
+    }
+    return 0;
+}
+
+function setHeaderSelectDisabledState(selectEl, isDisabled) {
+    if (!selectEl) return;
+    selectEl.disabled = !!isDisabled;
+    selectEl.style.background = isDisabled ? '#f1f5f9' : '#ffffff';
+    selectEl.style.opacity = isDisabled ? '0.72' : '1';
+}
+
+function resetSalesHeaderVariantControls() {
+    window._pendingSalesVariant = null;
+    const sizeSel = document.getElementById('headerSize');
+    const colorSel = document.getElementById('headerColor');
+    if (sizeSel) {
+        sizeSel.innerHTML = '<option value="">--</option>';
+        sizeSel.value = '';
+        setHeaderSelectDisabledState(sizeSel, true);
+    }
+    if (colorSel) {
+        colorSel.innerHTML = '<option value="">--</option>';
+        colorSel.value = '';
+        setHeaderSelectDisabledState(colorSel, true);
+    }
+}
+
+function clearSalesProductHeader(focusSearch = false) {
+    currentHeaderProductId = null;
+    currentHeaderUnit = null;
+    resetSalesHeaderVariantControls();
+
+    const pSearch = document.getElementById('productSearch');
+    const hQty = document.getElementById('headerQty');
+    const hPrice = document.getElementById('headerPrice');
+    const resultsDiv = document.getElementById('searchResults');
+
+    if (pSearch) pSearch.value = '';
+    if (hQty) hQty.value = 1;
+    if (hPrice) hPrice.value = '';
+    if (resultsDiv) resultsDiv.style.display = 'none';
+    if (typeof resetPOSProductImagePreview === 'function') resetPOSProductImagePreview();
+
+    if (focusSearch && pSearch) {
+        pSearch.focus();
+    }
+}
+
+function applySalesHeaderVariantToUI(product, variant) {
+    if (!product) return;
+    window._pendingSalesVariant = variant || null;
+
+    const hPrice = document.getElementById('headerPrice');
+    if (hPrice) {
+        const unitObj = (typeof currentHeaderUnit !== 'undefined') ? currentHeaderUnit : null;
+        const effPrice = computeSalesHeaderEffectivePrice(product, variant, unitObj);
+        hPrice.value = parseFloat(effPrice || 0).toFixed(2);
+    }
+
+    if (typeof updatePOSProductImagePreview === 'function') {
+        updatePOSProductImagePreview(product, variant || null);
+    }
+}
+
+function syncSalesHeaderColorOptions(product, selectedSize, preferredColor = null) {
+    const colorSel = document.getElementById('headerColor');
+    if (!product || !Array.isArray(product.variants) || product.variants.length === 0) {
+        if (colorSel) {
+            colorSel.innerHTML = '<option value="">--</option>';
+            setHeaderSelectDisabledState(colorSel, true);
+        }
+        return null;
+    }
+
+    const activeWH = getSalesHeaderActiveWarehouse();
+    const hasAnySize = product.variants.some(v => String(v.size || '').trim() !== '');
+    const matchingBySize = hasAnySize
+        ? product.variants.filter(v => String(v.size || '').trim() === String(selectedSize || '').trim())
+        : product.variants;
+    const pool = matchingBySize.length > 0 ? matchingBySize : product.variants;
+
+    const hasColors = pool.some(v => String(v.color || '').trim() !== '');
+    if (!hasColors) {
+        if (colorSel) {
+            colorSel.innerHTML = '<option value="">--</option>';
+            colorSel.value = '';
+            setHeaderSelectDisabledState(colorSel, true);
+        }
+        return pool.find(v => getVariantStockForSalesHeader(v, activeWH) > 0) || pool[0];
+    }
+
+    const colorStocks = new Map();
+    pool.forEach(v => {
+        const cKey = String(v.color || '').trim();
+        const st = getVariantStockForSalesHeader(v, activeWH);
+        colorStocks.set(cKey, (colorStocks.get(cKey) || 0) + st);
+    });
+
+    if (colorSel) {
+        colorSel.innerHTML = '';
+        colorStocks.forEach((stockVal, colorKey) => {
+            const opt = document.createElement('option');
+            opt.value = colorKey;
+            opt.textContent = `${colorKey || 'افتراضي'} (${stockVal})`;
+            colorSel.appendChild(opt);
+        });
+        setHeaderSelectDisabledState(colorSel, false);
+    }
+
+    let chosenColor = null;
+    if (preferredColor !== null && colorStocks.has(preferredColor)) {
+        chosenColor = preferredColor;
+    } else {
+        for (const [colorKey, stockVal] of colorStocks.entries()) {
+            if (stockVal > 0) {
+                chosenColor = colorKey;
+                break;
+            }
+        }
+        if (chosenColor === null) {
+            chosenColor = colorStocks.keys().next().value;
+        }
+    }
+
+    if (colorSel && chosenColor !== null && chosenColor !== undefined) {
+        colorSel.value = chosenColor;
+    }
+
+    return pool.find(v => String(v.color || '').trim() === String(chosenColor || '').trim() && getVariantStockForSalesHeader(v, activeWH) > 0)
+        || pool.find(v => String(v.color || '').trim() === String(chosenColor || '').trim())
+        || pool[0];
+}
+
+function populateSalesHeaderVariants(product, preferredVariant = null) {
+    if (!isSalesProductVariantsEnabled(product)) {
+        resetSalesHeaderVariantControls();
+        return null;
+    }
+
+    const sizeSel = document.getElementById('headerSize');
+    const activeWH = getSalesHeaderActiveWarehouse();
+    const variants = product.variants;
+    const hasSizes = variants.some(v => String(v.size || '').trim() !== '');
+    const initialVariant = preferredVariant
+        || variants.find(v => getVariantStockForSalesHeader(v, activeWH) > 0)
+        || variants[0];
+
+    let chosenSize = '';
+    if (hasSizes) {
+        const sizeStocks = new Map();
+        variants.forEach(v => {
+            const sKey = String(v.size || '').trim();
+            const st = getVariantStockForSalesHeader(v, activeWH);
+            sizeStocks.set(sKey, (sizeStocks.get(sKey) || 0) + st);
+        });
+
+        if (sizeSel) {
+            sizeSel.innerHTML = '';
+            sizeStocks.forEach((stockVal, sizeKey) => {
+                const opt = document.createElement('option');
+                opt.value = sizeKey;
+                opt.textContent = `${sizeKey || 'موحد'} (${stockVal})`;
+                sizeSel.appendChild(opt);
+            });
+            setHeaderSelectDisabledState(sizeSel, false);
+        }
+
+        const prefSize = initialVariant ? String(initialVariant.size || '').trim() : '';
+        chosenSize = sizeStocks.has(prefSize) ? prefSize : (sizeStocks.keys().next().value || '');
+        if (sizeSel) sizeSel.value = chosenSize;
+    } else if (sizeSel) {
+        sizeSel.innerHTML = '<option value="">--</option>';
+        sizeSel.value = '';
+        setHeaderSelectDisabledState(sizeSel, true);
+    }
+
+    const prefColor = preferredVariant ? String(preferredVariant.color || '').trim() : null;
+    const matchedVariant = syncSalesHeaderColorOptions(product, chosenSize, prefColor);
+    applySalesHeaderVariantToUI(product, matchedVariant);
+    return matchedVariant;
+}
+
+function resolvePendingSalesVariantFromHeader(explicitProduct = null) {
+    const product = getSalesHeaderProduct(explicitProduct);
+    if (!isSalesProductVariantsEnabled(product)) return null;
+    if (explicitProduct && (typeof currentHeaderProductId === 'undefined' || currentHeaderProductId === null || String(currentHeaderProductId) !== String(product.id))) {
+        return null;
+    }
+
+    const sizeSel = document.getElementById('headerSize');
+    const colorSel = document.getElementById('headerColor');
+    const activeWH = getSalesHeaderActiveWarehouse();
+    const hasSizes = product.variants.some(v => String(v.size || '').trim() !== '');
+
+    const selSize = (sizeSel && !sizeSel.disabled) ? String(sizeSel.value || '').trim() : '';
+    const selColor = (colorSel && !colorSel.disabled) ? String(colorSel.value || '').trim() : '';
+
+    let candidates = hasSizes && sizeSel && !sizeSel.disabled
+        ? product.variants.filter(v => String(v.size || '').trim() === selSize)
+        : product.variants;
+    if (candidates.length === 0) candidates = product.variants;
+
+    if (colorSel && !colorSel.disabled) {
+        const byColor = candidates.filter(v => String(v.color || '').trim() === selColor);
+        if (byColor.length > 0) {
+            return byColor.find(v => getVariantStockForSalesHeader(v, activeWH) > 0) || byColor[0];
+        }
+    }
+    return window._pendingSalesVariant || candidates.find(v => getVariantStockForSalesHeader(v, activeWH) > 0) || candidates[0];
+}
+
+function onSalesHeaderSizeChange() {
+    const product = getSalesHeaderProduct();
+    if (!isSalesProductVariantsEnabled(product)) return;
+    const sizeSel = document.getElementById('headerSize');
+    const selectedSize = sizeSel ? String(sizeSel.value || '').trim() : '';
+    const prevColor = document.getElementById('headerColor')?.value ?? null;
+    const matchedVariant = syncSalesHeaderColorOptions(product, selectedSize, prevColor);
+    applySalesHeaderVariantToUI(product, matchedVariant);
+}
+
+function onSalesHeaderColorChange() {
+    const product = getSalesHeaderProduct();
+    if (!isSalesProductVariantsEnabled(product)) return;
+    const matchedVariant = resolvePendingSalesVariantFromHeader(product);
+    applySalesHeaderVariantToUI(product, matchedVariant);
+}
+
+function focusNextAfterSalesHeaderSize() {
+    const colorSel = document.getElementById('headerColor');
+    if (colorSel && !colorSel.disabled) {
+        colorSel.focus();
+        return;
+    }
+    const hQty = document.getElementById('headerQty');
+    if (hQty) {
+        hQty.focus();
+        setTimeout(() => hQty.select(), 10);
+    }
+}
+
+window.clearSalesProductHeader = clearSalesProductHeader;
+window.resetSalesHeaderVariantControls = resetSalesHeaderVariantControls;
+window.populateSalesHeaderVariants = populateSalesHeaderVariants;
+window.resolvePendingSalesVariantFromHeader = resolvePendingSalesVariantFromHeader;
+window.onSalesHeaderSizeChange = onSalesHeaderSizeChange;
+window.onSalesHeaderColorChange = onSalesHeaderColorChange;
+window.focusNextAfterSalesHeaderSize = focusNextAfterSalesHeaderSize;
 
 async function handleSearchEnter(query, event, forceAdd = false) {
     if (event) {
@@ -747,9 +1070,13 @@ async function handleSearchEnter(query, event, forceAdd = false) {
         }
 
         if (forceAdd && typeof currentHeaderProductId !== 'undefined' && currentHeaderProductId) {
-            const pendingVariant = window._pendingSalesVariant || null;
-            addToCart(currentHeaderProductId, typeof currentHeaderUnit !== 'undefined' ? currentHeaderUnit : null, pendingVariant);
-            window._pendingSalesVariant = null;
+            const pendingVariant = (typeof resolvePendingSalesVariantFromHeader === 'function')
+                ? resolvePendingSalesVariantFromHeader()
+                : (window._pendingSalesVariant || null);
+            const addedOk = addToCart(currentHeaderProductId, typeof currentHeaderUnit !== 'undefined' ? currentHeaderUnit : null, pendingVariant);
+            if (addedOk !== false) {
+                window._pendingSalesVariant = null;
+            }
             return;
         }
 
@@ -1053,7 +1380,11 @@ function addToCart(productId, preSelectedUnit = null, preSelectedVariant = null)
     const product = productsDB.find(p => p.id === productId);
     if (!product) return false;
 
-    const effVariant = preSelectedVariant || window._pendingSalesVariant || null;
+    const resolvedHeaderVariant = (!preSelectedVariant && typeof resolvePendingSalesVariantFromHeader === 'function')
+        ? resolvePendingSalesVariantFromHeader(product)
+        : null;
+    const isSameHeaderProd = (typeof currentHeaderProductId !== 'undefined' && currentHeaderProductId !== null && String(currentHeaderProductId) === String(product.id));
+    const effVariant = preSelectedVariant || resolvedHeaderVariant || (isSameHeaderProd ? window._pendingSalesVariant : null) || null;
 
     const activeWH = ((typeof currentUser !== 'undefined' && currentUser && currentUser.warehouseName) ? currentUser.warehouseName : 'المخزن الرئيسي').trim();
     const prodAvail = window.FashionStockEngine ? window.FashionStockEngine.getProductStock(product, activeWH) : (parseFloat(product.stock) || 0);
@@ -1376,6 +1707,7 @@ function completeAddToCart(product, selectedUnit, selectedVariant = null, custom
     currentHeaderProductId = null;
     currentHeaderUnit = null;
     window._pendingSalesVariant = null;
+    if (typeof resetSalesHeaderVariantControls === 'function') resetSalesHeaderVariantControls();
 
     const searchInput = document.getElementById('productSearch');
     if (searchInput) {
@@ -1924,6 +2256,13 @@ function resetBill() {
 
     if (document.getElementById('cartFilterInput')) document.getElementById('cartFilterInput').value = '';
 
+    currentHeaderProductId = null;
+    currentHeaderUnit = null;
+    if (document.getElementById('productSearch')) document.getElementById('productSearch').value = '';
+    if (document.getElementById('headerQty')) document.getElementById('headerQty').value = 1;
+    if (document.getElementById('headerPrice')) document.getElementById('headerPrice').value = '';
+    if (typeof resetSalesHeaderVariantControls === 'function') resetSalesHeaderVariantControls();
+
     if (document.getElementById('customerCodeDisplay')) document.getElementById('customerCodeDisplay').innerText = '---';
 
     if (document.getElementById('customerBalanceDisplay')) document.getElementById('customerBalanceDisplay').innerText = '0.00';
@@ -2129,6 +2468,16 @@ window.onSalesPriceLevelChange = function () {
         window.loadPinnedPriceLevel();
     }
     updateCartPriceLevel();
+
+    if (typeof currentHeaderProductId !== 'undefined' && currentHeaderProductId) {
+        const hdrProd = (typeof getSalesHeaderProduct === 'function') ? getSalesHeaderProduct() : null;
+        if (hdrProd && typeof applySalesHeaderVariantToUI === 'function') {
+            const hdrVar = (typeof resolvePendingSalesVariantFromHeader === 'function')
+                ? resolvePendingSalesVariantFromHeader(hdrProd)
+                : (window._pendingSalesVariant || null);
+            applySalesHeaderVariantToUI(hdrProd, hdrVar);
+        }
+    }
 };
 
 // --- 2. رسم الجدول والحسابات ---

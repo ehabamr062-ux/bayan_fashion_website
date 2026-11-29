@@ -871,27 +871,6 @@
                             title="العودة للقائمة الرئيسية">↩️</button>
                     </div>
 
-                    <!-- 2. طريقة الدفع -->
-                    <div class="header-column" style="width: 130px; min-width: 125px;">
-                        <div class="header-label-badge"
-                            style="background: #f1f5f9; color: #0f172a; font-weight: 900; border: 1.5px solid #cbd5e1; border-radius: 6px; font-size: 0.72rem; display:flex; justify-content:space-between; align-items:center; padding: 2px 6px;">
-                            <span>💵 طريقة الدفع</span>
-                            <span id="pinPaymentMethodBtn" onclick="togglePinPaymentMethod(event)"
-                                title="تثبيت طريقة الدفع المفضلة"
-                                style="cursor:pointer; font-size:0.75rem; opacity:0.85; transition:0.2s; margin-right:4px;">📌</span>
-                        </div>
-                        <select id="sales-sectionPaymentMethodSelect" onchange="selectMethod(this)"
-                            class="header-input-unified"
-                            style="border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 8px 0 24px; background: #ffffff; color: #0f172a; cursor: pointer; width: 100%; height: 40px; font-size: 0.9rem; font-weight: 900; box-sizing: border-box; text-align: right; transition: 0.2s;"
-                            onfocus="this.style.borderColor='#3b82f6'; this.style.background='#ffffff';"
-                            onblur="this.style.borderColor='#cbd5e1'; this.style.background='#ffffff';">
-                            <option value="كاش (نقدي)" data-id="cash" data-type="cash" data-method="cash"
-                                style="font-weight: 900;">💵 كاش (نقدي)</option>
-                            <option value="أجل (حساب عميل/مورد)" data-id="credit" data-type="credit"
-                                data-method="credit" style="font-weight: 900;">⏳ أجل (حساب عميل/مورد)</option>
-                        </select>
-                    </div>
-
                     <!-- 4. العميل -->
                     <div class="search-container header-column" style="width: 150px; position: relative; margin: 0;">
                         <div class="header-label-badge"
@@ -921,9 +900,35 @@
                             onblur="this.style.boxShadow='none';"
                             onkeydown="if(event.key === 'Enter') { event.preventDefault(); handleSearchEnter(this.value, event); }"
                             autocomplete="off">
-                        <span onclick="document.getElementById('productSearch').value=''; debouncedHandleSearch('');"
+                        <span onclick="if(typeof clearSalesProductHeader==='function'){clearSalesProductHeader(true);}else{document.getElementById('productSearch').value=''; if(typeof debouncedHandleSearch==='function') debouncedHandleSearch('');}"
                             style="position: absolute; left: 10px; bottom: 10px; font-size: 0.85rem; cursor: pointer; color: #475569; z-index: 10; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-weight: 900;">✕</span>
                         <div id="searchResults" class="search-results" style="top: 66px; width: 100%;"></div>
+                    </div>
+
+                    <!-- 5ب. المقاس -->
+                    <div class="header-column col-variant-size" style="width: 96px; min-width: 86px;">
+                        <div class="header-label-badge"
+                            style="background: #f0fdfa; color: #0f766e; font-weight: 900; border: 1.5px solid #99f6e4; border-radius: 6px; font-size: 0.72rem; padding: 2px 6px;">
+                            📏 المقاس</div>
+                        <select id="headerSize" class="header-input-unified" disabled
+                            onchange="if(typeof onSalesHeaderSizeChange==='function') onSalesHeaderSizeChange()"
+                            onkeydown="if(event.key === 'Enter') { event.preventDefault(); if(typeof focusNextAfterSalesHeaderSize==='function') focusNextAfterSalesHeaderSize(); }"
+                            style="width: 100%; height: 40px; border: 1.5px solid #0d9488; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.88rem; font-weight: 900; padding: 0 6px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
+                            <option value="">--</option>
+                        </select>
+                    </div>
+
+                    <!-- 5ج. اللون -->
+                    <div class="header-column col-variant-color" style="width: 104px; min-width: 92px;">
+                        <div class="header-label-badge"
+                            style="background: #fdf2f8; color: #9d174d; font-weight: 900; border: 1.5px solid #fbcfe8; border-radius: 6px; font-size: 0.72rem; padding: 2px 6px;">
+                            🎨 اللون</div>
+                        <select id="headerColor" class="header-input-unified" disabled
+                            onchange="if(typeof onSalesHeaderColorChange==='function') onSalesHeaderColorChange()"
+                            onkeydown="if(event.key === 'Enter') { event.preventDefault(); const q=document.getElementById('headerQty'); if(q){q.focus(); setTimeout(()=>q.select(),10);} }"
+                            style="width: 100%; height: 40px; border: 1.5px solid #db2777; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.88rem; font-weight: 900; padding: 0 6px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
+                            <option value="">--</option>
+                        </select>
                     </div>
 
                     <!-- 6. الكمية -->
@@ -1099,6 +1104,22 @@
                                     onclick="posNavigateNextInvoice()" title="الفاتورة التالية">
                                     <span class="pos-nav-icon">▶️</span>
                                 </button>
+                            </div>
+
+                            <!-- 💵 طريقة الدفع المدمجة في شريط الأدوات -->
+                            <div id="posPaymentMethodToolsWrap"
+                                style="display: flex; align-items: center; gap: 4px; background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 8px; height: 30px; padding: 0 8px; box-sizing: border-box; flex: 0 1 225px; min-width: 155px; max-width: 255px; transition: 0.2s;">
+                                <span style="font-size: 0.76rem; font-weight: 900; color: #334155; white-space: nowrap;">💵 الدفع:</span>
+                                <select id="sales-sectionPaymentMethodSelect" onchange="selectMethod(this)"
+                                    style="border: none; background: transparent; color: #0f172a; cursor: pointer; height: 28px; flex: 1; min-width: 92px; font-size: 0.79rem; font-weight: 900; box-sizing: border-box; text-align: right; outline: none; font-family: inherit; padding: 0;">
+                                    <option value="كاش (نقدي)" data-id="cash" data-type="cash" data-method="cash"
+                                        style="font-weight: 900;">💵 كاش (نقدي)</option>
+                                    <option value="أجل (حساب عميل/مورد)" data-id="credit" data-type="credit"
+                                        data-method="credit" style="font-weight: 900;">⏳ أجل (حساب عميل/مورد)</option>
+                                </select>
+                                <span id="pinPaymentMethodBtn" onclick="togglePinPaymentMethod(event)"
+                                    title="تثبيت طريقة الدفع المفضلة"
+                                    style="cursor:pointer; font-size:0.78rem; opacity:0.85; transition:0.2s; flex-shrink: 0; line-height: 1;">📌</span>
                             </div>
 
                             <!-- 🏷️ مربع اختيار السيلز (يفتح قائمة منسدلة لأعلى Drop-Up) -->

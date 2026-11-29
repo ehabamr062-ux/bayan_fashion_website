@@ -1028,7 +1028,9 @@ function selectVariantAndAddToCart(productId, variantIndex, context = 'sales') {
         const hQty = document.getElementById('headerQty');
 
         if (pSearch) pSearch.value = product.name;
-        if (hPrice) {
+        if (typeof window.populateSalesHeaderVariants === 'function') {
+            window.populateSalesHeaderVariants(product, variant);
+        } else if (hPrice) {
             const priceLevelSelect = document.getElementById('salesPriceLevel');
             const priceLevel = priceLevelSelect ? priceLevelSelect.value : 'retail';
             const vPrice = (priceLevel === 'wholesale') 
