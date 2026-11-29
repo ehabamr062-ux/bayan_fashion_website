@@ -410,3 +410,24 @@ function doGet(e) {
       .setMimeType(ContentService.MimeType.JSON);
   }
 }
+
+// دالة اختبار وتفويض الاتصال بتليجرام لمرة واحدة من المحرر (لتفعيل صلاحية UrlFetchApp.fetch)
+function authorizeAndTestTelegram() {
+  var props = PropertiesService.getScriptProperties();
+  var tgToken = props.getProperty('TG_BOT_TOKEN') || '';
+  var tgChatId = String(props.getProperty('TG_CHAT_ID') || '7322434131');
+  var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + tgToken + '/getMe', { muteHttpExceptions: true });
+  Logger.log('Telegram Relay Auth Check: ' + res.getContentText());
+  if (tgToken && tgChatId) {
+    UrlFetchApp.fetch('https://api.telegram.org/bot' + tgToken + '/sendMessage', {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({
+        chat_id: tgChatId,
+        text: '✅ <b>تم تفعيل صلاحية وسيط تليجرام في Google Apps Script بنجاح!</b>',
+        parse_mode: 'HTML'
+      }),
+      muteHttpExceptions: true
+    });
+  }
+}
