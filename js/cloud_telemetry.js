@@ -115,7 +115,7 @@
                 triggerSource: triggerSource,
                 installDate: installDate ? new Date(installDate).toLocaleDateString('ar-EG') : '---',
                 lastActive: new Date().toLocaleString('ar-EG'),
-                appVersion: window.appVersion || 'V5.1.9',
+                appVersion: (typeof window.APP_VERSION !== 'undefined' ? window.APP_VERSION : (window.appVersion || 'V5.1.9')),
                 ...onlineStore
             };
         },
@@ -464,6 +464,14 @@
         chatId: CHAT_ID,
         _lastSentTime: {},
         _firstLaunchScheduled: false,
+        _updateAlertScheduled: false,
+
+        _readCurrentVersionClean: function () {
+            const raw = (typeof window.APP_VERSION !== 'undefined')
+                ? window.APP_VERSION
+                : ((typeof window.appVersion !== 'undefined') ? window.appVersion : '5.1.9');
+            return String(raw || '5.1.9').replace(/^v/i, '').trim();
+        },
 
         /**
          * 🖥️ تمييز المنصة بدقة: ديسكتوب Electron أم نسخة الويب / PWA المثبّتة
@@ -545,7 +553,16 @@
                                 res.setEncoding('utf8');
                                 res.on('data', (c) => { raw += c; });
                                 res.on('end', () => {
-                                    resolve(res.statusCode >= 200 && res.statusCode < 400);
+                                    let ok = (res.statusCode >= 200 && res.statusCode < 400);
+                                    if (ok && raw) {
+                                        try {
+                                            const parsedResp = JSON.parse(raw);
+                                            if (parsedResp && (parsedResp.ok === false || parsedResp.status === 'skipped' || parsedResp.status === 'error')) {
+                                                ok = false;
+                                            }
+                                        } catch (_) {}
+                                    }
+                                    resolve(ok);
                                 });
                             });
 
@@ -691,10 +708,89 @@
                     const sent = await TelegramDevNotify.send(msg, { type: 'first_launch', minInterval: 0 });
                     if (sent) {
                         localStorage.setItem('bayan_dev_first_launch_notified', new Date().toISOString());
+                        const curVer = TelegramDevNotify._readCurrentVersionClean();
+                        localStorage.setItem('bayan_dev_last_reported_version', curVer);
+                        if (typeof setStore === 'function') {
+                            try { setStore('bayan_dev_last_reported_version', curVer); } catch (_) {}
+                        }
                     }
                 }, 6000); // إرسال هادئ بعد 6 ثوانٍ من التشغيل الأول لضمان اكتمال تهيئة البيانات
             } catch (e) {
                 this._firstLaunchScheduled = false;
+            }
+        },
+
+        /**
+         * 🚀 إرسال إشعار فوري عند قيام عميل حالي بتحديث البرنامج لإصدار جديد
+         */
+        notifyVersionUpdate: function () {
+            try {
+                if (isTestEnvironment()) return;
+                if (typeof localStorage === 'undefined') return;
+                // إذا لم يُبلّغ عن التثبيت الأول بعد، نترك notifyFirstLaunch يتولى الإشعار الأول
+                if (!localStorage.getItem('bayan_dev_first_launch_notified')) return;
+                if (this._updateAlertScheduled) return;
+
+                const curVer = this._readCurrentVersionClean();
+                const prevVer = String(
+                    localStorage.getItem('bayan_dev_last_reported_version')
+                    || readSafeStore('bayan_dev_last_reported_version', '')
+                ).replace(/^v/i, '').trim();
+
+                if (prevVer === curVer) return;
+                this._updateAlertScheduled = true;
+
+                setTimeout(async () => {
+                    this._updateAlertScheduled = false;
+                    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+                    const latestStored = String(
+                        localStorage.getItem('bayan_dev_last_reported_version')
+                        || readSafeStore('bayan_dev_last_reported_version', '')
+                    ).replace(/^v/i, '').trim();
+                    if (latestStored === curVer) return;
+
+                    let mId = 'UNKNOWN';
+                    try {
+                        if (typeof getUniqueHWID === 'function') mId = await getUniqueHWID();
+                        else if (typeof getMachineId === 'function') mId = getMachineId();
+                    } catch (e) {}
+
+                    const shop = readSafeStore('shopName', 'غير مسمى');
+                    const phone = readSafeStore('shopPhone1') || readSafeStore('shopPhone') || 'غير مسجل';
+                    const plan = (typeof window.getBayanPlan === 'function') ? window.getBayanPlan() : 'باقة نسخة المجانية';
+                    const platform = this.detectPlatform();
+                    const originUrl = (typeof window !== 'undefined' && window.location && window.location.href && window.location.href.startsWith('http'))
+                        ? (window.location.origin + window.location.pathname)
+                        : 'Desktop App (Local)';
+                    const verLine = latestStored
+                        ? `<code>v${escapeHtml(latestStored)}</code> ⬅️ <b><code>v${escapeHtml(curVer)}</code></b>`
+                        : `<b><code>v${escapeHtml(curVer)}</code></b>`;
+
+                    const msg = `🚀 <b>تحديث جديد لبرنامج بَيَان POS لدى أحد المحلات!</b>\n` +
+                                `━━━━━━━━━━━━━━\n` +
+                                `🖥️ <b>المنصة:</b> ${escapeHtml(platform.label)}\n` +
+                                `⬆️ <b>الإصدار:</b> ${verLine}\n` +
+                                `🏢 <b>المحل:</b> ${escapeHtml(shop)}\n` +
+                                `📱 <b>الهاتف:</b> <code>${escapeHtml(phone)}</code>\n` +
+                                `📦 <b>الباقة:</b> ${escapeHtml(plan)}\n` +
+                                `💻 <b>معرّف الجهاز:</b> <code>${escapeHtml(mId)}</code>\n` +
+                                `🌐 <b>المسار:</b> <code>${escapeHtml(originUrl)}</code>\n` +
+                                `🕒 <b>الوقت:</b> ${new Date().toLocaleString('ar-EG')}`;
+
+                    const sent = await TelegramDevNotify.send(msg, { type: 'app_version_update_' + curVer, minInterval: 0 });
+                    if (sent) {
+                        localStorage.setItem('bayan_dev_last_reported_version', curVer);
+                        if (typeof setStore === 'function') {
+                            try { setStore('bayan_dev_last_reported_version', curVer); } catch (_) {}
+                        }
+                        if (window.CloudTelemetry && typeof window.CloudTelemetry.ping === 'function') {
+                            window.CloudTelemetry.ping('app_updated');
+                        }
+                    }
+                }, 7000);
+            } catch (e) {
+                this._updateAlertScheduled = false;
             }
         },
 
@@ -760,13 +856,15 @@
                     }
                 });
 
-                // إعادة محاولة إشعار أول تشغيل فور عودة الإنترنت إذا فُتح البرنامج أوفلاين أول مرة
+                // إعادة محاولة إشعار أول تشغيل وتحديث الإصدار فور عودة الإنترنت إذا فُتح البرنامج أوفلاين
                 window.addEventListener('online', () => {
                     this.notifyFirstLaunch();
+                    this.notifyVersionUpdate();
                 });
 
-                // فحص أول تشغيل
+                // فحص أول تشغيل وتحديث الإصدار
                 this.notifyFirstLaunch();
+                this.notifyVersionUpdate();
             }
         }
     };

@@ -351,9 +351,21 @@ function applyStatusColor(sheet, rowNum, count, limit, plan, cmdType) {
   } catch (e) {}
 }
 
-// دالة GET للتحقق من الأوامر أو فحص صحة الرابط
+// دالة GET للتحقق من الأوامر أو فحص صحة الرابط ووسيط تليجرام بدون كتابة أي سطور في الشيت
 function doGet(e) {
   try {
+    if (e && e.parameter && e.parameter.action === 'tg_health') {
+      var props = PropertiesService.getScriptProperties();
+      var hasToken = !!(props.getProperty('TG_BOT_TOKEN') || '').trim();
+      var chatId = String(props.getProperty('TG_CHAT_ID') || '7322434131');
+      return ContentService.createTextOutput(JSON.stringify({
+        status: 'ok',
+        relayReady: true,
+        tgTokenConfigured: hasToken,
+        chatId: chatId
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     if (e && e.parameter && e.parameter.action === 'check_command') {
       var machineId = e.parameter.machineId || '';
       var ss = SpreadsheetApp.getActiveSpreadsheet();
