@@ -3079,8 +3079,8 @@ select:not(.login-select), .search-input select {
     -moz-appearance: none !important;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23f59e0b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
     background-repeat: no-repeat !important;
-    background-position: left 12px center !important;
-    background-size: 16px 16px !important;
+    background-position: left 6px center !important;
+    background-size: 13px 13px !important;
     direction: rtl !important;
     text-align: right !important;
     text-overflow: ellipsis !important;
@@ -3088,11 +3088,42 @@ select:not(.login-select), .search-input select {
     overflow: hidden !important;
     padding-top: 0 !important;
     padding-bottom: 0 !important;
-    padding-left: 35px !important;
-    padding-right: 12px !important;
+    padding-left: 22px !important;
+    padding-right: 8px !important;
     line-height: normal !important;
     vertical-align: middle !important;
     box-sizing: border-box !important;
+}
+
+/* منع قص الكلام داخل القوائم المنسدلة الضيقة في الجداول وأشرطة الأدوات عبر كل الأقسام */
+table.invoice-table td select,
+.table-container table td select,
+td.col-variant-size select,
+td.col-variant-color select,
+td.col-tr-size select,
+td.col-tr-color select,
+select.table-variant-select,
+select.unit-select,
+select.unit-type-select,
+.header-column select,
+.invoice-summary-compact select,
+select.header-input-unified,
+select[id$="DiscountType"],
+select[id$="TaxType"],
+select[id$="discountType"],
+select[id$="taxType"] {
+    background-position: left 4px center !important;
+    background-size: 11px 11px !important;
+    padding-left: 16px !important;
+    padding-right: 5px !important;
+}
+
+td.col-variant-size,
+td.col-variant-color,
+td.col-tr-size,
+td.col-tr-color {
+    padding-left: 4px !important;
+    padding-right: 4px !important;
 }
 
 /* الحفاظ الكامل على تصميم القوائم المنسدلة في شاشة تسجيل الدخول ممتدة وفي المنتصف 100% */
