@@ -317,17 +317,12 @@ async function selectProductToHeader(productId) {
     if (resultsDiv) resultsDiv.style.display = 'none';
     window._lastAddedByEnterTime = Date.now();
 
-    const sizeSel = document.getElementById('headerSize');
-    const colorSel = document.getElementById('headerColor');
-    const hasHeaderVariantControls = !!(sizeSel && colorSel);
     const hasVariants = isSalesProductVariantsEnabled(product);
 
-    // احتياطي: إذا لم تتوافر خانات الهيدر في DOM نفتح النافذة المنبثقة
-    if (hasVariants && !hasHeaderVariantControls) {
-        if (typeof showVariantSelectionModal === 'function') {
-            showVariantSelectionModal(product, 'sales');
-            return;
-        }
+    // 👗 نفتح نافذة اختيار المقاس واللون أولاً، وبعد الاختيار تنزل التفاصيل مباشرة في مربعات الهيدر (المقاس، اللون، الكمية، السعر)
+    if (hasVariants && typeof showVariantSelectionModal === 'function') {
+        showVariantSelectionModal(product, 'sales');
+        return;
     }
 
     currentHeaderProductId = productId; // تخزين الـ ID الحالي
@@ -340,23 +335,18 @@ async function selectProductToHeader(productId) {
     // 1. كتابة اسم الصنف في مربع البحث
     if (pSearch) pSearch.value = product.name;
 
-    // 2. إذا كان الصنف يدعم المقاسات والألوان، نعبئ محددي المقاس واللون بالهيدر مباشرة
-    if (hasVariants && hasHeaderVariantControls) {
+    // 2. احتياطي إذا تعذّر فتح النافذة رغم وجود تشكيلات مقاسات وألوان
+    const sizeSel = document.getElementById('headerSize');
+    const colorSel = document.getElementById('headerColor');
+    if (hasVariants && sizeSel && colorSel) {
         currentHeaderUnit = (product.units && product.units.length > 0)
             ? (product.units.find(u => u.isBaseUnit) || product.units[0])
             : null;
         populateSalesHeaderVariants(product);
-
         if (hQty) hQty.value = 1;
-        if (sizeSel && !sizeSel.disabled) {
-            sizeSel.focus();
-        } else if (colorSel && !colorSel.disabled) {
-            colorSel.focus();
-        } else if (hQty) {
-            hQty.focus();
-            setTimeout(() => hQty.select(), 10);
-        }
-
+        if (!sizeSel.disabled) sizeSel.focus();
+        else if (!colorSel.disabled) colorSel.focus();
+        else if (hQty) { hQty.focus(); setTimeout(() => hQty.select(), 10); }
         if (resultsDiv) resultsDiv.style.display = 'none';
         return;
     }

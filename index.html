@@ -861,7 +861,7 @@
             <!-- لوحة المنتجات -->
             <div class="products-panel">
                 <div class="panel-header"
-                    style="display: flex; align-items: flex-end; gap: 8px; background: #ffffff; padding: 8px 12px; border-radius: 14px 14px 0 0; border-bottom: 1.5px solid #e2e8f0; flex-wrap: nowrap; overflow: visible; box-shadow: 0 2px 10px rgba(0,0,0,0.02);">
+                    style="display: flex; align-items: flex-end; gap: 6px; background: #ffffff; padding: 8px 10px; border-radius: 14px 14px 0 0; border-bottom: 1.5px solid #e2e8f0; flex-wrap: nowrap; overflow: visible; box-shadow: 0 2px 10px rgba(0,0,0,0.02);">
                     <!-- 1. أزرار التحكم -->
                     <div class="header-column">
                         <div class="header-label-badge"
@@ -906,75 +906,75 @@
                     </div>
 
                     <!-- 5ب. المقاس -->
-                    <div class="header-column col-variant-size" style="width: 96px; min-width: 86px;">
+                    <div class="header-column col-variant-size" style="width: 88px; min-width: 80px;">
                         <div class="header-label-badge"
-                            style="background: #f0fdfa; color: #0f766e; font-weight: 900; border: 1.5px solid #99f6e4; border-radius: 6px; font-size: 0.72rem; padding: 2px 6px;">
+                            style="background: #f0fdfa; color: #0f766e; font-weight: 900; border: 1.5px solid #99f6e4; border-radius: 6px; font-size: 0.72rem; padding: 2px 5px;">
                             📏 المقاس</div>
                         <select id="headerSize" class="header-input-unified" disabled
                             onchange="if(typeof onSalesHeaderSizeChange==='function') onSalesHeaderSizeChange()"
                             onkeydown="if(event.key === 'Enter') { event.preventDefault(); if(typeof focusNextAfterSalesHeaderSize==='function') focusNextAfterSalesHeaderSize(); }"
-                            style="width: 100%; height: 40px; border: 1.5px solid #0d9488; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.88rem; font-weight: 900; padding: 0 6px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
+                            style="width: 100%; height: 40px; border: 1.5px solid #0d9488; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.85rem; font-weight: 900; padding: 0 4px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
                             <option value="">--</option>
                         </select>
                     </div>
 
                     <!-- 5ج. اللون -->
-                    <div class="header-column col-variant-color" style="width: 104px; min-width: 92px;">
+                    <div class="header-column col-variant-color" style="width: 96px; min-width: 86px;">
                         <div class="header-label-badge"
-                            style="background: #fdf2f8; color: #9d174d; font-weight: 900; border: 1.5px solid #fbcfe8; border-radius: 6px; font-size: 0.72rem; padding: 2px 6px;">
+                            style="background: #fdf2f8; color: #9d174d; font-weight: 900; border: 1.5px solid #fbcfe8; border-radius: 6px; font-size: 0.72rem; padding: 2px 5px;">
                             🎨 اللون</div>
                         <select id="headerColor" class="header-input-unified" disabled
                             onchange="if(typeof onSalesHeaderColorChange==='function') onSalesHeaderColorChange()"
                             onkeydown="if(event.key === 'Enter') { event.preventDefault(); const q=document.getElementById('headerQty'); if(q){q.focus(); setTimeout(()=>q.select(),10);} }"
-                            style="width: 100%; height: 40px; border: 1.5px solid #db2777; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.88rem; font-weight: 900; padding: 0 6px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
+                            style="width: 100%; height: 40px; border: 1.5px solid #db2777; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 0.85rem; font-weight: 900; padding: 0 4px; box-sizing: border-box; cursor: pointer; transition: 0.2s;">
                             <option value="">--</option>
                         </select>
                     </div>
 
                     <!-- 6. الكمية -->
-                    <div class="header-column" style="width: 85px; min-width: 80px;">
+                    <div class="header-column" style="width: 74px; min-width: 68px;">
                         <div class="header-label-badge"
-                            style="background: #fef2f2; color: #991b1b; font-weight: 900; border: 1.5px solid #fca5a5; border-radius: 6px; font-size: 0.72rem; padding: 2px 6px;">
+                            style="background: #fef2f2; color: #991b1b; font-weight: 900; border: 1.5px solid #fca5a5; border-radius: 6px; font-size: 0.72rem; padding: 2px 5px;">
                             🔢 الكمية
                         </div>
                         <input type="number" id="headerQty" value="1" min="0" step="any" class="header-input-unified"
-                            style="width: 100%; height: 40px; border: 1.5px solid #ef4444 !important; background: #ffffff !important; color: #991b1b !important; text-align: center; font-size: 1.15rem; font-weight: 900; border-radius: 8px; box-sizing: border-box;"
+                            style="width: 100%; height: 40px; border: 1.5px solid #ef4444 !important; background: #ffffff !important; color: #991b1b !important; text-align: center; font-size: 1.1rem; font-weight: 900; border-radius: 8px; box-sizing: border-box;"
                             onfocus="this.select()"
                             onkeydown="if(event.key === 'Enter') { event.preventDefault(); document.getElementById('headerPrice').focus(); }">
                     </div>
 
                     <!-- 7. السعر -->
-                    <div class="header-column" style="width: 110px; min-width: 105px;">
+                    <div class="header-column" style="width: 96px; min-width: 88px;">
                         <div class="header-label-badge"
-                            style="background: #eff6ff; color: #1e40af; font-weight: 900; border: 1.5px solid #93c5fd; border-radius: 6px; font-size: 0.72rem; padding: 2px 6px;">
+                            style="background: #eff6ff; color: #1e40af; font-weight: 900; border: 1.5px solid #93c5fd; border-radius: 6px; font-size: 0.72rem; padding: 2px 5px;">
                             💰 السعر</div>
                         <input type="number" id="headerPrice" step="0.01" class="header-input-unified"
-                            style="width: 100%; height: 40px; border: 1.5px solid #3b82f6 !important; background: #ffffff !important; color: #0f172a !important; text-align: center; font-size: 1.1rem; font-weight: 900; border-radius: 8px; box-sizing: border-box; padding: 0 4px;"
+                            style="width: 100%; height: 40px; border: 1.5px solid #3b82f6 !important; background: #ffffff !important; color: #0f172a !important; text-align: center; font-size: 1.05rem; font-weight: 900; border-radius: 8px; box-sizing: border-box; padding: 0 4px;"
                             placeholder="0.00" onfocus="this.select()"
                             onkeydown="if(event.key === 'Enter') { event.preventDefault(); handleSearchEnter(document.getElementById('productSearch').value, event, true); }">
                     </div>
 
                     <!-- 8. زر أضف -->
-                    <div class="header-column" style="width: 50px;">
+                    <div class="header-column" style="width: 44px; min-width: 44px;">
                         <button onclick="handleSearchEnter(document.getElementById('productSearch').value, event, true)"
                             style="width: 100%; height: 40px; border-radius: 8px; background: linear-gradient(135deg, #059669, #047857); color: white; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; transition: 0.2s; box-shadow: 0 3px 10px rgba(5,150,105,0.3);">
-                            <span style="font-size: 1.3rem; font-weight: 900; line-height: 1;">✔</span>
+                            <span style="font-size: 1.25rem; font-weight: 900; line-height: 1;">✔</span>
                         </button>
                     </div>
 
                     <!-- 9. زر استعلام سريع عن أرصدة الفروع والمخازن -->
-                    <div class="header-column" style="width: auto; min-width: 100px;">
+                    <div class="header-column" style="width: 72px; min-width: 68px;">
                         <div class="header-label-badge"
-                            style="background: #f0fdf4; color: #065f46; font-weight: 900; border: 1.5px solid #86efac; border-radius: 6px; font-size: 0.72rem; padding: 2px 6px;">
-                            ❓ فحص مخزون</div>
+                            style="background: #f0fdf4; color: #065f46; font-weight: 900; border: 1.5px solid #86efac; border-radius: 6px; font-size: 0.68rem; padding: 2px 4px; justify-content: center; white-space: nowrap;">
+                            ❓ مخزون</div>
                         <button type="button" id="posFastInquiryBtn" onclick="openFastItemInquiryModal()"
-                            style="width: 100%; height: 40px; border-radius: 8px; background: linear-gradient(135deg, #0284c7, #0369a1); color: #ffffff; border: none; font-weight: 900; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 3px 10px rgba(2,132,199,0.25); transition: all 0.2s;"
+                            style="width: 100%; height: 40px; border-radius: 8px; background: linear-gradient(135deg, #0284c7, #0369a1); color: #ffffff; border: none; font-weight: 900; font-size: 0.78rem; padding: 0 5px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 3px; box-shadow: 0 3px 10px rgba(2,132,199,0.25); transition: all 0.2s; white-space: nowrap;"
                             title="استعلام سريع عن أرصدة الصنف والمقاسات في كافة المخازن والفروع"
                             onmouseover="this.style.transform='translateY(-1px)';"
                             onmouseout="this.style.transform='none';">
                             <span>استعلام</span>
                             <span
-                                style="background: rgba(255,255,255,0.2); color: #fff; border-radius: 50%; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; font-size: 0.82rem; font-weight: 900;">؟</span>
+                                style="background: rgba(255,255,255,0.22); color: #fff; border-radius: 50%; width: 16px; height: 16px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 0.72rem; font-weight: 900;">؟</span>
                         </button>
                     </div>
                 </div>

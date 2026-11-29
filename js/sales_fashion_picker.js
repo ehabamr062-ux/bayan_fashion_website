@@ -73,7 +73,7 @@ function getVariantPricingAndStock(product, v, context, activeWH, priceLevel) {
     } else {
         const basePrice = parseFloat(product.price) || 0;
         const baseWs = parseFloat(product.wholesale) || parseFloat(product.wholesalePrice) || 0;
-        let pVal = (priceLevel === 'wholesale') 
+        let pVal = (priceLevel === 'wholesale')
             ? (parseFloat(v.wholesale) || parseFloat(v.wholesalePrice) || parseFloat(v.price) || baseWs || basePrice)
             : (parseFloat(v.price) || basePrice);
 
@@ -147,10 +147,10 @@ function renderVariantPickerCardHtml(product, v, context, activeWH, priceLevel, 
                 <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 6px; box-sizing: border-box;">
                     <div style="display: flex; align-items: center; gap: 6px; overflow: hidden; min-width: 0;">
                         ${hasSize
-                            ? `<span class="variant-size-badge" style="background: ${isOutOfStockBlocked ? '#64748b' : '#1e293b'}; color: white; padding: 3px 10px; border-radius: 8px; font-weight: 900; font-size: 0.95rem; min-width: 36px; text-align: center; white-space: nowrap; flex-shrink: 0;">${v.size}</span>
+                ? `<span class="variant-size-badge" style="background: ${isOutOfStockBlocked ? '#64748b' : '#1e293b'}; color: white; padding: 3px 10px; border-radius: 8px; font-weight: 900; font-size: 0.95rem; min-width: 36px; text-align: center; white-space: nowrap; flex-shrink: 0;">${v.size}</span>
                                <span style="font-weight: 800; color: #475569; font-size: 0.84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">مقاس ${v.size}</span>`
-                            : `<span class="variant-size-badge" style="background: ${isOutOfStockBlocked ? '#64748b' : 'linear-gradient(135deg, #059669, #047857)'}; color: white; padding: 3px 10px; border-radius: 8px; font-weight: 900; font-size: 0.88rem; white-space: nowrap;">🎨 ${v.color || 'تشكيلة أساسية'}</span>`
-                        }
+                : `<span class="variant-size-badge" style="background: ${isOutOfStockBlocked ? '#64748b' : 'linear-gradient(135deg, #059669, #047857)'}; color: white; padding: 3px 10px; border-radius: 8px; font-weight: 900; font-size: 0.88rem; white-space: nowrap;">🎨 ${v.color || 'تشكيلة أساسية'}</span>`
+            }
                     </div>
                     <div style="text-align: left; flex-shrink: 0;">
                         ${priceSnippet}
@@ -242,7 +242,7 @@ function buildVariantGroupsHtml(product, context, mode = 'by_color') {
                 return (a.size || '').localeCompare(b.size || '', 'ar');
             });
 
-            const cardsInColorGroup = group.items.map(v => 
+            const cardsInColorGroup = group.items.map(v =>
                 renderVariantPickerCardHtml(product, v, context, activeWH, priceLevel, true)
             ).join('');
 
@@ -307,7 +307,7 @@ function buildVariantGroupsHtml(product, context, mode = 'by_color') {
 
         group.items.sort((a, b) => (a.color || '').localeCompare(b.color || '', 'ar'));
 
-        const cardsInGroup = group.items.map(v => 
+        const cardsInGroup = group.items.map(v =>
             renderVariantPickerCardHtml(product, v, context, activeWH, priceLevel, false)
         ).join('');
 
@@ -330,7 +330,7 @@ function buildVariantGroupsHtml(product, context, mode = 'by_color') {
 }
 
 function showVariantSelectionModal(product, context = 'sales') {
-    closeVariantSelectionModal(); // إغلاق أي نافذة قديمة وتنظيف المستمعات
+    closeVariantSelectionModal(true); // إغلاق أي نافذة قديمة وتنظيف المستمعات
 
     if (document.body.classList.contains('bayan-variants-disabled')) {
         // إذا كان نظام المقاسات والألوان معطلاً من الإعدادات، يتم إضافة الصنف مباشرة دون فتح النافذة
@@ -860,21 +860,23 @@ function updateVariantModalSelection() {
     });
 }
 
-function closeVariantSelectionModal() {
+function closeVariantSelectionModal(skipFocusRestore = false) {
     const overlay = document.getElementById('bayanVariantPickerOverlay');
     if (overlay) overlay.remove();
     window.removeEventListener('keydown', handleVariantPickerKeydown, true);
     const prevContext = variantModalContext;
     variantModalProduct = null;
-    
-    setTimeout(() => {
-        if (typeof window.restoreActiveSectionFocus === 'function') {
-            window.restoreActiveSectionFocus();
-        } else {
-            const searchInput = document.getElementById('productSearch') || document.getElementById('purchaseSearch');
-            if (searchInput && searchInput.offsetParent !== null) searchInput.focus();
-        }
-    }, 40);
+
+    if (!skipFocusRestore) {
+        setTimeout(() => {
+            if (typeof window.restoreActiveSectionFocus === 'function') {
+                window.restoreActiveSectionFocus();
+            } else {
+                const searchInput = document.getElementById('productSearch') || document.getElementById('purchaseSearch');
+                if (searchInput && searchInput.offsetParent !== null) searchInput.focus();
+            }
+        }, 40);
+    }
 }
 window.closeVariantSelectionModal = closeVariantSelectionModal;
 
@@ -929,7 +931,7 @@ function selectVariantAndAddToCart(productId, variantIndex, context = 'sales') {
         }
     }
 
-    closeVariantSelectionModal();
+    closeVariantSelectionModal(true);
 
     const defUnit = (product.units && product.units.length > 0) ? product.units[0] : null;
     const unitName = defUnit ? defUnit.unitName : (product.unit || 'قطعة');
@@ -940,7 +942,7 @@ function selectVariantAndAddToCart(productId, variantIndex, context = 'sales') {
         if (typeof fillTransferHeaderWithUnit === 'function') {
             fillTransferHeaderWithUnit(product, defUnit || { unitName: product.unit || 'قطعة', factor: 1, cost: product.cost });
         }
-        
+
         const sizeInput = document.getElementById('transferSize');
         const colorInput = document.getElementById('transferColor');
         const priceInput = document.getElementById('transferPrice');
@@ -988,9 +990,9 @@ function selectVariantAndAddToCart(productId, variantIndex, context = 'sales') {
         const effPrice = (typeof window.getEffectiveAdjustmentPrice === 'function')
             ? window.getEffectiveAdjustmentPrice(product, variant, defUnit)
             : (parseFloat(variant.price) || parseFloat(product.price) || 0);
-        
-        const activeWH = (typeof getVariantModalActiveWH === 'function') 
-            ? getVariantModalActiveWH('adj') 
+
+        const activeWH = (typeof getVariantModalActiveWH === 'function')
+            ? getVariantModalActiveWH('adj')
             : ((typeof currentUser !== 'undefined' && currentUser && currentUser.warehouseName) ? currentUser.warehouseName : 'المخزن الرئيسي').trim();
 
         const liveStockVal = window.FashionStockEngine
@@ -1033,7 +1035,7 @@ function selectVariantAndAddToCart(productId, variantIndex, context = 'sales') {
         } else if (hPrice) {
             const priceLevelSelect = document.getElementById('salesPriceLevel');
             const priceLevel = priceLevelSelect ? priceLevelSelect.value : 'retail';
-            const vPrice = (priceLevel === 'wholesale') 
+            const vPrice = (priceLevel === 'wholesale')
                 ? (parseFloat(variant.wholesale) || parseFloat(variant.price) || parseFloat(product.wholesale) || parseFloat(product.price) || 0)
                 : (parseFloat(variant.price) || parseFloat(product.price) || 0);
             hPrice.value = vPrice.toFixed(2);
@@ -1110,7 +1112,7 @@ function renderVariantSelectElements(item, index, cartType = 'sales') {
 
     const pInfo = productsDB.find(p => p.id === item.id || p.name === item.name);
     const variants = (pInfo && pInfo.variants && Array.isArray(pInfo.variants)) ? pInfo.variants : [];
-    
+
     // تحديد المخزن الفعلي للتحقق من الرصيد (في حالة التحويل نأخذ المخزن المصدر)
     let activeWH = ((typeof currentUser !== 'undefined' && currentUser && currentUser.warehouseName) ? currentUser.warehouseName : 'المخزن الرئيسي').trim();
     if (cartType === 'transfer') {
@@ -1123,7 +1125,7 @@ function renderVariantSelectElements(item, index, cartType = 'sales') {
     const getVarStockInWH = (s, c) => {
         const v = window.FashionStockEngine
             ? window.FashionStockEngine.findVariant(pInfo, { size: s, color: c })
-            : variants.find(varObj => 
+            : variants.find(varObj =>
                 (!s || String(varObj.size || '').trim() === String(s).trim()) &&
                 (!c || String(varObj.color || '').trim() === String(c).trim())
             );
@@ -1289,8 +1291,8 @@ function updateItemVariantAttr(index, attr, value, cartType = 'sales') {
 
     // التحقق الصارم من رصيد المقاس واللون في المخزن المحدد (للمبيعات وتحويلات المخازن)
     if ((cartType === 'sales' || cartType === 'transfer') && pInfo && pInfo.variants && Array.isArray(pInfo.variants)) {
-        const matchedVar = pInfo.variants.find(v => 
-            (!candidateSize || String(v.size || '').trim() === candidateSize) && 
+        const matchedVar = pInfo.variants.find(v =>
+            (!candidateSize || String(v.size || '').trim() === candidateSize) &&
             (!candidateColor || String(v.color || '').trim() === candidateColor)
         );
 
@@ -1332,11 +1334,11 @@ function updateItemVariantAttr(index, attr, value, cartType = 'sales') {
         const sSize = String(item.selectedSize || item.size || '').trim();
         const sColor = String(item.selectedColor || item.color || '').trim();
 
-        const matchedVariant = pInfo.variants.find(v => 
-            (String(v.size || '').trim() === sSize) && 
+        const matchedVariant = pInfo.variants.find(v =>
+            (String(v.size || '').trim() === sSize) &&
             (String(v.color || '').trim() === sColor)
-        ) || pInfo.variants.find(v => 
-            (!sSize || String(v.size || '').trim() === sSize) && 
+        ) || pInfo.variants.find(v =>
+            (!sSize || String(v.size || '').trim() === sSize) &&
             (!sColor || String(v.color || '').trim() === sColor)
         );
 
@@ -1398,10 +1400,10 @@ function updateItemVariantAttr(index, attr, value, cartType = 'sales') {
     if (cartType === 'adj' && window.adjCart && Array.isArray(window.adjCart)) {
         const sSize = String(item.selectedSize || item.size || '').trim();
         const sColor = String(item.selectedColor || item.color || '').trim();
-        const dupIndex = window.adjCart.findIndex((it, i) => 
-            i !== index && 
-            it.id === item.id && 
-            String(it.selectedSize || it.size || '').trim() === sSize && 
+        const dupIndex = window.adjCart.findIndex((it, i) =>
+            i !== index &&
+            it.id === item.id &&
+            String(it.selectedSize || it.size || '').trim() === sSize &&
             String(it.selectedColor || it.color || '').trim() === sColor
         );
         if (dupIndex !== -1) {
