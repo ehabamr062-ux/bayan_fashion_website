@@ -3162,7 +3162,7 @@ async function deleteWarehouse(idx) {
     const prodsList = (typeof productsDB !== 'undefined' && Array.isArray(productsDB)) ? productsDB : (window.productsDB || []);
     if (Array.isArray(prodsList)) {
         prodsList.forEach(p => {
-            if (!p) return;
+            if (!p || p.isDeleted) return;
             if (p.warehouseStocks && parseFloat(p.warehouseStocks[targetWH.name]) > 0) {
                 totalItemsCount += parseFloat(p.warehouseStocks[targetWH.name]) || 0;
             } else if (p.variants && Array.isArray(p.variants)) {
@@ -3210,6 +3210,17 @@ async function deleteWarehouse(idx) {
         }
 
         warehouses.splice(idx, 1);
+        // 🗄️ حذف المخزن فعلياً من جدول warehouses في SQLite حتى لا يعود بعد إعادة التشغيل
+        try {
+            if (typeof db !== 'undefined' && db && db.warehouses && targetWH.id != null) {
+                await db.warehouses.delete(targetWH.id);
+            }
+            if (window.BayanSQLite && window.BayanSQLite.db && typeof window.BayanSQLite.db.run === 'function' && targetWH.name) {
+                window.BayanSQLite.db.run("DELETE FROM warehouses WHERE name = ?;", [targetWH.name]);
+            }
+        } catch (delWhErr) {
+            console.warn('⚠️ Warehouse SQLite delete notice:', delWhErr);
+        }
         if (typeof users !== 'undefined' && Array.isArray(users)) {
             users.forEach(u => {
                 if (u.assignedWarehouse === targetWH.name) {
