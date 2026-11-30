@@ -1266,6 +1266,7 @@ window.switchPricingMode = function (mode, isSyncOnly) {
         if (subPlans) subPlans.classList.add('cloud-mode-active');
 
         // 1. Monthly (300 EGP)
+        setText('planMonthlyDesc', 'مرونة شهرية شاملة البرنامج + المزامنة السحابية والموبايل');
         setPrice('planMonthlyPrice', '300');
         setText('planMonthlyPeriod', '/ شهرياً');
         setText('planMonthlySubtext', '☁️ شاملة البرنامج + تطبيق الموبايل + السيرفر السحابي');
@@ -1293,6 +1294,9 @@ window.switchPricingMode = function (mode, isSyncOnly) {
         setPrice('planAnnualPrice', '2000');
         setText('planAnnualPeriod', '/ سنوياً');
         setText('planAnnualSubtext', '☁️ شاملة تطبيق الموبايل + 150 ج.م / شهرياً تجديد السيرفر');
+        setText('planAnnualDesc', 'الخيار الأذكى والأوفر (سيرفر سنوي + تطبيق الموبايل)');
+        setHtml('planAnnualFeatCloud1', '<span class="check-icon">✓</span> سيرفر سحابي سنوي متواصل بدون انقطاع ☁️');
+        setHtml('planAnnualFeatCloud2', '<span class="check-icon">✓</span> ربط تطبيق الموبايل ومزامنة الأجهزة الإضافية 📱');
         setHtml('planAnnualFeatBadge', '📱 تطبيق بَيَان لمتابعة طلباتك من الهاتف + تجديد سيرفر 150 ج.م/شهرياً');
 
         const aBtn = document.getElementById('planAnnualBtn');
@@ -1347,6 +1351,7 @@ window.switchPricingMode = function (mode, isSyncOnly) {
         if (subPlans) subPlans.classList.remove('cloud-mode-active');
 
         // 1. Monthly (150 EGP)
+        setText('planMonthlyDesc', 'مرونة شهرية للعمل محلياً على جهازك بدون إنترنت');
         setPrice('planMonthlyPrice', '150');
         setText('planMonthlyPeriod', '/ شهرياً');
         setText('planMonthlySubtext', 'تجديد شهري مرن ومريح');
@@ -1372,6 +1377,9 @@ window.switchPricingMode = function (mode, isSyncOnly) {
         setPrice('planAnnualPrice', '1200');
         setText('planAnnualPeriod', '/ سنوياً');
         setText('planAnnualSubtext', '✨ يعادل 100 ج.م / شهر فقط');
+        setText('planAnnualDesc', 'الخيار الأذكى والأوفر (ترخيص محلي سنوي بدون إنترنت)');
+        setHtml('planAnnualFeatCloud1', '<span class="check-icon">✓</span> يعمل محلياً على جهازك بنسبة 100% بدون إنترنت 💻');
+        setHtml('planAnnualFeatCloud2', '<span class="check-icon">✓</span> نسخ احتياطي محلي تلقائي + دعم فني وتحديثات مستمرة 🛡️');
         setHtml('planAnnualFeatBadge', '💰 خصم مميز: وفر 600 جنيه سنوياً!');
 
         const aBtn = document.getElementById('planAnnualBtn');
