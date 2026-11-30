@@ -44,6 +44,7 @@
         _firestore: null,
         _productSyncSigs: new Map(),
         _stockSyncSigs: new Map(),
+        _sigsLoadedShopId: null,
         _catalogVersionBumpTimer: null,
         currentStatusFilter: 'all',
         currentSearchQuery: '',
@@ -2014,8 +2015,82 @@
             }
         },
 
-        _computeProductSyncSig(payload, stockOnly = false) {
+        _hashSyncSig(str) {
+            const s = String(str || '');
+            let h = 0x811c9dc5;
+            for (let i = 0; i < s.length; i++) {
+                h ^= s.charCodeAt(i);
+                h = Math.imul(h, 0x01000193);
+            }
+            return (h >>> 0).toString(16).padStart(8, '0') + '_' + s.length;
+        },
+
+        _getRawImageFingerprint(product) {
+            const raw = String((product && (product.image || product.img)) || '').trim();
+            if (!raw) return '';
+            if (raw.length <= 128) return raw;
+            return `${raw.length}:${raw.slice(0, 48)}:${raw.slice(-48)}`;
+        },
+
+        _getSyncSigsStorageKey(shopId) {
+            return `bayan_pos_sync_sigs_${shopId || this.getShopId()}`;
+        },
+
+        _ensureSyncSigsLoaded() {
+            const shopId = this.getShopId();
+            if (this._sigsLoadedShopId === shopId) return;
+            this._sigsLoadedShopId = shopId;
+            this._productSyncSigs.clear();
+            this._stockSyncSigs.clear();
+            try {
+                if (typeof localStorage === 'undefined') return;
+                const raw = localStorage.getItem(this._getSyncSigsStorageKey(shopId));
+                if (!raw) return;
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.products && typeof parsed.products === 'object') {
+                    Object.keys(parsed.products).forEach((k) => {
+                        if (parsed.products[k]) this._productSyncSigs.set(k, String(parsed.products[k]));
+                    });
+                }
+                if (parsed && parsed.stock && typeof parsed.stock === 'object') {
+                    Object.keys(parsed.stock).forEach((k) => {
+                        if (parsed.stock[k]) this._stockSyncSigs.set(k, String(parsed.stock[k]));
+                    });
+                }
+            } catch (_) { }
+        },
+
+        _saveSyncSigs() {
+            try {
+                if (typeof localStorage === 'undefined') return;
+                const shopId = this.getShopId();
+                const productsObj = {};
+                this._productSyncSigs.forEach((v, k) => { productsObj[k] = v; });
+                const stockObj = {};
+                this._stockSyncSigs.forEach((v, k) => { stockObj[k] = v; });
+                localStorage.setItem(this._getSyncSigsStorageKey(shopId), JSON.stringify({
+                    products: productsObj,
+                    stock: stockObj,
+                    lastSyncAt: new Date().toISOString()
+                }));
+            } catch (_) { }
+        },
+
+        _clearPersistedSyncSigs() {
+            this._productSyncSigs.clear();
+            this._stockSyncSigs.clear();
+            try {
+                if (typeof localStorage !== 'undefined') {
+                    localStorage.removeItem(this._getSyncSigsStorageKey(this.getShopId()));
+                }
+            } catch (_) { }
+        },
+
+        _computeProductSyncSig(payload, stockOnly = false, rawImgHint = undefined) {
             if (!payload) return '';
+            const imgSig = rawImgHint !== undefined
+                ? String(rawImgHint || '')
+                : (payload.image ? this._getRawImageFingerprint({ image: payload.image }) : '');
             const obj = stockOnly
                 ? {
                     stock: payload.stock,
@@ -2037,9 +2112,9 @@
                     sizes: payload.sizes,
                     colors: payload.colors,
                     variantsStock: payload.variantsStock,
-                    image: payload.image || ''
+                    img: imgSig
                 };
-            try { return JSON.stringify(obj); } catch (_) { return ''; }
+            try { return this._hashSyncSig(JSON.stringify(obj)); } catch (_) { return ''; }
         },
 
         scheduleCatalogVersionBump(db, shopId, delayMs = 2500) {
@@ -2054,15 +2129,25 @@
             }, delayMs);
         },
 
-        async syncProductToStore(product) {
+        async syncProductToStore(product, options = {}) {
             if (!product || product.id == null || !navigator.onLine) return false;
+            const forceSync = Boolean(options && options.force);
+            const skipSaveSigs = Boolean(options && options.skipSaveSigs);
             try {
+                this._ensureSyncSigsLoaded();
                 const db = await this._ensureFirebaseReady();
                 if (!db) return false;
                 const shopId = this.getShopId();
                 const docId = `pos_${product.id}`;
                 const payload = this._buildStoreProductPayload(product);
                 if (!payload) return false;
+
+                // فحص سريع للبصمة قبل ضغط الصورة بالـ Canvas أو الكتابة على السحابة
+                const rawImgHint = this._getRawImageFingerprint(product);
+                const nextSig = this._computeProductSyncSig(payload, false, rawImgHint);
+                if (!forceSync && nextSig && this._productSyncSigs.get(docId) === nextSig) {
+                    return true;
+                }
 
                 // 📸 مزامنة صورة الموديل من البضاعة (مضغوطة وجاهزة للعرض على المتجر ولوحة التحكم)
                 const rawImg = product.image || product.img || '';
@@ -2072,12 +2157,6 @@
                         payload.image = storeImg;
                         payload.images = [storeImg];
                     }
-                }
-
-                // منع تكرار الكتابة إذا لم تتغير بيانات المنتج الفعلية منذ آخر مزامنة
-                const nextSig = this._computeProductSyncSig(payload, false);
-                if (nextSig && this._productSyncSigs.get(docId) === nextSig) {
-                    return true;
                 }
 
                 const prodDocRef = db.collection('shops').doc(shopId).collection('products').doc(docId);
@@ -2096,6 +2175,7 @@
                 if (nextSig) {
                     this._productSyncSigs.set(docId, nextSig);
                     this._stockSyncSigs.set(docId, this._computeProductSyncSig(payload, true));
+                    if (!skipSaveSigs) this._saveSyncSigs();
                 }
                 this.scheduleCatalogVersionBump(db, shopId);
                 return true;
@@ -2107,12 +2187,14 @@
         async deactivateProductInStore(productId) {
             if (productId == null || !navigator.onLine) return false;
             try {
+                this._ensureSyncSigsLoaded();
                 const db = await this._ensureFirebaseReady();
                 if (!db) return false;
                 const shopId = this.getShopId();
                 const docId = `pos_${productId}`;
                 this._productSyncSigs.delete(docId);
                 this._stockSyncSigs.delete(docId);
+                this._saveSyncSigs();
                 await db.collection('shops').doc(shopId).collection('products').doc(docId).set({
                     isDeleted: true,
                     deletedAt: new Date().toISOString(),
@@ -2180,6 +2262,7 @@
                     };
 
                     const delProds = await deleteCollection('products');
+                    this._clearPersistedSyncSigs();
                     let delOrders = 0;
                     if (includeOrders) {
                         delOrders = await deleteCollection('orders');
@@ -2226,6 +2309,181 @@
             return await this.syncAllPublishedProducts();
         },
 
+        analyzeStoreSyncStatus(productsList) {
+            this._ensureSyncSigsLoaded();
+            const list = Array.isArray(productsList) ? productsList : [];
+            const alreadySynced = [];
+            const pendingProducts = [];
+            let newCount = 0;
+            let modifiedCount = 0;
+
+            for (let i = 0; i < list.length; i++) {
+                const p = list[i];
+                if (!p || p.id == null) continue;
+                const docId = `pos_${p.id}`;
+                const payload = this._buildStoreProductPayload(p);
+                if (!payload) continue;
+                const rawImgHint = this._getRawImageFingerprint(p);
+                const nextSig = this._computeProductSyncSig(payload, false, rawImgHint);
+                const prevSig = this._productSyncSigs.get(docId);
+
+                if (prevSig && nextSig && prevSig === nextSig) {
+                    alreadySynced.push(p);
+                } else {
+                    pendingProducts.push(p);
+                    if (prevSig) modifiedCount++;
+                    else newCount++;
+                }
+            }
+
+            return {
+                total: alreadySynced.length + pendingProducts.length,
+                alreadySynced,
+                pendingProducts,
+                newCount,
+                modifiedCount
+            };
+        },
+
+        async _executeProductsSync(productsToSync, options = {}) {
+            const items = Array.isArray(productsToSync) ? productsToSync : [];
+            if (items.length === 0) return 0;
+            const forceSync = Boolean(options && options.force);
+            const skippedCount = Number(options && options.skippedCount) || 0;
+            const onProgress = (options && typeof options.onProgress === 'function') ? options.onProgress : null;
+
+            if (typeof showToast === 'function' && !onProgress) {
+                showToast(`⏳ جاري مزامنة (${items.length}) صنف مع المتجر الإلكتروني...`, 'info');
+            }
+
+            let okCount = 0;
+            for (let i = 0; i < items.length; i++) {
+                const ok = await this.syncProductToStore(items[i], { force: forceSync, skipSaveSigs: true });
+                if (ok) okCount++;
+                if (onProgress) onProgress(i + 1, items.length, okCount);
+            }
+            this._saveSyncSigs();
+
+            if (typeof showToast === 'function') {
+                const skipMsg = skippedCount > 0 ? ` (تم تخطي ${skippedCount} صنف مزامن مسبقاً)` : '';
+                showToast(`✅ تمت مزامنة ${okCount} من ${items.length} صنف مع المتجر الإلكتروني بنجاح!${skipMsg}`, 'success', 5500);
+            }
+            if (okCount > 0) {
+                this.reportOnlineStoreActivity('products_synced', { syncedCount: okCount });
+            }
+            return okCount;
+        },
+
+        _openSmartSyncModal(analysis) {
+            return new Promise((resolve) => {
+                const old = document.getElementById('bayanSmartSyncModal');
+                if (old) old.remove();
+
+                const total = analysis.total || 0;
+                const syncedCount = analysis.alreadySynced.length;
+                const pendingCount = analysis.pendingProducts.length;
+                const newCount = analysis.newCount || 0;
+                const modifiedCount = analysis.modifiedCount || 0;
+
+                let pendingSubtext = '';
+                if (pendingCount > 0) {
+                    const parts = [];
+                    if (newCount > 0) parts.push(`${newCount} جديد`);
+                    if (modifiedCount > 0) parts.push(`${modifiedCount} معدّل`);
+                    pendingSubtext = parts.length ? `(${parts.join(' + ')})` : '';
+                }
+
+                const modal = document.createElement('div');
+                modal.id = 'bayanSmartSyncModal';
+                modal.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.78); z-index:9999999; display:flex; align-items:center; justify-content:center; padding:16px; direction:rtl; font-family:Cairo,sans-serif;';
+                modal.innerHTML = `
+                    <div style="background:#fff; border-radius:20px; width:490px; max-width:95vw; padding:24px; box-shadow:0 25px 60px rgba(0,0,0,0.4); text-align:center;">
+                        <div style="font-size:2.4rem; margin-bottom:6px;">${pendingCount > 0 ? '📤' : '✅'}</div>
+                        <h3 style="margin:0 0 6px; font-size:1.2rem; font-weight:900; color:#0f172a;">حالة مزامنة المتجر الإلكتروني</h3>
+                        <p style="margin:0 0 16px; font-size:0.84rem; color:#475569; font-weight:700; line-height:1.6;">
+                            ${pendingCount > 0
+                                ? `تم فحص الأصناف المنشورة ومقارنتها بسجل المزامنة المحفوظ، ومتبقي <strong style="color:#0284c7;">${pendingCount} صنف</strong> فقط بحاجة للمزامنة.`
+                                : `جميع الأصناف المنشورة (<strong style="color:#059669;">${total} صنف</strong>) مزامنة ومحدثة بالفعل على المتجر الإلكتروني ولا توجد تغييرات جديدة!`}
+                        </p>
+
+                        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:18px;">
+                            <div style="background:#f8fafc; border:1.5px solid #e2e8f0; border-radius:12px; padding:10px 8px;">
+                                <div style="font-size:0.74rem; color:#64748b; font-weight:800;">📦 إجمالي المنشور</div>
+                                <div style="font-size:1.35rem; font-weight:900; color:#0f172a; margin-top:2px;">${total}</div>
+                            </div>
+                            <div style="background:#f0fdf4; border:1.5px solid #bbf7d0; border-radius:12px; padding:10px 8px;">
+                                <div style="font-size:0.74rem; color:#15803d; font-weight:800;">✅ مزامن مسبقاً</div>
+                                <div style="font-size:1.35rem; font-weight:900; color:#166534; margin-top:2px;">${syncedCount}</div>
+                            </div>
+                            <div style="background:${pendingCount > 0 ? '#eff6ff' : '#f8fafc'}; border:1.5px solid ${pendingCount > 0 ? '#93c5fd' : '#e2e8f0'}; border-radius:12px; padding:10px 8px;">
+                                <div style="font-size:0.74rem; color:${pendingCount > 0 ? '#0369a1' : '#64748b'}; font-weight:800;">🆕 متبقي للمزامنة</div>
+                                <div style="font-size:1.35rem; font-weight:900; color:${pendingCount > 0 ? '#0284c7' : '#64748b'}; margin-top:2px;">${pendingCount}</div>
+                                ${pendingSubtext ? `<div style="font-size:0.68rem; color:#0369a1; font-weight:800; margin-top:2px;">${pendingSubtext}</div>` : ''}
+                            </div>
+                        </div>
+
+                        <div id="smartSyncProgressWrap" style="display:none; margin-bottom:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px;">
+                            <div id="smartSyncProgressText" style="font-size:0.84rem; font-weight:800; color:#0284c7; margin-bottom:8px;">⏳ جاري تجهيز المزامنة...</div>
+                            <div style="height:8px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+                                <div id="smartSyncProgressBar" style="height:100%; width:0%; background:linear-gradient(90deg,#059669,#10b981); transition:width 0.2s;"></div>
+                            </div>
+                        </div>
+
+                        <div id="smartSyncActionsWrap" style="display:flex; flex-direction:column; gap:8px;">
+                            ${pendingCount > 0 ? `
+                                <button type="button" id="btnSmartSyncPending" style="background:linear-gradient(135deg,#059669,#047857); color:#fff; border:none; padding:12px 16px; border-radius:12px; font-weight:900; font-size:0.92rem; cursor:pointer; font-family:Cairo,sans-serif; box-shadow:0 4px 12px rgba(5,150,105,0.28);">
+                                    ⚡ مزامنة الجديد والمعدّل فقط (${pendingCount} صنف)
+                                </button>
+                            ` : ''}
+                            <button type="button" id="btnSmartSyncForceAll" style="background:${pendingCount > 0 ? '#f8fafc' : 'linear-gradient(135deg,#0284c7,#0369a1)'}; color:${pendingCount > 0 ? '#334155' : '#fff'}; border:${pendingCount > 0 ? '1.5px solid #cbd5e1' : 'none'}; padding:10px 14px; border-radius:12px; font-weight:800; font-size:0.86rem; cursor:pointer; font-family:Cairo,sans-serif;">
+                                🔄 إعادة مزامنة الكل إجبارياً (${total} صنف)
+                            </button>
+                            <button type="button" id="btnSmartSyncCancel" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:10px 14px; border-radius:12px; font-weight:800; font-size:0.86rem; cursor:pointer; font-family:Cairo,sans-serif;">
+                                ${pendingCount > 0 ? 'إلغاء' : 'حسناً (إغلاق)'}
+                            </button>
+                        </div>
+                    </div>`;
+                document.body.appendChild(modal);
+
+                const startRun = async (items, force, skippedCount) => {
+                    const actionsWrap = document.getElementById('smartSyncActionsWrap');
+                    const progWrap = document.getElementById('smartSyncProgressWrap');
+                    const progText = document.getElementById('smartSyncProgressText');
+                    const progBar = document.getElementById('smartSyncProgressBar');
+                    if (actionsWrap) actionsWrap.style.display = 'none';
+                    if (progWrap) progWrap.style.display = 'block';
+
+                    const count = await this._executeProductsSync(items, {
+                        force,
+                        skippedCount,
+                        onProgress: (done, allCount, okNow) => {
+                            const pct = allCount > 0 ? Math.round((done / allCount) * 100) : 100;
+                            if (progText) progText.textContent = `⏳ جاري مزامنة ${done} من ${allCount} صنف (نجح: ${okNow})...`;
+                            if (progBar) progBar.style.width = `${pct}%`;
+                        }
+                    });
+                    modal.remove();
+                    resolve(count);
+                };
+
+                const btnPending = document.getElementById('btnSmartSyncPending');
+                if (btnPending) {
+                    btnPending.onclick = () => startRun(analysis.pendingProducts, false, syncedCount);
+                }
+                const btnForce = document.getElementById('btnSmartSyncForceAll');
+                if (btnForce) {
+                    btnForce.onclick = () => startRun([...analysis.pendingProducts, ...analysis.alreadySynced], true, 0);
+                }
+                const btnCancel = document.getElementById('btnSmartSyncCancel');
+                if (btnCancel) {
+                    btnCancel.onclick = () => {
+                        modal.remove();
+                        resolve(0);
+                    };
+                }
+            });
+        },
+
         async syncAllPublishedProducts() {
             if (!navigator.onLine) {
                 if (typeof showToast === 'function') showToast('⚠️ لا يوجد اتصال بالإنترنت حالياً للمزامنة مع المتجر.', 'warning');
@@ -2237,19 +2495,8 @@
                 if (typeof showToast === 'function') showToast('ℹ️ لا توجد أصناف مفعّل عليها «عرض في المتجر الإلكتروني» حالياً.', 'info');
                 return 0;
             }
-            if (typeof showToast === 'function') showToast(`⏳ جاري مزامنة (${published.length}) صنف مع المتجر الإلكتروني...`, 'info');
-            let okCount = 0;
-            for (let i = 0; i < published.length; i++) {
-                const ok = await this.syncProductToStore(published[i]);
-                if (ok) okCount++;
-            }
-            if (typeof showToast === 'function') {
-                showToast(`✅ تمت مزامنة ${okCount} من ${published.length} صنف مع المتجر الإلكتروني بنجاح!`, 'success', 5000);
-            }
-            if (okCount > 0) {
-                this.reportOnlineStoreActivity('products_synced', { syncedCount: okCount });
-            }
-            return okCount;
+            const analysis = this.analyzeStoreSyncStatus(published);
+            return await this._openSmartSyncModal(analysis);
         },
 
         // ⚡ تحديث صامت ومؤجل (Debounced) لرصيد الأصناف المنشورة فقط بعد أي بيع/مرتجع/تسوية
@@ -2273,13 +2520,15 @@
                 const batch = Array.from(this._stockSyncQueue.values());
                 this._stockSyncQueue.clear();
                 try {
+                    this._ensureSyncSigsLoaded();
                     const db = await this._ensureFirebaseReady();
                     if (!db) return;
                     const shopId = this.getShopId();
                     const col = db.collection('shops').doc(shopId).collection('products');
                     let wroteAny = false;
                     for (let i = 0; i < batch.length; i++) {
-                        const payload = this._buildStoreProductPayload(batch[i]);
+                        const prodItem = batch[i];
+                        const payload = this._buildStoreProductPayload(prodItem);
                         if (!payload) continue;
                         const stockSig = this._computeProductSyncSig(payload, true);
                         if (stockSig && this._stockSyncSigs.get(payload.id) === stockSig) {
@@ -2305,8 +2554,13 @@
                             }
                         }
                         if (stockSig) this._stockSyncSigs.set(payload.id, stockSig);
+                        if (this._productSyncSigs.has(payload.id)) {
+                            const updatedFullSig = this._computeProductSyncSig(payload, false, this._getRawImageFingerprint(prodItem));
+                            if (updatedFullSig) this._productSyncSigs.set(payload.id, updatedFullSig);
+                        }
                     }
                     if (wroteAny) {
+                        this._saveSyncSigs();
                         this.scheduleCatalogVersionBump(db, shopId, 2000);
                     }
                 } catch (_) { }
