@@ -480,6 +480,12 @@ async function saveNewItem(mode = 'save') {
         warehouseStocks,
         unit: units.length > 0 ? units[0].unitName : "قطعة",
         image: resolvedImage,
+        images: (window.BayanProductMedia && typeof window.BayanProductMedia.getGalleryImages === 'function')
+            ? window.BayanProductMedia.getGalleryImages()
+            : (existingProduct && Array.isArray(existingProduct.images) ? existingProduct.images : []),
+        colorImages: (window.BayanProductMedia && typeof window.BayanProductMedia.getColorImages === 'function')
+            ? window.BayanProductMedia.getColorImages()
+            : (existingProduct && existingProduct.colorImages && typeof existingProduct.colorImages === 'object' ? existingProduct.colorImages : {}),
         isQuick: document.getElementById('isQuickItem') ? document.getElementById('isQuickItem').checked : false,
         showInStore: document.getElementById('newItemShowInStore') ? document.getElementById('newItemShowInStore').checked : false,
         updatedAt: Date.now()
@@ -614,6 +620,9 @@ async function saveNewItem(mode = 'save') {
         window.productImageRemoved = false;
         if (typeof currentProductImageData !== 'undefined') currentProductImageData = null;
         document.getElementById('removeProductImageBtn')?.classList.add('hidden');
+        if (window.BayanProductMedia && typeof window.BayanProductMedia.reset === 'function') {
+            window.BayanProductMedia.reset();
+        }
 
         // 7. توجيه المؤشر لاسم الصنف والتحويل لتبويب البيانات العامة
         if (typeof switchBayanTab === 'function') {
@@ -883,6 +892,9 @@ function fillProductModal(p) {
                 removeBtn.style.display = 'none';
             }
         }
+    }
+    if (window.BayanProductMedia && typeof window.BayanProductMedia.loadFromProduct === 'function') {
+        window.BayanProductMedia.loadFromProduct(p);
     }
 
     if (document.getElementById('newItemName')) document.getElementById('newItemName').value = p.name || '';
