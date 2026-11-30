@@ -160,6 +160,10 @@
                         app = window.firebase.initializeApp(FIREBASE_CONFIG, 'bayanOnlineStore');
                     }
                     this._firestore = app.firestore();
+                    if (!this._persistenceAttempted && typeof this._firestore.enablePersistence === 'function') {
+                        this._persistenceAttempted = true;
+                        this._firestore.enablePersistence({ synchronizeTabs: true }).catch(() => { });
+                    }
                     return this._firestore;
                 }
             } catch (_) {
@@ -194,7 +198,12 @@
             });
         },
 
-        async startListening() {
+        async startListening(forceRestart = false) {
+            const targetShopId = this.getShopId();
+            if (!forceRestart && this._unsubscribe && this._listeningShopId === targetShopId) {
+                this._setConnectionState(navigator.onLine);
+                return;
+            }
             this._ensureMachineId().catch(() => { });
             this._loadCachedOrders();
             this._updateBadges();
@@ -220,11 +229,12 @@
             this._couponsMap = new Map();
             this._couponsLoaded = false;
 
-            const shopId = this.getShopId();
-            const colRef = db.collection('shops').doc(shopId).collection('orders');
+            const shopId = targetShopId;
+            this._listeningShopId = shopId;
+            const colRef = db.collection('shops').doc(shopId).collection('orders').orderBy('createdAt', 'desc').limit(200);
 
             try {
-                const couponsRef = db.collection('shops').doc(shopId).collection('coupons');
+                const couponsRef = db.collection('shops').doc(shopId).collection('coupons').limit(50);
                 this._unsubscribeCoupons = couponsRef.onSnapshot(
                     (cSnap) => {
                         const nextMap = new Map();
@@ -2218,14 +2228,18 @@
     window.BayanOnlineOrders = BayanOnlineOrders;
     window.renderOnlineOrdersSection = () => {
         BayanOnlineOrders.renderTable();
-        if (!BayanOnlineOrders.isConnected && navigator.onLine) {
+        if (!BayanOnlineOrders._unsubscribe && navigator.onLine) {
             BayanOnlineOrders.startListening();
         }
     };
 
-    // تشغيل الاستماع الصامت بهدوء بعد إقلاع التطبيق بـ 4 ثوانٍ
+    // تشغيل الاستماع الصامت بهدوء بعد إقلاع التطبيق بـ 4 ثوانٍ دون إعادة إنشائه مع كل تذبذب شبكة
     window.addEventListener('online', () => {
-        BayanOnlineOrders.startListening();
+        if (!BayanOnlineOrders._unsubscribe) {
+            BayanOnlineOrders.startListening();
+        } else {
+            BayanOnlineOrders._setConnectionState(true);
+        }
     });
     window.addEventListener('offline', () => {
         BayanOnlineOrders._setConnectionState(false);
