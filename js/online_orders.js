@@ -2043,10 +2043,12 @@
             this._productSyncSigs.clear();
             this._stockSyncSigs.clear();
             try {
-                if (typeof localStorage === 'undefined') return;
-                const raw = localStorage.getItem(this._getSyncSigsStorageKey(shopId));
+                const key = this._getSyncSigsStorageKey(shopId);
+                const raw = (typeof getStore === 'function')
+                    ? getStore(key)
+                    : (typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null);
                 if (!raw) return;
-                const parsed = JSON.parse(raw);
+                const parsed = (typeof raw === 'string') ? JSON.parse(raw) : raw;
                 if (parsed && parsed.products && typeof parsed.products === 'object') {
                     Object.keys(parsed.products).forEach((k) => {
                         if (parsed.products[k]) this._productSyncSigs.set(k, String(parsed.products[k]));
@@ -2062,17 +2064,21 @@
 
         _saveSyncSigs() {
             try {
-                if (typeof localStorage === 'undefined') return;
-                const shopId = this.getShopId();
+                const key = this._getSyncSigsStorageKey(this.getShopId());
                 const productsObj = {};
                 this._productSyncSigs.forEach((v, k) => { productsObj[k] = v; });
                 const stockObj = {};
                 this._stockSyncSigs.forEach((v, k) => { stockObj[k] = v; });
-                localStorage.setItem(this._getSyncSigsStorageKey(shopId), JSON.stringify({
+                const serialized = JSON.stringify({
                     products: productsObj,
                     stock: stockObj,
                     lastSyncAt: new Date().toISOString()
-                }));
+                });
+                if (typeof setStore === 'function') {
+                    setStore(key, serialized);
+                } else if (typeof localStorage !== 'undefined') {
+                    localStorage.setItem(key, serialized);
+                }
             } catch (_) { }
         },
 
@@ -2080,8 +2086,11 @@
             this._productSyncSigs.clear();
             this._stockSyncSigs.clear();
             try {
-                if (typeof localStorage !== 'undefined') {
-                    localStorage.removeItem(this._getSyncSigsStorageKey(this.getShopId()));
+                const key = this._getSyncSigsStorageKey(this.getShopId());
+                if (typeof removeStore === 'function') {
+                    removeStore(key);
+                } else if (typeof localStorage !== 'undefined') {
+                    localStorage.removeItem(key);
                 }
             } catch (_) { }
         },
@@ -2402,8 +2411,8 @@
                         <h3 style="margin:0 0 6px; font-size:1.2rem; font-weight:900; color:#0f172a;">حالة مزامنة المتجر الإلكتروني</h3>
                         <p style="margin:0 0 16px; font-size:0.84rem; color:#475569; font-weight:700; line-height:1.6;">
                             ${pendingCount > 0
-                                ? `تم فحص الأصناف المنشورة ومقارنتها بسجل المزامنة المحفوظ، ومتبقي <strong style="color:#0284c7;">${pendingCount} صنف</strong> فقط بحاجة للمزامنة.`
-                                : `جميع الأصناف المنشورة (<strong style="color:#059669;">${total} صنف</strong>) مزامنة ومحدثة بالفعل على المتجر الإلكتروني ولا توجد تغييرات جديدة!`}
+                        ? `تم فحص الأصناف المنشورة ومقارنتها بسجل المزامنة المحفوظ، ومتبقي <strong style="color:#0284c7;">${pendingCount} صنف</strong> فقط بحاجة للمزامنة.`
+                        : `جميع الأصناف المنشورة (<strong style="color:#059669;">${total} صنف</strong>) مزامنة ومحدثة بالفعل على المتجر الإلكتروني ولا توجد تغييرات جديدة!`}
                         </p>
 
                         <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:18px;">
