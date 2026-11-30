@@ -2025,11 +2025,22 @@
             return (h >>> 0).toString(16).padStart(8, '0') + '_' + s.length;
         },
 
-        _getRawImageFingerprint(product) {
-            const raw = String((product && (product.image || product.img)) || '').trim();
+        _fingerprintSingleMedia(val) {
+            const raw = String(val || '').trim();
             if (!raw) return '';
             if (raw.length <= 128) return raw;
             return `${raw.length}:${raw.slice(0, 48)}:${raw.slice(-48)}`;
+        },
+
+        _getRawImageFingerprint(product) {
+            if (!product) return '';
+            const mainFp = this._fingerprintSingleMedia(product.image || product.img || '');
+            const galArr = Array.isArray(product.images) ? product.images.map((x) => this._fingerprintSingleMedia(x)).filter(Boolean) : [];
+            const colObj = (product.colorImages && typeof product.colorImages === 'object') ? product.colorImages : {};
+            const colKeys = Object.keys(colObj).sort();
+            const colArr = colKeys.map((k) => `${k}=${this._fingerprintSingleMedia(colObj[k])}`).filter(Boolean);
+            if (!galArr.length && !colArr.length) return mainFp;
+            return `${mainFp}|g:${galArr.join(',')}|c:${colArr.join(',')}`;
         },
 
         _getSyncSigsStorageKey(shopId) {
@@ -2158,14 +2169,66 @@
                     return true;
                 }
 
-                // 📸 مزامنة صورة الموديل من البضاعة (مضغوطة وجاهزة للعرض على المتجر ولوحة التحكم)
+                // 📸 مزامنة الصورة الرئيسية + صور الألوان + معرض الصور الإضافي (مع احترام حد Firestore 1MB)
+                const mergedImages = [];
+                const imageColorsMap = {};
+                const colorImagesPayload = {};
+                let approxMediaBytes = 0;
+                const MAX_STORE_IMAGES = 12;
+                const MAX_MEDIA_BYTES = 820000;
+
+                const pushMediaItem = (compressedSrc, colorLabel = '') => {
+                    if (!compressedSrc || mergedImages.length >= MAX_STORE_IMAGES) return;
+                    const len = compressedSrc.length;
+                    if (approxMediaBytes + len > MAX_MEDIA_BYTES && mergedImages.length > 0) return;
+                    let idx = mergedImages.indexOf(compressedSrc);
+                    if (idx === -1) {
+                        idx = mergedImages.length;
+                        mergedImages.push(compressedSrc);
+                        approxMediaBytes += len;
+                    }
+                    if (colorLabel) {
+                        imageColorsMap[idx] = colorLabel;
+                        colorImagesPayload[colorLabel] = compressedSrc;
+                    }
+                };
+
                 const rawImg = product.image || product.img || '';
                 if (rawImg) {
                     const storeImg = await this._resolveProductImageForStore(rawImg);
                     if (storeImg) {
                         payload.image = storeImg;
-                        payload.images = [storeImg];
+                        pushMediaItem(storeImg, '');
                     }
+                }
+
+                if (product.colorImages && typeof product.colorImages === 'object') {
+                    const colEntries = Object.entries(product.colorImages);
+                    for (let i = 0; i < colEntries.length; i++) {
+                        const [colName, colRaw] = colEntries[i];
+                        if (!colRaw || mergedImages.length >= MAX_STORE_IMAGES) continue;
+                        const compCol = await this._resolveProductImageForStore(colRaw);
+                        if (compCol) pushMediaItem(compCol, colName);
+                    }
+                }
+
+                if (Array.isArray(product.images) && product.images.length > 0) {
+                    for (let i = 0; i < product.images.length; i++) {
+                        if (mergedImages.length >= MAX_STORE_IMAGES) break;
+                        const gRaw = product.images[i];
+                        if (!gRaw) continue;
+                        const compG = await this._resolveProductImageForStore(gRaw);
+                        if (compG) pushMediaItem(compG, '');
+                    }
+                }
+
+                if (mergedImages.length > 0) {
+                    if (!payload.image) payload.image = mergedImages[0];
+                    payload.images = mergedImages;
+                }
+                if (Object.keys(imageColorsMap).length > 0) {
+                    payload.imageColors = imageColorsMap;
+                    payload.colorImages = colorImagesPayload;
                 }
 
                 const prodDocRef = db.collection('shops').doc(shopId).collection('products').doc(docId);
