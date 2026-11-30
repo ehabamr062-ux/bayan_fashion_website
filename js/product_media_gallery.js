@@ -39,28 +39,47 @@
 
         _collectActiveColors() {
             const colorsSet = new Set();
-            const ignore = new Set(['', '-', 'قياسي', 'الكل', 'بدون لون']);
+            const ignore = new Set(['', '-', 'قياسي', 'الكل', 'بدون لون', 'موحد']);
+            const pushColor = (val) => {
+                const c = String(val || '').trim();
+                if (!ignore.has(c)) colorsSet.add(c);
+            };
 
-            // 1. من جدول التشكيلات الفعلي في تبويب «المقاسات والألوان»
+            // 1. من حقول الألوان الفعلية داخل جدول التشكيلات (.var-color-input و dataset.origColor)
             const rows = document.getElementById('productVariantsTableBody')?.rows || [];
             for (let i = 0; i < rows.length; i++) {
-                const c = String(rows[i].dataset?.color || rows[i].cells?.[1]?.textContent || '').trim();
-                if (!ignore.has(c)) colorsSet.add(c);
+                const row = rows[i];
+                const colorInp = row.querySelector('.var-color-input');
+                pushColor(colorInp ? colorInp.value : '');
+                if (row.dataset) {
+                    pushColor(row.dataset.origColor);
+                    pushColor(row.dataset.color);
+                }
             }
 
-            // 2. من مدخلات الألوان في تبويب «المقاسات والألوان»
+            // 2. من مصفوفة التشكيلات المحملة في المودال (window.initialModalVariants)
+            if (Array.isArray(window.initialModalVariants)) {
+                for (let i = 0; i < window.initialModalVariants.length; i++) {
+                    const v = window.initialModalVariants[i];
+                    if (v) pushColor(v.color);
+                }
+            }
+
+            // 3. من الشبكة الذكية للمقاسات والألوان (إن وُجدت عناصر data-color)
+            const matrixCells = document.querySelectorAll('#smartMatrixWrapper [data-color]');
+            for (let i = 0; i < matrixCells.length; i++) {
+                pushColor(matrixCells[i].getAttribute('data-color'));
+            }
+
+            // 4. من مدخلات الألوان النصية في تبويب «المقاسات والألوان»
             ['variantColorsInput', 'colorOnlyInput'].forEach((id) => {
                 const val = document.getElementById(id)?.value || '';
-                val.split(/[,،\n]+/).forEach((part) => {
-                    const c = part.trim();
-                    if (!ignore.has(c)) colorsSet.add(c);
-                });
+                val.split(/[,،\n]+/).forEach(pushColor);
             });
 
-            // 3. أي ألوان مربوطة مسبقاً بصور هذا الموديل
+            // 5. أي ألوان مربوطة مسبقاً بصور هذا الموديل
             Object.keys(this.colorImages || {}).forEach((c) => {
-                const clean = String(c || '').trim();
-                if (!ignore.has(clean) && this.colorImages[c]) colorsSet.add(clean);
+                if (this.colorImages[c]) pushColor(c);
             });
 
             return Array.from(colorsSet);
