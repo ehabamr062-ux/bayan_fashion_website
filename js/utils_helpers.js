@@ -3934,9 +3934,16 @@ window.forceElectronWebContentsFocus = function (targetEl) {
         }
     };
 
-    window.prompt = function () {
+    window.prompt = function (message, defaultValue) {
         try {
+            if (typeof _origPrompt !== 'function') return null;
             return _origPrompt.apply(this, arguments);
+        } catch (err) {
+            // في Electron على ويندوز window.prompt() غير مدعوم؛ نمنع الخطأ ونعرض تنبيهاً لطيفاً
+            if (typeof showToast === 'function') {
+                showToast(defaultValue ? `📋 ${message || 'القيمة'}: ${defaultValue}` : 'ℹ️ يرجى استخدام نافذة الإدخال المخصصة.', 'info', 4000);
+            }
+            return null;
         } finally {
             if (typeof window.forceElectronWebContentsFocus === 'function') {
                 window.forceElectronWebContentsFocus();
@@ -4157,14 +4164,19 @@ window.openAnyDeskDirectly = openAnyDeskDirectly;
 window.sendAnyDeskCodeToDev = openAnyDeskDirectly;
 
 function copyDevPhone() {
+    const showFallback = () => {
+        if (typeof showCustomPrompt === 'function') {
+            showCustomPrompt('📞 رقم الدعم الفني:', '01006825905');
+        } else if (typeof showToast === 'function') {
+            showToast('📞 رقم الدعم الفني: 01006825905', 'info', 5000);
+        }
+    };
     if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText('01006825905').then(() => {
             showToast('✅ تم نسخ رقم هاتف المطور (01006825905) بنجاح!', 'success');
-        }).catch(() => {
-            prompt('رقم الدعم الفني:', '01006825905');
-        });
+        }).catch(showFallback);
     } else {
-        prompt('رقم الدعم الفني:', '01006825905');
+        showFallback();
     }
 }
 window.copyDevPhone = copyDevPhone;
