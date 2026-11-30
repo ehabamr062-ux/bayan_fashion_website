@@ -156,7 +156,7 @@
                     this.render();
                 };
                 tabBtn.innerHTML = `
-                    <span>📸 صور الموديل والألوان</span>
+                    <span>📸 صور الموديل مرتبطة بالمقاسات والألوان</span>
                     <span id="productMediaTabBadge" style="margin-right:6px; font-size:0.72rem; padding:2px 7px; border-radius:8px; font-weight:900; background:#e0f2fe; color:#0369a1; display:none;">0</span>
                 `;
                 tabBtnVariants.insertAdjacentElement('afterend', tabBtn);
