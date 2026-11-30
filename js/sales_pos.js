@@ -4571,17 +4571,38 @@ function updatePOSProductImagePreview(productOrId, variant = null) {
 
     if (!placeholder || !activeImg) return;
 
-    if (badgeEl) badgeEl.innerText = 'المحدد 🎯';
+    const selectedColor = (variant && typeof variant === 'object')
+        ? String(variant.color || '').trim()
+        : (typeof variant === 'string' ? variant.trim() : '');
 
-    // عرض صورة الموديل فقط بدون أي نصوص أو تفاصيل إضافية مع إطار متوهج وواضح
-    if (product.image && typeof product.image === 'string' && product.image.trim() !== '') {
-        activeImg.src = product.image;
+    let targetImg = '';
+    let isColorMatched = false;
+    if (selectedColor && product.colorImages && typeof product.colorImages === 'object' && product.colorImages[selectedColor]) {
+        targetImg = product.colorImages[selectedColor];
+        isColorMatched = true;
+    } else if (product.image && typeof product.image === 'string' && product.image.trim() !== '') {
+        targetImg = product.image;
+    } else if (Array.isArray(product.images) && product.images.length > 0 && typeof product.images[0] === 'string') {
+        targetImg = product.images[0];
+    }
+
+    if (targetImg && targetImg.startsWith('local_img:') && window.BayanSQLite && typeof window.BayanSQLite._resolveProductImage === 'function') {
+        targetImg = window.BayanSQLite._resolveProductImage(targetImg) || targetImg;
+    }
+
+    if (badgeEl) badgeEl.innerText = isColorMatched ? `🎨 ${selectedColor}` : 'المحدد 🎯';
+
+    // عرض صورة الموديل أو اللون المختار مع إطار متوهج وواضح
+    if (targetImg && typeof targetImg === 'string' && targetImg.trim() !== '') {
+        activeImg.src = targetImg;
         activeImg.style.display = 'block';
         placeholder.style.display = 'none';
         if (cardEl) {
-            cardEl.style.border = '3.5px solid #2563eb';
-            cardEl.style.background = '#f0f7ff';
-            cardEl.style.boxShadow = '0 0 0 4px rgba(37, 99, 235, 0.25), 0 10px 25px rgba(37, 99, 235, 0.3)';
+            cardEl.style.border = isColorMatched ? '3.5px solid #059669' : '3.5px solid #2563eb';
+            cardEl.style.background = isColorMatched ? '#ecfdf5' : '#f0f7ff';
+            cardEl.style.boxShadow = isColorMatched
+                ? '0 0 0 4px rgba(5, 150, 105, 0.25), 0 10px 25px rgba(5, 150, 105, 0.3)'
+                : '0 0 0 4px rgba(37, 99, 235, 0.25), 0 10px 25px rgba(37, 99, 235, 0.3)';
         }
     } else {
         activeImg.style.display = 'none';
