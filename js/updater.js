@@ -427,8 +427,8 @@
                 <div class="upd-header">
                     <div class="upd-icon">🚀</div>
                     <div class="upd-title">
-                        <h3>تحديث برمجي جديد متاح!</h3>
-                        <p>نظام بَيَان POS - تحديثات GitHub Releases المباشرة</p>
+                        <h3 style="color:#ffffff !important;">تحديث برمجي جديد متاح!</h3>
+                        <p style="color:#a7f3d0 !important; opacity:0.95;">نظام بَيَان POS - تحديثات GitHub Releases المباشرة</p>
                     </div>
                 </div>
                 <div class="upd-ver-row">
@@ -445,15 +445,15 @@
                 ${galleryHtml}
                 <div class="upd-notes">
                     <h4>📋 ملخص التحسينات في الإصدار الجديد</h4>
-                    <div class="upd-notes-body">${parsed.html}</div>
+                    <div class="upd-notes-body">${String(parsed.html || '').replace(/&lt;\/?(?:p|ul|ol|li|br\s*\/?)&gt;/gi, (m) => (/^&lt;li/i.test(m) ? '• ' : '')).replace(/&lt;\/?(?:strong|b|em|i|code)&gt;/gi, '')}</div>
                 </div>
                 <div class="upd-prog" id="upd-prog">
                     <div class="upd-prog-top">
-                        <span class="upd-prog-lbl" id="upd-lbl">جاري التنزيل...</span>
+                        <span class="upd-prog-lbl" id="upd-lbl" style="color:#f8fafc !important; font-weight:800;">جاري التنزيل...</span>
                         <span class="upd-prog-pct" id="upd-pct">0%</span>
                     </div>
                     <div class="upd-track"><div class="upd-fill" id="upd-fill"></div></div>
-                    <div class="upd-speed" id="upd-speed"></div>
+                    <div class="upd-speed" id="upd-speed" style="color:#cbd5e1 !important;"></div>
                 </div>
                 <div class="upd-actions" id="upd-actions">
                     <button class="upd-btn upd-btn-primary" id="upd-btn-now" onclick="window.__bayanUpdDownload()">⬇️ تحديث الآن</button>
