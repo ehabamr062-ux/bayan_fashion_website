@@ -42,6 +42,9 @@
         _knownIds: new Set(),
         _sdkLoading: false,
         _firestore: null,
+        _productSyncSigs: new Map(),
+        _stockSyncSigs: new Map(),
+        _catalogVersionBumpTimer: null,
         currentStatusFilter: 'all',
         currentSearchQuery: '',
 
@@ -1914,6 +1917,7 @@
                 inStock: exactStock > 0,
                 active: isPublished,
                 isFrozen: !isPublished,
+                isDeleted: Boolean(p.isDeleted),
                 updatedAt: new Date().toISOString()
             };
             if (parseFloat(p.oldPrice) > payload.price) {
@@ -2010,6 +2014,46 @@
             }
         },
 
+        _computeProductSyncSig(payload, stockOnly = false) {
+            if (!payload) return '';
+            const obj = stockOnly
+                ? {
+                    stock: payload.stock,
+                    inStock: payload.inStock,
+                    sizes: payload.sizes,
+                    colors: payload.colors,
+                    variantsStock: payload.variantsStock
+                }
+                : {
+                    name: payload.name,
+                    category: payload.category,
+                    price: payload.price,
+                    oldPrice: payload.oldPrice || null,
+                    stock: payload.stock,
+                    inStock: payload.inStock,
+                    active: payload.active,
+                    isFrozen: payload.isFrozen,
+                    isDeleted: Boolean(payload.isDeleted),
+                    sizes: payload.sizes,
+                    colors: payload.colors,
+                    variantsStock: payload.variantsStock,
+                    image: payload.image || ''
+                };
+            try { return JSON.stringify(obj); } catch (_) { return ''; }
+        },
+
+        scheduleCatalogVersionBump(db, shopId, delayMs = 2500) {
+            if (!db || !shopId || !navigator.onLine) return;
+            if (this._catalogVersionBumpTimer) clearTimeout(this._catalogVersionBumpTimer);
+            this._catalogVersionBumpTimer = setTimeout(() => {
+                this._catalogVersionBumpTimer = null;
+                if (!navigator.onLine) return;
+                db.collection('shops').doc(shopId).collection('settings').doc('visibility').set({
+                    catalogVersion: Date.now()
+                }, { merge: true }).catch(() => { });
+            }, delayMs);
+        },
+
         async syncProductToStore(product) {
             if (!product || product.id == null || !navigator.onLine) return false;
             try {
@@ -2030,10 +2074,30 @@
                     }
                 }
 
+                // منع تكرار الكتابة إذا لم تتغير بيانات المنتج الفعلية منذ آخر مزامنة
+                const nextSig = this._computeProductSyncSig(payload, false);
+                if (nextSig && this._productSyncSigs.get(docId) === nextSig) {
+                    return true;
+                }
+
                 const prodDocRef = db.collection('shops').doc(shopId).collection('products').doc(docId);
-                await prodDocRef.set(payload, { merge: true });
-                // استبدال خريطة variantsStock بالكامل لمنع بقاء مقاسات قديمة محذوفة من POS
-                await prodDocRef.update({ variantsStock: payload.variantsStock }).catch(() => { });
+                try {
+                    // كتابة واحدة تستبدل variantsStock بالكامل إذا كان المستند موجوداً
+                    await prodDocRef.update(payload);
+                } catch (upErr) {
+                    const msg = String(upErr && (upErr.code || upErr.message) || '');
+                    if (msg.includes('not-found') || msg.includes('No document to update')) {
+                        await prodDocRef.set(payload, { merge: true });
+                    } else {
+                        throw upErr;
+                    }
+                }
+
+                if (nextSig) {
+                    this._productSyncSigs.set(docId, nextSig);
+                    this._stockSyncSigs.set(docId, this._computeProductSyncSig(payload, true));
+                }
+                this.scheduleCatalogVersionBump(db, shopId);
                 return true;
             } catch (_) {
                 return false;
@@ -2046,11 +2110,17 @@
                 const db = await this._ensureFirebaseReady();
                 if (!db) return false;
                 const shopId = this.getShopId();
-                await db.collection('shops').doc(shopId).collection('products').doc(`pos_${productId}`).set({
+                const docId = `pos_${productId}`;
+                this._productSyncSigs.delete(docId);
+                this._stockSyncSigs.delete(docId);
+                await db.collection('shops').doc(shopId).collection('products').doc(docId).set({
+                    isDeleted: true,
+                    deletedAt: new Date().toISOString(),
                     active: false,
                     isFrozen: true,
                     updatedAt: new Date().toISOString()
                 }, { merge: true });
+                this.scheduleCatalogVersionBump(db, shopId);
                 return true;
             } catch (_) {
                 return false;
@@ -2189,7 +2259,7 @@
             let queued = false;
             for (let i = 0; i < arr.length; i++) {
                 const p = arr[i];
-                if (p && p.id != null && p.showInStore === true) {
+                if (p && p.id != null && p.showInStore === true && !p.isDeleted) {
                     this._stockSyncQueue.set(String(p.id), p);
                     queued = true;
                 }
@@ -2207,10 +2277,15 @@
                     if (!db) return;
                     const shopId = this.getShopId();
                     const col = db.collection('shops').doc(shopId).collection('products');
+                    let wroteAny = false;
                     for (let i = 0; i < batch.length; i++) {
                         const payload = this._buildStoreProductPayload(batch[i]);
                         if (!payload) continue;
-                        await col.doc(payload.id).set({
+                        const stockSig = this._computeProductSyncSig(payload, true);
+                        if (stockSig && this._stockSyncSigs.get(payload.id) === stockSig) {
+                            continue;
+                        }
+                        const stockUpdate = {
                             stock: payload.stock,
                             stockQty: payload.stockQty,
                             sizes: payload.sizes,
@@ -2218,7 +2293,21 @@
                             variantsStock: payload.variantsStock,
                             inStock: payload.inStock,
                             updatedAt: payload.updatedAt
-                        }, { merge: true }).catch(() => { });
+                        };
+                        try {
+                            await col.doc(payload.id).update(stockUpdate);
+                            wroteAny = true;
+                        } catch (upErr) {
+                            const msg = String(upErr && (upErr.code || upErr.message) || '');
+                            if (msg.includes('not-found') || msg.includes('No document to update')) {
+                                await col.doc(payload.id).set(stockUpdate, { merge: true }).catch(() => { });
+                                wroteAny = true;
+                            }
+                        }
+                        if (stockSig) this._stockSyncSigs.set(payload.id, stockSig);
+                    }
+                    if (wroteAny) {
+                        this.scheduleCatalogVersionBump(db, shopId, 2000);
                     }
                 } catch (_) { }
             }, 1500);
