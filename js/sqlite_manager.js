@@ -959,7 +959,6 @@
                 CREATE INDEX IF NOT EXISTS idx_prod_name ON products(name);
                 CREATE INDEX IF NOT EXISTS idx_prod_category ON products(category);
                 CREATE INDEX IF NOT EXISTS idx_prod_stock ON products(stock);
-                CREATE INDEX IF NOT EXISTS idx_prod_raw_code ON products(json_extract(raw_json, '$.code'));
                 CREATE INDEX IF NOT EXISTS idx_prod_raw_model ON products(json_extract(raw_json, '$.model'));
                 CREATE INDEX IF NOT EXISTS idx_prod_store ON products(json_extract(raw_json, '$.showInStore'));
             `);
@@ -1041,6 +1040,10 @@
                         status TEXT,
                         terminal TEXT,
                         isInvoiceHead INTEGER DEFAULT NULL,
+                        priceLevel TEXT DEFAULT '',
+                        profit REAL DEFAULT 0,
+                        invoiceDiscount REAL DEFAULT 0,
+                        invoiceExtra REAL DEFAULT 0,
                         raw_json TEXT
                     );
                 `);
@@ -1055,6 +1058,10 @@
             try { this.db.run("ALTER TABLE transactions ADD COLUMN isInvoiceHead INTEGER DEFAULT NULL;"); } catch (e) { }
             try { this.db.run("ALTER TABLE transactions ADD COLUMN salesperson TEXT;"); } catch (e) { }
             try { this.db.run("ALTER TABLE transactions ADD COLUMN partnerId INTEGER;"); } catch (e) { }
+            try { this.db.run("ALTER TABLE transactions ADD COLUMN priceLevel TEXT DEFAULT '';"); } catch (e) { }
+            try { this.db.run("ALTER TABLE transactions ADD COLUMN profit REAL DEFAULT 0;"); } catch (e) { }
+            try { this.db.run("ALTER TABLE transactions ADD COLUMN invoiceDiscount REAL DEFAULT 0;"); } catch (e) { }
+            try { this.db.run("ALTER TABLE transactions ADD COLUMN invoiceExtra REAL DEFAULT 0;"); } catch (e) { }
 
             // 🛡️ فحص وترقية جدول transactions ليكون id TEXT PRIMARY KEY في قواعد البيانات القائمة
             try {
@@ -1100,9 +1107,13 @@
                             status TEXT,
                             terminal TEXT,
                             isInvoiceHead INTEGER DEFAULT NULL,
+                            priceLevel TEXT DEFAULT '',
+                            profit REAL DEFAULT 0,
+                            invoiceDiscount REAL DEFAULT 0,
+                            invoiceExtra REAL DEFAULT 0,
                             raw_json TEXT
                         );
-                        INSERT OR REPLACE INTO transactions_mig SELECT CAST(id AS TEXT), invoiceId, COALESCE(originalInvoiceId, ''), dateISO, time, type, partner, partnerId, total, paidAmount, remaining, method, cashier, COALESCE(salesperson, ''), warehouse, COALESCE(status, ''), COALESCE(terminal, ''), isInvoiceHead, raw_json FROM transactions;
+                        INSERT OR REPLACE INTO transactions_mig SELECT CAST(id AS TEXT), invoiceId, COALESCE(originalInvoiceId, ''), dateISO, time, type, partner, partnerId, total, paidAmount, remaining, method, cashier, COALESCE(salesperson, ''), warehouse, COALESCE(status, ''), COALESCE(terminal, ''), isInvoiceHead, COALESCE(priceLevel, ''), COALESCE(profit, 0), COALESCE(invoiceDiscount, 0), COALESCE(invoiceExtra, 0), raw_json FROM transactions;
                         DROP TABLE transactions;
                         ALTER TABLE transactions_mig RENAME TO transactions;
                         CREATE INDEX IF NOT EXISTS idx_tx_invoiceId ON transactions(invoiceId);
@@ -1135,6 +1146,10 @@
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_type_date_desc ON transactions(type, dateISO DESC);");
                 // ⚡ فهرس مركب لكشف الحساب لرؤوس الفواتير
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_head_date ON transactions(partner, isInvoiceHead, dateISO DESC);");
+                // ⚡ فهرس الترتيب التنازلي لتحليل المبيعات بدون TEMP B-TREE
+                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_date_desc_id_desc ON transactions(dateISO DESC, id DESC);");
+                // ⚡ فهرس الترتيب التصاعدي لكشف الحساب مع استبعاد الملغي (status)
+                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_status_date_asc ON transactions(partner, status, dateISO ASC, time ASC, id ASC);");
                 // ⚡ فهرس مركب لإدارة الأسعار والمخازن
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_products_cat_price ON products(category, price);");
                 // ⚡ فهرس مركب لتسريع تعديل وحذف الفواتير حسب رقم الفاتورة ونوعها
@@ -1500,6 +1515,56 @@
                 }
             } catch (idxTuneErr) {
                 console.warn("[SQLite] Index tuning notice:", idxTuneErr.message);
+            }
+
+            // ⚡ ترقية وضبط الفهارس والأعمدة الصريحة لمرة واحدة (v5.2.0):
+            // - إزالة idx_prod_raw_code المكرر (العمود الصريح code مفهرس بـ idx_prod_code)
+            // - إضافة فهرس الترتيب التنازلي لتحليل المبيعات + فهرس الترتيب التصاعدي لكشف الحساب
+            // - تعبئة الأعمدة الصريحة (priceLevel, profit, invoiceDiscount, invoiceExtra) من raw_json للسجلات القديمة
+            try {
+                let idxTuned520 = false;
+                if (this.isNative && this.nativeDb) {
+                    const rt520 = this.nativeDb.prepare("SELECT value FROM settings WHERE id = 'indexes_tuned_v520_done'").get();
+                    if (rt520 && String(rt520.value) === '1') idxTuned520 = true;
+                } else {
+                    const resT520 = this.db.exec("SELECT value FROM settings WHERE id = 'indexes_tuned_v520_done'");
+                    if (resT520 && resT520[0] && resT520[0].values && resT520[0].values.length > 0 && String(resT520[0].values[0][0]) === '1') {
+                        idxTuned520 = true;
+                    }
+                }
+                if (!idxTuned520) {
+                    this.runInTransaction(() => {
+                        try { this.db.run("DROP INDEX IF EXISTS idx_prod_raw_code;"); } catch (_) { }
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_date_desc_id_desc ON transactions(dateISO DESC, id DESC);");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_status_date_asc ON transactions(partner, status, dateISO ASC, time ASC, id ASC);");
+                        this.db.run(`
+                            UPDATE transactions
+                            SET
+                                priceLevel = COALESCE(NULLIF(priceLevel, ''), COALESCE(json_extract(raw_json, '$.priceLevel'), '')),
+                                profit = CASE
+                                    WHEN profit != 0 THEN profit
+                                    ELSE COALESCE(
+                                        CAST(json_extract(raw_json, '$.profit') AS REAL),
+                                        (COALESCE(CAST(json_extract(raw_json, '$.price') AS REAL), 0) - COALESCE(CAST(json_extract(raw_json, '$.cost') AS REAL), 0)) * COALESCE(CAST(json_extract(raw_json, '$.qty') AS REAL), 1)
+                                    )
+                                END,
+                                invoiceDiscount = CASE
+                                    WHEN invoiceDiscount != 0 THEN invoiceDiscount
+                                    ELSE COALESCE(CAST(json_extract(raw_json, '$.invoiceDiscount') AS REAL), 0)
+                                END,
+                                invoiceExtra = CASE
+                                    WHEN invoiceExtra != 0 THEN invoiceExtra
+                                    ELSE COALESCE(CAST(json_extract(raw_json, '$.invoiceExtra') AS REAL), CAST(json_extract(raw_json, '$.invoiceTax') AS REAL), 0)
+                                END
+                            WHERE raw_json IS NOT NULL AND raw_json != '' AND raw_json != '{}';
+                        `);
+                        this.db.run("INSERT OR REPLACE INTO settings (id, value) VALUES ('indexes_tuned_v520_done', '1');");
+                    });
+                    try { this.db.run("ANALYZE;"); } catch (_) { }
+                    try { this.db.run("PRAGMA optimize;"); } catch (_) { }
+                }
+            } catch (idxTune520Err) {
+                console.warn("[SQLite] Index tuning v5.2.0 notice:", idxTune520Err.message);
             }
 
             // ⚡ هجرة سريعة لمرة واحدة لتعبئة originalInvoiceId الصريح لأي مرتجع قديم (لتفعيل فهرس idx_tx_orig_inv بنسبة 100%)
@@ -2425,7 +2490,14 @@
                             rawJson = String(rawJson || '{}');
                         }
 
-                        const stmt = this.db.prepare(`INSERT OR REPLACE INTO transactions (id, invoiceId, originalInvoiceId, dateISO, time, type, partner, partnerId, total, paidAmount, remaining, method, cashier, salesperson, warehouse, status, isInvoiceHead, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
+                        const cleanPriceLevel = String(item.priceLevel || '');
+                        const cleanProfit = (item.profit != null && item.profit !== '' && !isNaN(Number(item.profit)))
+                            ? Number(item.profit)
+                            : ((parseFloat(item.price) || 0) - (parseFloat(item.cost) || 0)) * (parseFloat(item.qty != null ? item.qty : item.quantity) || 1);
+                        const cleanInvDisc = parseFloat(item.invoiceDiscount) || 0;
+                        const cleanInvExtra = parseFloat(item.invoiceExtra != null ? item.invoiceExtra : item.invoiceTax) || 0;
+
+                        const stmt = this.db.prepare(`INSERT OR REPLACE INTO transactions (id, invoiceId, originalInvoiceId, dateISO, time, type, partner, partnerId, total, paidAmount, remaining, method, cashier, salesperson, warehouse, status, isInvoiceHead, priceLevel, profit, invoiceDiscount, invoiceExtra, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
                         stmt.run(this._safeBind([
                             cleanId,
                             cleanInvoiceId,
@@ -2444,6 +2516,10 @@
                             cleanWarehouse,
                             cleanStatus,
                             cleanHead,
+                            cleanPriceLevel,
+                            cleanProfit,
+                            cleanInvDisc,
+                            cleanInvExtra,
                             rawJson
                         ]));
                         stmt.free();
@@ -2578,7 +2654,7 @@
                                 this._syncProductVariants(item);
                             }
                         } else if (tableName === 'transactions') {
-                            mainStmt = this.db.prepare(`INSERT OR REPLACE INTO transactions (id, invoiceId, originalInvoiceId, dateISO, time, type, partner, partnerId, total, paidAmount, remaining, method, cashier, salesperson, warehouse, status, isInvoiceHead, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
+                            mainStmt = this.db.prepare(`INSERT OR REPLACE INTO transactions (id, invoiceId, originalInvoiceId, dateISO, time, type, partner, partnerId, total, paidAmount, remaining, method, cashier, salesperson, warehouse, status, isInvoiceHead, priceLevel, profit, invoiceDiscount, invoiceExtra, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
                             delTiStmt = this.db.prepare("DELETE FROM transaction_items WHERE tx_id = ?;");
                             insTiStmt = this.db.prepare(`
                                 INSERT INTO transaction_items 
@@ -2668,6 +2744,13 @@
                                     rawJson = String(rawJson || '{}');
                                 }
 
+                                const cleanPriceLevel = String(item.priceLevel || '');
+                                const cleanProfit = (item.profit != null && item.profit !== '' && !isNaN(Number(item.profit)))
+                                    ? Number(item.profit)
+                                    : ((parseFloat(item.price) || 0) - (parseFloat(item.cost) || 0)) * (parseFloat(item.qty != null ? item.qty : item.quantity) || 1);
+                                const cleanInvDisc = parseFloat(item.invoiceDiscount) || 0;
+                                const cleanInvExtra = parseFloat(item.invoiceExtra != null ? item.invoiceExtra : item.invoiceTax) || 0;
+
                                 mainStmt.run(this._safeBind([
                                     cleanId,
                                     cleanInvoiceId,
@@ -2686,6 +2769,10 @@
                                     cleanWarehouse,
                                     cleanStatus,
                                     cleanHead,
+                                    cleanPriceLevel,
+                                    cleanProfit,
+                                    cleanInvDisc,
+                                    cleanInvExtra,
                                     rawJson
                                 ]));
 
@@ -3283,13 +3370,10 @@
                                 ELSE remaining
                             END AS effRem,
                             CASE WHEN isInvoiceHead = 1 OR isInvoiceHead IS NULL OR invoiceId IS NULL OR invoiceId = '' OR invoiceId = '---' THEN 1 ELSE 0 END AS headFlag,
-                            CASE WHEN raw_json LIKE '%wholesale%' AND json_extract(raw_json, '$.priceLevel') = 'wholesale' THEN 1 ELSE 0 END AS isWholesale,
-                            COALESCE(
-                                json_extract(raw_json, '$.profit'),
-                                (COALESCE(json_extract(raw_json, '$.price'), 0) - COALESCE(json_extract(raw_json, '$.cost'), 0)) * COALESCE(json_extract(raw_json, '$.qty'), 1)
-                            ) AS calcProfit,
-                            CASE WHEN raw_json LIKE '%invoiceDiscount%' THEN COALESCE(json_extract(raw_json, '$.invoiceDiscount'), 0) ELSE 0 END AS invDisc,
-                            CASE WHEN (raw_json LIKE '%invoiceExtra%' OR raw_json LIKE '%invoiceTax%') THEN COALESCE(json_extract(raw_json, '$.invoiceExtra'), json_extract(raw_json, '$.invoiceTax'), 0) ELSE 0 END AS invExtra
+                            CASE WHEN priceLevel = 'wholesale' THEN 1 ELSE 0 END AS isWholesale,
+                            COALESCE(profit, 0) AS calcProfit,
+                            COALESCE(invoiceDiscount, 0) AS invDisc,
+                            COALESCE(invoiceExtra, 0) AS invExtra
                         FROM transactions
                         WHERE (status IS NULL OR status != 'void') AND dateISO >= ? AND dateISO <= ?
                 `;
@@ -3703,7 +3787,7 @@
                 const { partner = 'all', method = 'all', searchQuery = '', offset = 0 } = options || {};
                 const off = Math.max(0, parseInt(offset, 10) || 0);
 
-                let sql = "SELECT * FROM transactions WHERE (status IS NULL OR status != 'void') AND (type LIKE 'بيع%' OR type LIKE 'فاتورة بيع%' OR type LIKE 'مرتجع بيع%' OR type LIKE '%مبيعات%')";
+                let sql = "SELECT * FROM transactions WHERE (status IS NULL OR status != 'void') AND (type LIKE 'بيع%' OR type LIKE 'فاتورة بيع%' OR type LIKE 'مرتجع بيع%' OR type LIKE 'مبيعات%' OR type LIKE 'فاتورة مبيعات%' OR type LIKE 'مرتجع مبيعات%')";
                 const params = [];
 
                 if (fDate) {
@@ -4329,8 +4413,8 @@
 
                 let conditions = [
                     "(ti.type LIKE '%بيع%' OR ti.type LIKE '%شراء%' OR ti.type LIKE '%مرتجع%' OR ti.type LIKE '%تسوية%' OR ti.type LIKE '%تحويل%')",
-                    "(ti.status IS NULL OR LOWER(ti.status) != 'void')",
-                    "(t.status IS NULL OR LOWER(t.status) != 'void')"
+                    "(ti.status IS NULL OR (ti.status != 'void' AND ti.status != 'VOID'))",
+                    "(t.status IS NULL OR (t.status != 'void' AND t.status != 'VOID'))"
                 ];
                 const params = [];
 
@@ -6781,12 +6865,18 @@
                     }
 
                     if (Array.isArray(data.transactions)) {
-                        const stmt = this.db.prepare(`INSERT OR REPLACE INTO transactions (id, invoiceId, originalInvoiceId, dateISO, time, type, partner, total, paidAmount, remaining, method, cashier, warehouse, isInvoiceHead, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
+                        const stmt = this.db.prepare(`INSERT OR REPLACE INTO transactions (id, invoiceId, originalInvoiceId, dateISO, time, type, partner, total, paidAmount, remaining, method, cashier, warehouse, isInvoiceHead, priceLevel, profit, invoiceDiscount, invoiceExtra, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
                         data.transactions.forEach(t => {
                             const cDate = this.normalizeDateISO(t.dateISO || t.date);
                             const cTime = String(t.time || (t.dateISO && String(t.dateISO).includes('T') ? String(t.dateISO).split('T')[1].slice(0, 8) : ''));
                             const cHead = (t.isInvoiceHead === true || t.isInvoiceHead === 1 || t.isInvoiceHead === 'true') ? 1 : 0;
-                            stmt.run(this._safeBind([t.id || null, String(t.invoiceId || ''), t.originalInvoiceId ? String(t.originalInvoiceId) : null, cDate, cTime, t.type || '', t.partner || '', parseFloat(t.total) || 0, parseFloat(t.paidAmount) || 0, parseFloat(t.remaining) || 0, t.method || '', t.cashier || '', t.warehouse || '', cHead, JSON.stringify(t)]));
+                            const cPriceLevel = String(t.priceLevel || '');
+                            const cProfit = (t.profit != null && t.profit !== '' && !isNaN(Number(t.profit)))
+                                ? Number(t.profit)
+                                : ((parseFloat(t.price) || 0) - (parseFloat(t.cost) || 0)) * (parseFloat(t.qty != null ? t.qty : t.quantity) || 1);
+                            const cInvDisc = parseFloat(t.invoiceDiscount) || 0;
+                            const cInvExtra = parseFloat(t.invoiceExtra != null ? t.invoiceExtra : t.invoiceTax) || 0;
+                            stmt.run(this._safeBind([t.id || null, String(t.invoiceId || ''), t.originalInvoiceId ? String(t.originalInvoiceId) : null, cDate, cTime, t.type || '', t.partner || '', parseFloat(t.total) || 0, parseFloat(t.paidAmount) || 0, parseFloat(t.remaining) || 0, t.method || '', t.cashier || '', t.warehouse || '', cHead, cPriceLevel, cProfit, cInvDisc, cInvExtra, JSON.stringify(t)]));
                         });
                         stmt.free();
                     }
@@ -7439,12 +7529,18 @@
                 if (sourceDb.transactions) {
                     const txs = await sourceDb.transactions.toArray();
                     const stmt = this.db.prepare(`
-                        INSERT OR REPLACE INTO transactions (id, invoiceId, originalInvoiceId, dateISO, time, type, partner, total, paidAmount, remaining, method, cashier, warehouse, isInvoiceHead, raw_json)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        INSERT OR REPLACE INTO transactions (id, invoiceId, originalInvoiceId, dateISO, time, type, partner, total, paidAmount, remaining, method, cashier, warehouse, isInvoiceHead, priceLevel, profit, invoiceDiscount, invoiceExtra, raw_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                     `);
                     txs.forEach(t => {
                         if (!t) return;
                         const cHead = (t.isInvoiceHead === true || t.isInvoiceHead === 1 || t.isInvoiceHead === 'true') ? 1 : 0;
+                        const cPriceLevel = String(t.priceLevel || '');
+                        const cProfit = (t.profit != null && t.profit !== '' && !isNaN(Number(t.profit)))
+                            ? Number(t.profit)
+                            : ((parseFloat(t.price) || 0) - (parseFloat(t.cost) || 0)) * (parseFloat(t.qty != null ? t.qty : t.quantity) || 1);
+                        const cInvDisc = parseFloat(t.invoiceDiscount) || 0;
+                        const cInvExtra = parseFloat(t.invoiceExtra != null ? t.invoiceExtra : t.invoiceTax) || 0;
                         stmt.run(this._safeBind([
                             t.id != null ? t.id : null,
                             t.invoiceId != null ? String(t.invoiceId) : '',
@@ -7460,6 +7556,10 @@
                             t.cashier != null ? String(t.cashier) : (t.user != null ? String(t.user) : ''),
                             t.warehouse != null ? String(t.warehouse) : '',
                             cHead,
+                            cPriceLevel,
+                            cProfit,
+                            cInvDisc,
+                            cInvExtra,
                             JSON.stringify(t) || '{}'
                         ]));
                         stats.transactions++;
