@@ -1558,7 +1558,7 @@ window.compileBayanBackupPayload = async function() {
     const subTrialConsumed = isPlanPaid ? 'true' : (getStore('bayan_trial_consumed') || localStorage.getItem('bayan_trial_consumed') || '');
 
     const data = {
-        version: window.appVersion || "5.1.9",
+        version: window.appVersion || "5.2.0",
         backupDate: new Date().toISOString(),
         hwid: activeHwid,
         deviceMachineId: activeHwid,

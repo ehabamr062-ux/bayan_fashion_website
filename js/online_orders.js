@@ -523,7 +523,7 @@
                 machineId,
                 plan,
                 platform,
-                appVersion: window.APP_VERSION || window.appVersion || '5.1.9',
+                appVersion: window.APP_VERSION || window.appVersion || '5.2.0',
                 installDate
             };
         },
