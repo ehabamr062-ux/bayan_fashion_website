@@ -756,8 +756,14 @@
                         else if (typeof getMachineId === 'function') mId = getMachineId();
                     } catch (e) {}
 
-                    const shop = readSafeStore('shopName', 'غير مسمى');
-                    const phone = readSafeStore('shopPhone1') || readSafeStore('shopPhone') || 'غير مسجل';
+                    const shop = readSafeStore('shopName') || readSafeStore('storeName') || 'غير مسمى';
+                    const phone = readSafeStore('shopPhone1') || readSafeStore('shopPhone') || readSafeStore('shopPhone2') || 'غير مسجل';
+                    const shopId = (window.BayanOnlineOrders && typeof window.BayanOnlineOrders.getShopId === 'function')
+                        ? window.BayanOnlineOrders.getShopId()
+                        : (readSafeStore('bayan_shop_id') || '');
+                    const activeUser = (typeof currentUser !== 'undefined' && currentUser && currentUser.name)
+                        ? currentUser.name
+                        : (readSafeStore('lastLoginUser') || 'غير محدد');
                     const plan = (typeof window.getBayanPlan === 'function') ? window.getBayanPlan() : 'باقة نسخة المجانية';
                     const platform = this.detectPlatform();
                     const originUrl = (typeof window !== 'undefined' && window.location && window.location.href && window.location.href.startsWith('http'))
@@ -773,6 +779,8 @@
                                 `⬆️ <b>الإصدار:</b> ${verLine}\n` +
                                 `🏢 <b>المحل:</b> ${escapeHtml(shop)}\n` +
                                 `📱 <b>الهاتف:</b> <code>${escapeHtml(phone)}</code>\n` +
+                                `👤 <b>المستخدم:</b> ${escapeHtml(activeUser)}\n` +
+                                (shopId ? `🆔 <b>كود المتجر:</b> <code>${escapeHtml(shopId)}</code>\n` : '') +
                                 `📦 <b>الباقة:</b> ${escapeHtml(plan)}\n` +
                                 `💻 <b>معرّف الجهاز:</b> <code>${escapeHtml(mId)}</code>\n` +
                                 `🌐 <b>المسار:</b> <code>${escapeHtml(originUrl)}</code>\n` +
