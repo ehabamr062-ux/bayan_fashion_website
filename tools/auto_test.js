@@ -78,6 +78,8 @@ async function updateStatusBanner(page, stepNumber, totalSteps, stepTitle) {
             }
             banner.innerHTML = `<span style="font-size: 1.1rem; color: #fbbf24;">🎬</span> <span style="color:#ffffff;">خطوة [${step}/${total}]:</span> <span>${title}</span>`;
         }, { step: stepNumber, total: totalSteps, title: stepTitle });
+        // 👁️ مهلة مشاهدة مريحة في وضع test:watch لمتابعة كل خطوة بالعين
+        await page.waitForTimeout(1400);
     } catch (e) { }
 }
 
@@ -88,13 +90,16 @@ async function safeClick(page, selector, timeout = 1500) {
         const el = page.locator(selector).first();
         await el.waitFor({ state: 'visible', timeout });
         await el.click({ timeout });
+        if (isWatchMode) await page.waitForTimeout(350);
         return true;
     } catch (e) {
-        return await page.evaluate((sel) => {
+        const res = await page.evaluate((sel) => {
             const el = document.querySelector(sel);
             if (el) { el.click(); return true; }
             return false;
         }, selector);
+        if (isWatchMode) await page.waitForTimeout(350);
+        return res;
     }
 }
 
@@ -104,6 +109,7 @@ async function safeFill(page, selector, text, timeout = 1500) {
         const el = page.locator(selector).first();
         await el.waitFor({ state: 'visible', timeout });
         await el.fill(String(text), { timeout });
+        if (isWatchMode) await page.waitForTimeout(350);
         return true;
     } catch (e) {
         return await page.evaluate(({ sel, val }) => {
