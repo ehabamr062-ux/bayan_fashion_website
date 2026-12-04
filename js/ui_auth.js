@@ -75,6 +75,52 @@ function _setAuthenticatedSessionUser(user) {
 }
 window.setCurrentUserInternal = _setAuthenticatedSessionUser;
 
+// 🎯 دالة ذكية لحل المخزن النشط عند تسجيل الدخول (تدعم "كافة المخازن / وصول شامل" والمخزن الفعلي الوحيد)
+function _resolveLoginWarehouse(foundUser) {
+    const rawAssigned = (foundUser && foundUser.assignedWarehouse) ? String(foundUser.assignedWarehouse).trim() : '';
+    const isAllAccess = !rawAssigned || rawAssigned === 'all' || rawAssigned === 'الكل' || rawAssigned.includes('كافة');
+
+    const isWhLocked = (foundUser && foundUser.role !== 'admin' && !foundUser.isAdmin) && (
+        (foundUser.lockWarehouseSwitching !== undefined)
+            ? !!foundUser.lockWarehouseSwitching
+            : ((foundUser.permissions && foundUser.permissions.stock && foundUser.permissions.stock.lockWarehouseSwitching !== undefined)
+                ? !!foundUser.permissions.stock.lockWarehouseSwitching
+                : true)
+    );
+
+    // 🔒 إذا كان الموظف مقيداً بمخزن محدد بعينه، نفرضه حصراً
+    if (isWhLocked && !isAllAccess) {
+        return rawAssigned;
+    }
+
+    // 1. المخزن المختار في شاشة تسجيل الدخول
+    const loginSelVal = (document.getElementById('loginWarehouseSelect')?.value || '').trim();
+    if (loginSelVal && loginSelVal !== 'all') return loginSelVal;
+
+    // 2. المخزن المخصص للمستخدم إن كان محدداً
+    if (!isAllAccess) return rawAssigned;
+
+    // 3. آخر مخزن نشط على هذا الجهاز (نفس المخزن الذي يعمل عليه المدير/الفرع)
+    let savedTerminalWh = '';
+    try {
+        if (typeof getStore === 'function') savedTerminalWh = String(getStore('bayan_terminal_warehouse') || '').trim();
+        if (!savedTerminalWh && typeof localStorage !== 'undefined') savedTerminalWh = String(localStorage.getItem('bayan_terminal_warehouse') || '').trim();
+    } catch (_) {}
+    if (savedTerminalWh && savedTerminalWh !== 'all') return savedTerminalWh;
+
+    // 4. أول مخزن فعلي مسجل في النظام (يمنع السقوط على "المخزن الرئيسي" إذا كان المخزن الوحيد باسم آخر)
+    try {
+        const whList = (typeof warehouses !== 'undefined' && Array.isArray(warehouses)) ? warehouses : [];
+        if (whList.length > 0) {
+            const firstWh = whList[0];
+            const firstWhName = (typeof firstWh === 'string' ? firstWh : (firstWh && firstWh.name)) || '';
+            if (firstWhName.trim()) return firstWhName.trim();
+        }
+    } catch (_) {}
+
+    return 'المخزن الرئيسي';
+}
+
 // 🔒 دالة معتمدة رسمياً لتحديث مستودع الجلسة بأمان وإعادة تجميد كائن المستخدم دون المساس بالصلاحيات
 function updateCurrentUserWarehouse(newWarehouseName) {
     if (!_sessionUser || !newWarehouseName) return;
@@ -642,26 +688,7 @@ async function attemptLogin() {
             // نجاح الدخول: إعادة تعيين عداد المحاولات الخاطئة وحفظها دائماً
             setLoginLockoutState(0, 0);
 
-            let whName = 'المخزن الرئيسي';
-            const isWhLocked = (foundUser.role !== 'admin' && !foundUser.isAdmin) && (
-                (foundUser.lockWarehouseSwitching !== undefined)
-                    ? !!foundUser.lockWarehouseSwitching
-                    : ((foundUser.permissions && foundUser.permissions.stock && foundUser.permissions.stock.lockWarehouseSwitching !== undefined)
-                        ? !!foundUser.permissions.stock.lockWarehouseSwitching
-                        : true)
-            );
-
-            if (isWhLocked) {
-                // 🔒 أمان صارم: فرض المخزن المصرح به للموظف حصراً ومنع أي تبديل
-                whName = (foundUser.assignedWarehouse && foundUser.assignedWarehouse.trim())
-                    ? foundUser.assignedWarehouse.trim()
-                    : 'المخزن الرئيسي';
-            } else {
-                // الموظف أو المدير المصرح له بتغيير المخزن
-                whName = (document.getElementById('loginWarehouseSelect')?.value)
-                    || (foundUser.assignedWarehouse && foundUser.assignedWarehouse.trim())
-                    || 'المخزن الرئيسي';
-            }
+            const whName = _resolveLoginWarehouse(foundUser);
             if (typeof setStore === 'function') {
                 setStore('bayan_terminal_warehouse', whName);
             }
@@ -1154,25 +1181,7 @@ function attemptNfcLogin(cardUid) {
         return false;
     }
 
-    let whName = 'المخزن الرئيسي';
-    const isWhLockedNfc = (foundUser.role !== 'admin' && !foundUser.isAdmin) && (
-        (foundUser.lockWarehouseSwitching !== undefined)
-            ? !!foundUser.lockWarehouseSwitching
-            : ((foundUser.permissions && foundUser.permissions.stock && foundUser.permissions.stock.lockWarehouseSwitching !== undefined)
-                ? !!foundUser.permissions.stock.lockWarehouseSwitching
-                : true)
-    );
-
-    if (isWhLockedNfc) {
-        // 🔒 أمان صارم: فرض المخزن المصرح به للموظف عند الدخول بكارت NFC
-        whName = (foundUser.assignedWarehouse && foundUser.assignedWarehouse.trim())
-            ? foundUser.assignedWarehouse.trim()
-            : 'المخزن الرئيسي';
-    } else {
-        whName = (document.getElementById('loginWarehouseSelect') && document.getElementById('loginWarehouseSelect').value)
-            || (foundUser.assignedWarehouse && foundUser.assignedWarehouse.trim())
-            || 'المخزن الرئيسي';
-    }
+    const whName = _resolveLoginWarehouse(foundUser);
     if (typeof setStore === 'function') {
         setStore('bayan_terminal_warehouse', whName);
     }
