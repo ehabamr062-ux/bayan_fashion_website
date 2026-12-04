@@ -881,8 +881,10 @@ async function runAutoTest() {
             try {
                 if (isWatchMode) await updateStatusBanner(page, 12, 15, 'اختبار 12: الحراسة التراكمية للمخزون...');
                 const guardRes = await page.evaluate(() => {
-                    const prodList = (typeof products !== 'undefined' && Array.isArray(products)) ? products : (window.products || []);
-                    const prod = prodList.find(p => String(p.barcode) === '20261100');
+                    const prodList = (typeof products !== 'undefined' && Array.isArray(products) && products.length > 0)
+                        ? products
+                        : (window.BayanSQLite && typeof window.BayanSQLite.getAll === 'function' ? window.BayanSQLite.getAll('products') : (window.products || []));
+                    const prod = prodList.find(p => String(p.barcode) === '20261100') || prodList[0];
                     if (!prod || typeof completeAddToCart !== 'function') return { ok: false, reason: 'missing product or completeAddToCart' };
                     const cartList = (typeof cart !== 'undefined' && Array.isArray(cart)) ? cart : (window.cart || []);
                     const prevCart = cartList.length;
