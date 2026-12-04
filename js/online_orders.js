@@ -909,7 +909,7 @@
 
             const tierPill = isPro
                 ? `<span style="display:inline-flex; align-items:center; justify-content:center; padding:2px 14px; border-radius:999px; font-size:0.76rem; font-weight:900; letter-spacing:0.4px; color:#ffffff; background:radial-gradient(ellipse at 50% 100%, #60a5fa 0%, #1d4ed8 58%, #1e3a8a 100%); border:1px solid rgba(147,197,253,0.85); box-shadow:0 2px 10px rgba(59,130,246,0.55); font-family:system-ui,Cairo,sans-serif;">Pro</span>`
-                : `<span style="display:inline-flex; align-items:center; justify-content:center; padding:2px 12px; border-radius:999px; font-size:0.73rem; font-weight:800; letter-spacing:0.3px; color:#f1f5f9; background:rgba(100,116,139,0.85); border:1px solid rgba(203,213,225,0.65); font-family:system-ui,Cairo,sans-serif;" dir="ltr">Free Plan</span>`;
+                : `<span style="display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:2px 11px; border-radius:999px; font-size:0.74rem; font-weight:800; letter-spacing:0.3px; color:#ffffff; background:rgba(71,85,105,0.92); border:1px solid rgba(251,191,36,0.75); box-shadow:0 2px 6px rgba(0,0,0,0.2); font-family:system-ui,Cairo,sans-serif;" dir="ltr"><span>Free Plan</span><span style="color:#fbbf24; font-size:0.78rem; line-height:1;">▾</span></span>`;
 
             return `
                 <div id="onlineOrdersMerchantProfileCard" onclick="BayanOnlineOrders.openPlansPricingModal()" title="${isPro ? 'حساب Pro مفعّل بالكامل — اضغط لعرض تفاصيل الباقات والأسعار' : 'اضغط لعرض باقات وأسعار المتجر الإلكتروني والترقية إلى Pro'}" style="display:flex; align-items:center; gap:10px; align-self:center; background:linear-gradient(135deg,#065f46 0%,#047857 55%,#059669 100%); color:#ffffff; padding:8px 14px; border-radius:14px; border:1.5px solid ${isPro ? 'rgba(96,165,250,0.75)' : 'rgba(167,243,208,0.4)'}; box-shadow:${isPro ? '0 4px 14px rgba(4,120,87,0.28), 0 0 10px rgba(59,130,246,0.28)' : '0 4px 12px rgba(4,120,87,0.2)'}; min-width:185px; flex-shrink:0; cursor:pointer; transition:transform .15s ease;">
@@ -1077,57 +1077,54 @@
                 <div class="products-panel" style="width:100%; min-height:85vh; background:#f8fafc; border-radius:16px; border:1.5px solid #e2e8f0; padding:16px; display:flex; flex-direction:column; gap:14px;">
                     <!-- الشريط العلوي ورابط المتجر وبطاقة هوية المحل Pro / عادي -->
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px; background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%); padding:14px 18px; border-radius:16px; border:1.5px solid #e2e8f0; box-shadow:0 8px 24px rgba(15,23,42,0.06);">
-                        <div style="display:flex; flex-direction:column; gap:12px; flex:1; min-width:320px;">
+                        <div style="display:flex; flex-direction:column; gap:8px; flex:1; min-width:320px;">
                             <!-- الصف 1: العنوان والشارات -->
-                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px dashed #e2e8f0;">
-                                <h2 style="margin:0; font-size:1.22rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px;">
-                                    <span style="width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,#059669,#047857);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:1.05rem;box-shadow:0 4px 10px rgba(5,150,105,0.25);">🛒</span>
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-bottom:6px; border-bottom:1px dashed #e2e8f0;">
+                                <h2 style="margin:0; font-size:1.15rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px;">
+                                    <span style="width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#059669,#047857);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:1rem;box-shadow:0 3px 8px rgba(5,150,105,0.25);">🛒</span>
                                     <span>طلبات المتجر الإلكتروني</span>
                                 </h2>
-                                <span style="background:linear-gradient(135deg,#f97316,#ea580c); color:white; padding:4px 11px; border-radius:999px; font-size:0.72rem; font-weight:900; box-shadow:0 2px 6px rgba(234,88,12,0.28);">✨ NEW</span>
+                                <span style="background:linear-gradient(135deg,#f97316,#ea580c); color:white; padding:3px 10px; border-radius:999px; font-size:0.7rem; font-weight:900; box-shadow:0 2px 6px rgba(234,88,12,0.28);">✨ NEW</span>
                                 <span id="onlineOrdersStatusPill"></span>
-                                <span style="background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; padding:4px 11px; border-radius:9px; font-size:0.78rem; font-weight:900; font-family:monospace;">🏷️ ${shopId}</span>
+                                <span style="background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; padding:3px 10px; border-radius:8px; font-size:0.76rem; font-weight:900; font-family:monospace;">🏷️ ${shopId}</span>
                                 ${usageStats.isVip
-                    ? '<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#dcfce7,#bbf7d0); color:#166534; border:1px solid #86efac; padding:4px 12px; border-radius:999px; font-size:0.76rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif;" title="اضغط لعرض تفاصيل الباقات والأسعار">👑 باقة Pro مفعّلة</button>'
-                    : `<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#fef3c7,#fde68a); color:#92400e; border:1px solid #f59e0b; padding:4px 12px; border-radius:999px; font-size:0.76rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif; box-shadow:0 2px 6px rgba(245,158,11,0.2);" title="اضغط لعرض أسعار الباقات والتفعيل">${trialPillText}</button>`}
+                    ? '<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#dcfce7,#bbf7d0); color:#166534; border:1px solid #86efac; padding:3px 11px; border-radius:999px; font-size:0.74rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif;" title="اضغط لعرض تفاصيل الباقات والأسعار">👑 باقة Pro مفعّلة</button>'
+                    : `<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#fef3c7,#fde68a); color:#92400e; border:1px solid #f59e0b; padding:3px 11px; border-radius:999px; font-size:0.74rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif; box-shadow:0 2px 6px rgba(245,158,11,0.2);" title="اضغط لعرض أسعار الباقات والتفعيل">${trialPillText} ▾</button>`}
                             </div>
 
-                            <!-- الصف 2: شريط الرابط والوصول السريع -->
-                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:#f1f5f9; padding:8px 10px; border-radius:12px; border:1px solid #e2e8f0;">
-                                <input type="text" id="onlineStoreUrlInput" value="${storeUrl}" readonly style="flex:1; min-width:220px; padding:8px 12px; border-radius:9px; border:1px solid #cbd5e1; background:#ffffff; font-size:0.79rem; font-family:monospace; color:#0f172a; font-weight:700;" dir="ltr">
-                                <button type="button" onclick="BayanOnlineOrders.copyStoreUrl()" style="background:linear-gradient(135deg,#0284c7,#0369a1); color:white; border:none; padding:8px 14px; border-radius:9px; font-weight:800; font-size:0.81rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 3px 8px rgba(2,132,199,0.25);">📋 نسخ الرابط</button>
-                                <button type="button" onclick="BayanOnlineOrders.openStorePreview()" style="background:linear-gradient(135deg,#0f172a,#1e293b); color:white; border:none; padding:8px 14px; border-radius:9px; font-weight:800; font-size:0.81rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 3px 8px rgba(15,23,42,0.22);">🌐 فتح المتجر</button>
-                                <button type="button" onclick="BayanOnlineOrders.openAdminPanel()" style="background:linear-gradient(135deg,#7c3aed,#6d28d9); color:white; border:none; padding:8px 14px; border-radius:9px; font-weight:800; font-size:0.81rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 3px 8px rgba(124,58,237,0.25);">⚙️ لوحة التحكم</button>
-                            </div>
-
-                            <!-- الصف 3: أدوات المزامنة والإدارة -->
-                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                <button type="button" onclick="BayanOnlineOrders.publishAllProductsToStore()" style="background:linear-gradient(135deg,#f97316,#ea580c); color:white; border:none; padding:8px 14px; border-radius:10px; font-weight:800; font-size:0.81rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 3px 8px rgba(234,88,12,0.22);">🚀 نشر كل الأصناف</button>
-                                <button type="button" onclick="BayanOnlineOrders.syncAllPublishedProducts()" style="background:linear-gradient(135deg,#059669,#047857); color:white; border:none; padding:8px 14px; border-radius:10px; font-weight:800; font-size:0.81rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 3px 8px rgba(5,150,105,0.22);">📤 مزامنة المنشور</button>
-                                <button type="button" onclick="BayanOnlineOrders.startListening()" style="background:#ffffff; color:#334155; border:1.5px solid #cbd5e1; padding:7px 13px; border-radius:10px; font-weight:800; font-size:0.81rem; cursor:pointer; font-family:'Cairo',sans-serif;">🔄 تحديث</button>
-                                <button type="button" onclick="BayanOnlineOrders.clearCloudStoreData()" style="margin-right:auto; background:#fef2f2; color:#dc2626; border:1.5px solid #fecaca; padding:7px 13px; border-radius:10px; font-weight:800; font-size:0.8rem; cursor:pointer; font-family:'Cairo',sans-serif;" title="حذف البيانات المرفوعة على المتجر الإلكتروني السحابي فقط بدون لمس بيانات بَيَان المحلية">🗑️ تفريغ السحابة</button>
+                            <!-- الصف 2 الموحّد: كافة أدوات المتجر والمزامنة في صف واحد مضغوط لتوفير مساحة الشاشة -->
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <input type="hidden" id="onlineStoreUrlInput" value="${storeUrl}">
+                                <button type="button" onclick="BayanOnlineOrders.copyStoreUrl()" title="نسخ رابط المتجر: ${storeUrl}" style="background:linear-gradient(135deg,#0284c7,#0369a1); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(2,132,199,0.22);">📋 نسخ الرابط</button>
+                                <button type="button" onclick="BayanOnlineOrders.openStorePreview()" style="background:linear-gradient(135deg,#0f172a,#1e293b); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(15,23,42,0.2);">🌐 فتح المتجر</button>
+                                <button type="button" onclick="BayanOnlineOrders.openAdminPanel()" style="background:linear-gradient(135deg,#7c3aed,#6d28d9); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(124,58,237,0.22);">⚙️ لوحة التحكم</button>
+                                <span style="width:1px; height:22px; background:#cbd5e1; margin:0 2px;"></span>
+                                <button type="button" onclick="BayanOnlineOrders.publishAllProductsToStore()" style="background:linear-gradient(135deg,#f97316,#ea580c); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(234,88,12,0.2);">🚀 نشر كل الأصناف</button>
+                                <button type="button" onclick="BayanOnlineOrders.syncAllPublishedProducts()" style="background:linear-gradient(135deg,#059669,#047857); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(5,150,105,0.2);">📤 مزامنة المنشور</button>
+                                <button type="button" onclick="BayanOnlineOrders.startListening()" style="background:#ffffff; color:#334155; border:1.5px solid #cbd5e1; padding:5px 11px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif;">🔄 تحديث</button>
+                                <button type="button" onclick="BayanOnlineOrders.clearCloudStoreData()" style="margin-right:auto; background:#fef2f2; color:#dc2626; border:1.5px solid #fecaca; padding:5px 11px; border-radius:9px; font-weight:800; font-size:0.77rem; cursor:pointer; font-family:'Cairo',sans-serif;" title="حذف البيانات المرفوعة على المتجر الإلكتروني السحابي فقط بدون لمس بيانات بَيَان المحلية">🗑️ تفريغ السحابة</button>
                             </div>
                         </div>
                         ${profileCardHtml}
                     </div>
 
                     <!-- كروت الملخص -->
-                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px;">
-                        <div style="background:linear-gradient(135deg,#f97316,#ea580c); color:white; padding:14px; border-radius:12px; text-align:center; box-shadow:0 4px 12px rgba(249,115,22,0.25);">
-                            <div style="font-size:0.8rem; font-weight:800; opacity:0.95;">🆕 طلبات جديدة</div>
-                            <div id="ooStatNew" style="font-size:1.5rem; font-weight:900; margin-top:4px;">0</div>
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px;">
+                        <div style="background:linear-gradient(135deg,#f97316,#ea580c); color:white; padding:10px 12px; border-radius:11px; text-align:center; box-shadow:0 3px 10px rgba(249,115,22,0.22);">
+                            <div style="font-size:0.78rem; font-weight:800; opacity:0.95;">🆕 طلبات جديدة</div>
+                            <div id="ooStatNew" style="font-size:1.35rem; font-weight:900; margin-top:2px;">0</div>
                         </div>
-                        <div style="background:linear-gradient(135deg,#0284c7,#0369a1); color:white; padding:14px; border-radius:12px; text-align:center; box-shadow:0 4px 12px rgba(2,132,199,0.25);">
-                            <div style="font-size:0.8rem; font-weight:800; opacity:0.95;">📦 قيد التجهيز</div>
-                            <div id="ooStatProcessing" style="font-size:1.5rem; font-weight:900; margin-top:4px;">0</div>
+                        <div style="background:linear-gradient(135deg,#0284c7,#0369a1); color:white; padding:10px 12px; border-radius:11px; text-align:center; box-shadow:0 3px 10px rgba(2,132,199,0.22);">
+                            <div style="font-size:0.78rem; font-weight:800; opacity:0.95;">📦 قيد التجهيز</div>
+                            <div id="ooStatProcessing" style="font-size:1.35rem; font-weight:900; margin-top:2px;">0</div>
                         </div>
-                        <div style="background:linear-gradient(135deg,#059669,#047857); color:white; padding:14px; border-radius:12px; text-align:center; box-shadow:0 4px 12px rgba(5,150,105,0.25);">
-                            <div style="font-size:0.8rem; font-weight:800; opacity:0.95;">✅ تم التحويل لفاتورة</div>
-                            <div id="ooStatConfirmed" style="font-size:1.5rem; font-weight:900; margin-top:4px;">0</div>
+                        <div style="background:linear-gradient(135deg,#059669,#047857); color:white; padding:10px 12px; border-radius:11px; text-align:center; box-shadow:0 3px 10px rgba(5,150,105,0.22);">
+                            <div style="font-size:0.78rem; font-weight:800; opacity:0.95;">✅ تم التحويل لفاتورة</div>
+                            <div id="ooStatConfirmed" style="font-size:1.35rem; font-weight:900; margin-top:2px;">0</div>
                         </div>
-                        <div style="background:linear-gradient(135deg,#7c3aed,#6d28d9); color:white; padding:14px; border-radius:12px; text-align:center; box-shadow:0 4px 12px rgba(124,58,237,0.25);">
-                            <div style="font-size:0.8rem; font-weight:800; opacity:0.95;">💰 إجمالي مبيعات الأونلاين</div>
-                            <div id="ooStatTotal" style="font-size:1.4rem; font-weight:900; margin-top:4px;">0.00 ج.م</div>
+                        <div style="background:linear-gradient(135deg,#7c3aed,#6d28d9); color:white; padding:10px 12px; border-radius:11px; text-align:center; box-shadow:0 3px 10px rgba(124,58,237,0.22);">
+                            <div style="font-size:0.78rem; font-weight:800; opacity:0.95;">💰 إجمالي مبيعات الأونلاين</div>
+                            <div id="ooStatTotal" style="font-size:1.25rem; font-weight:900; margin-top:2px;">0.00 ج.م</div>
                         </div>
                     </div>
 
