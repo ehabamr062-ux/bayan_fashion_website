@@ -849,8 +849,103 @@ async function runAutoTest() {
                 recordResult('10. الحركة اليومية وتدقيق الأرصدة', false, 'فشل تدقيق الحركة اليومية', e10);
             }
 
+            // 11. اختبار كاشير «وصول شامل» والمخزن التلقائي (_resolveLoginWarehouse)
+            try {
+                if (isWatchMode) await updateStatusBanner(page, 11, 15, 'اختبار 11: كاشير وصول شامل والمخزن التلقائي...');
+                const whRes = await page.evaluate(() => {
+                    if (typeof _resolveLoginWarehouse !== 'function') return { ok: false, reason: 'missing _resolveLoginWarehouse' };
+                    const prev = localStorage.getItem('bayan_terminal_warehouse');
+                    localStorage.setItem('bayan_terminal_warehouse', 'فرع التجمع');
+                    if (typeof setStore === 'function') setStore('bayan_terminal_warehouse', 'فرع التجمع');
+                    const sel = document.getElementById('loginWarehouseSelect');
+                    const prevSel = sel ? sel.value : '';
+                    if (sel) sel.value = '';
+                    const allAccessWh = _resolveLoginWarehouse({ name: 'كاشير شامل', role: 'cashier', assignedWarehouse: '', lockWarehouseSwitching: true });
+                    const lockedWh = _resolveLoginWarehouse({ name: 'كاشير مقيد', role: 'cashier', assignedWarehouse: 'المخزن الرئيسي', lockWarehouseSwitching: true });
+                    if (sel) sel.value = prevSel;
+                    if (prev !== null) localStorage.setItem('bayan_terminal_warehouse', prev);
+                    return { ok: allAccessWh === 'فرع التجمع' && lockedWh === 'المخزن الرئيسي', allAccessWh, lockedWh };
+                });
+                recordResult('11. كاشير وصول شامل والمخزن التلقائي', whRes.ok, `كاشير شامل -> (${whRes.allAccessWh}) | كاشير مقيد -> (${whRes.lockedWh})`);
+            } catch (e11) {
+                recordResult('11. كاشير وصول شامل والمخزن التلقائي', false, 'فشل اختبار تحديد مخزن الكاشير', e11);
+            }
+
+            // 12. اختبار الحراسة التراكمية للمخزون (منع البيع فوق الرصيد المتاح)
+            try {
+                if (isWatchMode) await updateStatusBanner(page, 12, 15, 'اختبار 12: الحراسة التراكمية للمخزون...');
+                const guardRes = await page.evaluate(() => {
+                    const prod = (window.products || []).find(p => String(p.barcode) === '20261100');
+                    if (!prod || typeof completeAddToCart !== 'function') return { ok: false, reason: 'missing product or completeAddToCart' };
+                    const prevCart = Array.isArray(window.cart) ? window.cart.length : 0;
+                    const allowed = completeAddToCart(prod, null, null, 9999, null);
+                    const afterCart = Array.isArray(window.cart) ? window.cart.length : 0;
+                    return { ok: allowed === false && afterCart === prevCart, allowed, prevCart, afterCart };
+                });
+                recordResult('12. الحراسة التراكمية للمخزون', guardRes.ok, `محاولة بيع 9999 قطعة -> النتيجة (${guardRes.allowed === false ? 'مرفوضة فوراً' : 'سُمح بها'})`);
+            } catch (e12) {
+                recordResult('12. الحراسة التراكمية للمخزون', false, 'فشل اختبار حراسة المخزون', e12);
+            }
+
+            // 13. اختبار تفريغ صور الخلفيات والعملاء إلى مجلد product_images
+            try {
+                if (isWatchMode) await updateStatusBanner(page, 13, 15, 'اختبار 13: تفريغ صور الخلفيات والعملاء...');
+                const mediaRes = await page.evaluate(() => {
+                    if (!window.BayanSQLite || !window.BayanSQLite.nativeDb) return { ok: false, reason: 'no native sqlite' };
+                    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+                    window.BayanSQLite.put('wallpapers', { id: 99991, name: 'test_wp_e2e', data: tinyPng });
+                    window.BayanSQLite.put('accounts', { id: 99992, name: 'عميل صورة اختبار', type: 'client', balance: 0, image: tinyPng });
+                    const wpRow = window.BayanSQLite.nativeDb.prepare("SELECT raw_json FROM wallpapers WHERE id = 99991").get();
+                    const accRow = window.BayanSQLite.nativeDb.prepare("SELECT raw_json FROM accounts WHERE id = 99992").get();
+                    const wpOffloaded = !!(wpRow && wpRow.raw_json && wpRow.raw_json.includes('local_img:') && !wpRow.raw_json.includes('data:image'));
+                    const accOffloaded = !!(accRow && accRow.raw_json && accRow.raw_json.includes('local_img:') && !accRow.raw_json.includes('data:image'));
+                    return { ok: wpOffloaded && accOffloaded, wpOffloaded, accOffloaded };
+                });
+                recordResult('13. تفريغ صور الخلفيات والعملاء', mediaRes.ok, `خلفية مفرّغة (${mediaRes.wpOffloaded}) | صورة عميل مفرّغة (${mediaRes.accOffloaded})`);
+            } catch (e13) {
+                recordResult('13. تفريغ صور الخلفيات والعملاء', false, 'فشل اختبار تفريغ الصور', e13);
+            }
+
+            // 14. اختبار فهارس SQLite (v5.2.1) وترشيد الفهارس المكررة
+            try {
+                if (isWatchMode) await updateStatusBanner(page, 14, 15, 'اختبار 14: التحقق من فهارس SQLite v5.2.1...');
+                const idxRes = await page.evaluate(() => {
+                    if (!window.BayanSQLite || !window.BayanSQLite.nativeDb) return { ok: false, reason: 'no native sqlite' };
+                    const rows = window.BayanSQLite.nativeDb.prepare("SELECT name FROM sqlite_master WHERE type='index'").all();
+                    const names = new Set(rows.map(r => r.name));
+                    const required = ['idx_ti_productId_date', 'idx_ti_partner_date', 'idx_ti_active_prod_date', 'idx_ti_active_barcode_date'];
+                    const pruned = ['idx_tx_partner_date_time_id', 'idx_tx_type_date_desc'];
+                    const hasAllNew = required.every(n => names.has(n));
+                    const removedDupes = pruned.every(n => !names.has(n));
+                    return { ok: hasAllNew && removedDupes, hasAllNew, removedDupes, totalIndexes: names.size };
+                });
+                recordResult('14. فهارس SQLite المتقدمة (v5.2.1)', idxRes.ok, `الفهارس الجديدة مفعّلة (${idxRes.hasAllNew}) | المكررة محذوفة (${idxRes.removedDupes}) | الإجمالي (${idxRes.totalIndexes})`);
+            } catch (e14) {
+                recordResult('14. فهارس SQLite المتقدمة (v5.2.1)', false, 'فشل التحقق من فهارس SQLite', e14);
+            }
+
+            // 15. اختبار حماية جلسة المستخدم وتجميد صلاحيات الكاشير
+            try {
+                if (isWatchMode) await updateStatusBanner(page, 15, 15, 'اختبار 15: حماية جلسة المستخدم ومنع تزوير الصلاحيات...');
+                const secRes = await page.evaluate(() => {
+                    if (typeof _setAuthenticatedSessionUser !== 'function') return { ok: false, reason: 'missing session setter' };
+                    const prevUser = window.currentUser;
+                    _setAuthenticatedSessionUser({ id: 777, name: 'كاشير أمان', role: 'cashier', pin: '9999', warehouseName: 'المخزن الرئيسي' });
+                    const u = window.currentUser;
+                    const frozen = Object.isFrozen(u);
+                    const pinStripped = (u.pin === undefined);
+                    try { u.role = 'admin'; } catch (_) { }
+                    const roleProtected = (u.role === 'cashier' && u.isAdmin === false);
+                    if (prevUser) _setAuthenticatedSessionUser(prevUser);
+                    return { ok: frozen && pinStripped && roleProtected, frozen, pinStripped, roleProtected };
+                });
+                recordResult('15. حماية الجلسة وتجميد صلاحيات الكاشير', secRes.ok, `تجميد الكائن (${secRes.frozen}) | حذف الـ PIN (${secRes.pinStripped}) | منع التزوير (${secRes.roleProtected})`);
+            } catch (e15) {
+                recordResult('15. حماية الجلسة وتجميد صلاحيات الكاشير', false, 'فشل اختبار أمان الجلسة', e15);
+            }
+
             if (isWatchMode) {
-                await updateStatusBanner(page, 10, 10, '🎉 تم اجتياز كافة السيناريوهات (10/10) بنجاح!');
+                await updateStatusBanner(page, 15, 15, '🎉 تم اجتياز كافة السيناريوهات (15/15) بنجاح!');
                 await page.waitForTimeout(2500); // إتاحة الفرصة للمستخدم لمشاهدة النتيجة النهائية
             }
         } catch (err) {
