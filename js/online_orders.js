@@ -912,7 +912,7 @@
                 : `<span style="display:inline-flex; align-items:center; justify-content:center; padding:2px 12px; border-radius:999px; font-size:0.73rem; font-weight:800; letter-spacing:0.3px; color:#f1f5f9; background:rgba(100,116,139,0.85); border:1px solid rgba(203,213,225,0.65); font-family:system-ui,Cairo,sans-serif;" dir="ltr">Free Plan</span>`;
 
             return `
-                <div id="onlineOrdersMerchantProfileCard" ${isPro ? 'title="حساب Pro مفعّل بالكامل"' : 'onclick="BayanOnlineOrders.activateStoreVip()" title="اضغط للترقية إلى حساب Pro"'} style="display:flex; align-items:center; gap:10px; align-self:center; background:linear-gradient(135deg,#065f46 0%,#047857 55%,#059669 100%); color:#ffffff; padding:8px 14px; border-radius:14px; border:1.5px solid ${isPro ? 'rgba(96,165,250,0.75)' : 'rgba(167,243,208,0.4)'}; box-shadow:${isPro ? '0 4px 14px rgba(4,120,87,0.28), 0 0 10px rgba(59,130,246,0.28)' : '0 4px 12px rgba(4,120,87,0.2)'}; min-width:185px; flex-shrink:0; ${isPro ? '' : 'cursor:pointer;'}">
+                <div id="onlineOrdersMerchantProfileCard" onclick="BayanOnlineOrders.openPlansPricingModal()" title="${isPro ? 'حساب Pro مفعّل بالكامل — اضغط لعرض تفاصيل الباقات والأسعار' : 'اضغط لعرض باقات وأسعار المتجر الإلكتروني والترقية إلى Pro'}" style="display:flex; align-items:center; gap:10px; align-self:center; background:linear-gradient(135deg,#065f46 0%,#047857 55%,#059669 100%); color:#ffffff; padding:8px 14px; border-radius:14px; border:1.5px solid ${isPro ? 'rgba(96,165,250,0.75)' : 'rgba(167,243,208,0.4)'}; box-shadow:${isPro ? '0 4px 14px rgba(4,120,87,0.28), 0 0 10px rgba(59,130,246,0.28)' : '0 4px 12px rgba(4,120,87,0.2)'}; min-width:185px; flex-shrink:0; cursor:pointer; transition:transform .15s ease;">
                     <div style="display:flex; flex-direction:column; align-items:flex-end; gap:2px; flex:1; min-width:0;">
                         <div style="font-size:0.9rem; font-weight:900; color:#ffffff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:150px;">${this._esc(shopName)}</div>
                         <div style="font-size:0.7rem; color:#d1fae5; font-family:monospace; direction:ltr; opacity:0.9;">${this._esc(shopId)}</div>
@@ -925,6 +925,104 @@
                     </div>
                 </div>
             `;
+        },
+
+        // 💎 نافذة مقارنة وأسعار باقات المتجر الإلكتروني (PRO vs Free Plan)
+        openPlansPricingModal() {
+            const existing = document.getElementById('bayanOnlinePlansPricingModal');
+            if (existing) existing.remove();
+
+            const usageStats = this.getUsageStats();
+            const isPro = Boolean(usageStats && usageStats.isVip);
+
+            const overlay = document.createElement('div');
+            overlay.id = 'bayanOnlinePlansPricingModal';
+            overlay.style.cssText = 'position:fixed; inset:0; z-index:100050; background:rgba(15,23,42,0.68); display:flex; align-items:center; justify-content:center; padding:18px; direction:rtl; font-family:Cairo,Tahoma,sans-serif;';
+            overlay.addEventListener('click', (e) => {
+                if (e.target === overlay) overlay.remove();
+            });
+
+            const onEsc = (e) => {
+                if (e.key === 'Escape') {
+                    overlay.remove();
+                    document.removeEventListener('keydown', onEsc);
+                }
+            };
+            document.addEventListener('keydown', onEsc);
+
+            const sharedFeatures = `
+                <li style="display:flex; align-items:flex-start; gap:8px;"><span>✅</span><span><strong>ويب سايت بَيَان الإلكتروني</strong> كامل باسم وشعار محلك.</span></li>
+                <li style="display:flex; align-items:flex-start; gap:8px;"><span>✅</span><span><strong>لوحة تحكم كاملة</strong> لإدارة الأصناف والصور والعروض والبنرات.</span></li>
+                <li style="display:flex; align-items:flex-start; gap:8px;"><span>✅</span><span><strong>ربط تلقائي لحظي</strong> بقسم طلبات الأونلاين ومخزون الكاشير.</span></li>
+                <li style="display:flex; align-items:flex-start; gap:8px;"><span>✅</span><span><strong>كوبونات خصم</strong> وتحويل الطلب لفاتورة POS بضغطة زر.</span></li>
+            `;
+
+            overlay.innerHTML = `
+                <div style="background:#ffffff; width:100%; max-width:860px; border-radius:20px; overflow:hidden; box-shadow:0 24px 60px rgba(15,23,42,0.45); border:1.5px solid #cbd5e1; animation:fadeIn .18s ease;">
+                    <!-- رأس النافذة -->
+                    <div style="background:linear-gradient(135deg,#064e3b 0%,#047857 55%,#059669 100%); color:#ffffff; padding:18px 22px; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <span style="width:40px; height:40px; border-radius:12px; background:rgba(255,255,255,0.16); display:inline-flex; align-items:center; justify-content:center; font-size:1.35rem;">💎</span>
+                            <div>
+                                <h2 style="margin:0; font-size:1.12rem; font-weight:900; color:#ffffff; line-height:1.4;">أسعار ويب سايت بَيَان + لوحة التحكم + الربط بقسم طلبات الأونلاين</h2>
+                                <div style="font-size:0.78rem; color:#d1fae5; font-weight:700; margin-top:2px;">نفس كافة المميزات كاملة بدون أي نقص — اختر التجربة المجانية أو الشراء الدائم</div>
+                            </div>
+                        </div>
+                        <button type="button" onclick="document.getElementById('bayanOnlinePlansPricingModal')?.remove()" style="width:34px; height:34px; border-radius:10px; border:1px solid rgba(255,255,255,0.3); background:rgba(255,255,255,0.12); color:#ffffff; font-size:1.1rem; font-weight:900; cursor:pointer; flex-shrink:0;">✕</button>
+                    </div>
+
+                    <!-- جسم النافذة المقسم لجزئين بفاصل أنيق -->
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(310px, 1fr)); background:#f8fafc;">
+                        <!-- الجزء الأيمن: باقة PRO الدائمة -->
+                        <div style="padding:24px 22px; background:#ffffff; border-left:2px dashed #cbd5e1; display:flex; flex-direction:column; gap:14px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                <span style="display:inline-flex; align-items:center; gap:6px; padding:4px 14px; border-radius:999px; font-size:0.86rem; font-weight:900; color:#ffffff; background:linear-gradient(135deg,#2563eb,#1d4ed8); box-shadow:0 3px 10px rgba(37,99,235,0.35);">👑 باقة PRO</span>
+                                <span style="font-size:0.74rem; font-weight:900; color:#047857; background:#ecfdf5; border:1px solid #a7f3d0; padding:3px 10px; border-radius:999px;">شراء دائم مدى الحياة ⭐</span>
+                            </div>
+
+                            <div style="background:linear-gradient(135deg,#eff6ff,#dbeafe); border:1.5px solid #93c5fd; border-radius:14px; padding:14px 16px; text-align:center;">
+                                <div style="font-size:2rem; font-weight:900; color:#1e3a8a; line-height:1.15;">1,500 <span style="font-size:1rem; font-weight:800;">ج.م</span></div>
+                                <div style="font-size:0.84rem; font-weight:900; color:#1d4ed8; margin-top:4px;">شراء دائم لمرة واحدة (بدون اشتراك شهري)</div>
+                                <div style="font-size:0.78rem; font-weight:800; color:#475569; margin-top:4px;">+ سعر الدومين الخاص على العميل</div>
+                            </div>
+
+                            <ul style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:9px; color:#1e293b; font-size:0.84rem; font-weight:700; line-height:1.65; flex:1;">
+                                ${sharedFeatures}
+                                <li style="display:flex; align-items:flex-start; gap:8px;"><span>🚀</span><span><strong>طلبات غير محدودة ومدى الحياة</strong> بدون توقف أو حدود زمنية.</span></li>
+                            </ul>
+
+                            ${isPro
+                                ? `<div style="text-align:center; background:#ecfdf5; color:#047857; border:1.5px solid #34d399; border-radius:12px; padding:11px; font-weight:900; font-size:0.9rem;">✅ باقتك الحالية مفعّلة بالكامل (PRO)</div>`
+                                : `<button type="button" onclick="document.getElementById('bayanOnlinePlansPricingModal')?.remove(); BayanOnlineOrders.activateStoreVip();" style="width:100%; background:linear-gradient(135deg,#2563eb,#1d4ed8); color:#ffffff; border:none; border-radius:12px; padding:12px 16px; font-weight:900; font-size:0.92rem; cursor:pointer; font-family:Cairo,sans-serif; box-shadow:0 6px 16px rgba(37,99,235,0.3);">🔑 تفعيل باقة PRO الآن (إدخال الكود)</button>`}
+                        </div>
+
+                        <!-- الجزء الأيسر: باقة Free Plan التجريبية -->
+                        <div style="padding:24px 22px; background:#f8fafc; display:flex; flex-direction:column; gap:14px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                <span style="display:inline-flex; align-items:center; gap:6px; padding:4px 14px; border-radius:999px; font-size:0.84rem; font-weight:900; color:#f8fafc; background:#475569;" dir="ltr">Free Plan</span>
+                                <span style="font-size:0.74rem; font-weight:900; color:#92400e; background:#fef3c7; border:1px solid #fcd34d; padding:3px 10px; border-radius:999px;">تجربة مجانية كاملة 🎁</span>
+                            </div>
+
+                            <div style="background:#ffffff; border:1.5px solid #cbd5e1; border-radius:14px; padding:14px 16px; text-align:center;">
+                                <div style="font-size:1.9rem; font-weight:900; color:#0f172a; line-height:1.15;">مجاناً <span style="font-size:1rem; font-weight:800; color:#059669;">(بدون أي تكلفة)</span></div>
+                                <div style="font-size:0.88rem; font-weight:900; color:#b45309; margin-top:5px;">⏳ لمدة 7 أيام أو 10 طلبات</div>
+                                <div style="font-size:0.78rem; font-weight:700; color:#64748b; margin-top:3px;">جرّب المنظومة كاملة قبل الشراء الدائم</div>
+                            </div>
+
+                            <ul style="list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:9px; color:#334155; font-size:0.84rem; font-weight:700; line-height:1.65; flex:1;">
+                                ${sharedFeatures}
+                                <li style="display:flex; align-items:flex-start; gap:8px;"><span>🎁</span><span><strong>نفس كافة المميزات بالكامل</strong> دون أي نقص طوال الفترة التجريبية.</span></li>
+                            </ul>
+
+                            <div style="text-align:center; background:#ffffff; color:#475569; border:1.5px solid #cbd5e1; border-radius:12px; padding:11px; font-weight:800; font-size:0.84rem;">
+                                ${isPro ? '🎁 انتقلت بنجاح للنسخة الدائمة PRO' : `⏳ متبقي في التجربة: ${usageStats.daysLeft} يوم | ${usageStats.ordersLeft} طلب`}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            document.body.appendChild(overlay);
         },
 
         refreshProfileBadge() {
@@ -990,8 +1088,8 @@
                                 <span id="onlineOrdersStatusPill"></span>
                                 <span style="background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; padding:4px 11px; border-radius:9px; font-size:0.78rem; font-weight:900; font-family:monospace;">🏷️ ${shopId}</span>
                                 ${usageStats.isVip
-                    ? '<span style="background:linear-gradient(135deg,#dcfce7,#bbf7d0); color:#166534; border:1px solid #86efac; padding:4px 12px; border-radius:999px; font-size:0.76rem; font-weight:900;">👑 باقة Pro مفعّلة</span>'
-                    : `<button type="button" onclick="BayanOnlineOrders.activateStoreVip()" style="background:linear-gradient(135deg,#fef3c7,#fde68a); color:#92400e; border:1px solid #f59e0b; padding:4px 12px; border-radius:999px; font-size:0.76rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif; box-shadow:0 2px 6px rgba(245,158,11,0.2);" title="اضغط لإدخال كود التفعيل الدائم">${trialPillText}</button>`}
+                    ? '<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#dcfce7,#bbf7d0); color:#166534; border:1px solid #86efac; padding:4px 12px; border-radius:999px; font-size:0.76rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif;" title="اضغط لعرض تفاصيل الباقات والأسعار">👑 باقة Pro مفعّلة</button>'
+                    : `<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#fef3c7,#fde68a); color:#92400e; border:1px solid #f59e0b; padding:4px 12px; border-radius:999px; font-size:0.76rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif; box-shadow:0 2px 6px rgba(245,158,11,0.2);" title="اضغط لعرض أسعار الباقات والتفعيل">${trialPillText}</button>`}
                             </div>
 
                             <!-- الصف 2: شريط الرابط والوصول السريع -->
