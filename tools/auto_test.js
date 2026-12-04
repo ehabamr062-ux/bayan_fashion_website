@@ -875,14 +875,16 @@ async function runAutoTest() {
             try {
                 if (isWatchMode) await updateStatusBanner(page, 12, 15, 'اختبار 12: الحراسة التراكمية للمخزون...');
                 const guardRes = await page.evaluate(() => {
-                    const prod = (window.products || []).find(p => String(p.barcode) === '20261100');
+                    const prodList = (typeof products !== 'undefined' && Array.isArray(products)) ? products : (window.products || []);
+                    const prod = prodList.find(p => String(p.barcode) === '20261100');
                     if (!prod || typeof completeAddToCart !== 'function') return { ok: false, reason: 'missing product or completeAddToCart' };
-                    const prevCart = Array.isArray(window.cart) ? window.cart.length : 0;
+                    const cartList = (typeof cart !== 'undefined' && Array.isArray(cart)) ? cart : (window.cart || []);
+                    const prevCart = cartList.length;
                     const allowed = completeAddToCart(prod, null, null, 9999, null);
-                    const afterCart = Array.isArray(window.cart) ? window.cart.length : 0;
+                    const afterCart = cartList.length;
                     return { ok: allowed === false && afterCart === prevCart, allowed, prevCart, afterCart };
                 });
-                recordResult('12. الحراسة التراكمية للمخزون', guardRes.ok, `محاولة بيع 9999 قطعة -> النتيجة (${guardRes.allowed === false ? 'مرفوضة فوراً' : 'سُمح بها'})`);
+                recordResult('12. الحراسة التراكمية للمخزون', guardRes.ok, guardRes.reason ? `تعذر التنفيذ (${guardRes.reason})` : `محاولة بيع 9999 قطعة -> النتيجة (${guardRes.allowed === false ? 'مرفوضة فوراً' : 'سُمح بها'})`);
             } catch (e12) {
                 recordResult('12. الحراسة التراكمية للمخزون', false, 'فشل اختبار حراسة المخزون', e12);
             }

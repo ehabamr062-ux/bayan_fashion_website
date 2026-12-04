@@ -1133,7 +1133,6 @@
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_invoiceId ON transactions(invoiceId);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_date_type_status ON transactions(dateISO, type, status);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_type_status_date ON transactions(type, status, dateISO);");
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_date_time_id ON transactions(partner, dateISO, time, id);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_wh_date_status_type ON transactions(warehouse, dateISO, status, type);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_orig_inv ON transactions(originalInvoiceId);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_isHead_date_type ON transactions(isInvoiceHead, dateISO, type);");
@@ -1142,8 +1141,6 @@
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_method ON transactions(method);");
                 // ⚡ فهرس جزئي لرؤوس الفواتير لإزالة SCAN transactions و TEMP B-TREE في الأرشيف الكامل
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_inv_head_date ON transactions(dateISO DESC, id DESC) WHERE isInvoiceHead = 1;");
-                // ⚡ فهرس مركب للنوع والتاريخ (التحويلات والتقارير)
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_type_date_desc ON transactions(type, dateISO DESC);");
                 // ⚡ فهرس مركب لكشف الحساب لرؤوس الفواتير
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_head_date ON transactions(partner, isInvoiceHead, dateISO DESC);");
                 // ⚡ فهرس الترتيب التنازلي لتحليل المبيعات بدون TEMP B-TREE
