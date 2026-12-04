@@ -1722,6 +1722,27 @@
                 const notesInp = document.getElementById('salesNotes');
                 if (notesInp) notesInp.value = `طلب أونلاين #${order.id} | ${order.city || ''} - ${order.address || ''} | ${order.phone1 || ''}${bdNotes.isPrepaid ? ` | شحن مدفوع مقدماً (-${bdNotes.prepaidShip.toFixed(0)} ج.م) والمطلوب عند الاستلام ${pv.verifiedCodDue.toFixed(0)} ج.م` : ''}${pv.hasMismatch ? ' | [تم التحقق بأسعار POS الرسمية]' : ''}`;
 
+                // 🎯 ربط خصم الكوبون المعتمد ومصاريف الشحن غير المدفوعة مقدماً تلقائياً في شاشة البيع
+                const discInputEl = document.getElementById('discountInput');
+                const discTypeEl = document.getElementById('discountType');
+                const discReasonEl = document.getElementById('discountReason');
+                const verifiedDisc = Math.max(0, parseFloat(pv.verifiedDiscount) || 0);
+                if (discTypeEl) discTypeEl.value = 'val';
+                if (discInputEl) discInputEl.value = verifiedDisc > 0 ? Number(verifiedDisc.toFixed(2)) : 0;
+                if (discReasonEl) discReasonEl.value = verifiedDisc > 0
+                    ? (order.couponCode ? `كوبون أونلاين (${order.couponCode})` : 'خصم طلب أونلاين')
+                    : '';
+
+                const taxInputEl = document.getElementById('taxInput');
+                const taxTypeEl = document.getElementById('taxType');
+                const taxReasonEl = document.getElementById('taxReason');
+                const effectiveShipping = bdNotes.isPrepaid
+                    ? Math.max(0, (parseFloat(pv.shippingFee) || 0) - (parseFloat(bdNotes.prepaidShip) || 0))
+                    : Math.max(0, parseFloat(pv.shippingFee) || 0);
+                if (taxTypeEl) taxTypeEl.value = 'val';
+                if (taxInputEl) taxInputEl.value = effectiveShipping > 0 ? Number(effectiveShipping.toFixed(2)) : 0;
+                if (taxReasonEl) taxReasonEl.value = effectiveShipping > 0 ? 'مصاريف شحن أونلاين' : '';
+
                 window._pendingOnlineOrderForPos = { firestoreId: order.firestoreId || order.id, id: order.id, pricingMismatch: pv.hasMismatch ? pv : null };
                 if (typeof renderCart === 'function') renderCart();
                 if (typeof updateTotal === 'function') updateTotal();
