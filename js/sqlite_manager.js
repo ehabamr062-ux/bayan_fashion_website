@@ -1754,6 +1754,15 @@
             if (res.image && typeof res.image === 'string') {
                 res.image = this._resolveProductImage(res.image);
             }
+            if (res.data && typeof res.data === 'string' && res.data.startsWith('local_img:')) {
+                res.data = this._resolveProductImage(res.data);
+            }
+            if (res.url && typeof res.url === 'string' && res.url.startsWith('local_img:')) {
+                res.url = this._resolveProductImage(res.url);
+            }
+            if (res.src && typeof res.src === 'string' && res.src.startsWith('local_img:')) {
+                res.src = this._resolveProductImage(res.src);
+            }
             if (Array.isArray(res.images)) {
                 res.images = res.images.map(img => (typeof img === 'string' ? this._resolveProductImage(img) : img));
             }
@@ -1835,6 +1844,26 @@
             if (typeof value !== 'string' || !value) return value;
             if (counter && value.startsWith('data:image')) counter.migrated++;
             return this._saveProductImage(productId, value, suffix);
+        }
+
+        /**
+         * 📸 تفريغ صور الحسابات والخلفيات (accounts / wallpapers) إلى مجلد الصور المستقل بدلاً من Base64 داخل القاعدة
+         */
+        _offloadGenericMedia(item, prefix = 'media', mutateInMemory = false) {
+            if (!item || typeof item !== 'object') return item;
+            const copy = { ...item };
+            const itemKey = `${prefix}_${item.id || item.name || Date.now()}`;
+            for (const field of ['image', 'data', 'url', 'src']) {
+                const val = copy[field];
+                if (typeof val === 'string' && (val.startsWith('data:image') || val.startsWith('file://'))) {
+                    const ref = this._saveProductImage(itemKey, val, field === 'image' ? '' : field);
+                    if (ref) {
+                        copy[field] = ref;
+                        if (mutateInMemory) item[field] = this._resolveProductImage(ref);
+                    }
+                }
+            }
+            return copy;
         }
 
         _offloadAllProductMedia(item, mutateInMemory = false, options = null) {
@@ -2542,7 +2571,8 @@
                     ]));
                     stmt.free();
                 } else if (tableName === 'accounts') {
-                    const rawJson = this._extractExtraFields(item, ['id', 'name', 'code', 'type', 'mobile', 'debit', 'credit', 'balance', 'address']);
+                    const accToStore = this._offloadGenericMedia(item, 'acc', true);
+                    const rawJson = this._extractExtraFields(accToStore, ['id', 'name', 'code', 'type', 'mobile', 'debit', 'credit', 'balance', 'address']);
                     const stmt = this.db.prepare(`INSERT OR REPLACE INTO accounts (id, name, code, type, mobile, debit, credit, balance, address, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
                     stmt.run(this._safeBind([item.id, item.name || '', item.code || '', item.type || '', item.mobile || '', parseFloat(item.debit) || 0, parseFloat(item.credit) || 0, parseFloat(item.balance) || 0, item.address || '', rawJson]));
                     stmt.free();
@@ -2589,6 +2619,12 @@
                         item.status || 'pending',
                         rawJson
                     ]));
+                    stmt.free();
+                } else if (tableName === 'wallpapers') {
+                    const wpToStore = this._offloadGenericMedia(item, 'wp', true);
+                    const rawJson = JSON.stringify(wpToStore);
+                    const stmt = this.db.prepare(`INSERT OR REPLACE INTO wallpapers (id, name, raw_json) VALUES (?, ?, ?);`);
+                    stmt.run(this._safeBind([item.id || null, item.name || '', rawJson]));
                     stmt.free();
                 } else {
                     const rawJson = JSON.stringify(item);
@@ -2842,7 +2878,8 @@
                             mainStmt = this.db.prepare(`INSERT OR REPLACE INTO accounts (id, name, code, type, mobile, debit, credit, balance, address, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);
                             for (const item of items) {
                                 if (!item) continue;
-                                const rawJson = this._extractExtraFields(item, ['id', 'name', 'code', 'type', 'mobile', 'debit', 'credit', 'balance', 'address']);
+                                const accToStore = this._offloadGenericMedia(item, 'acc', false);
+                                const rawJson = this._extractExtraFields(accToStore, ['id', 'name', 'code', 'type', 'mobile', 'debit', 'credit', 'balance', 'address']);
                                 mainStmt.run(this._safeBind([item.id, item.name || '', item.code || '', item.type || '', item.mobile || '', parseFloat(item.debit) || 0, parseFloat(item.credit) || 0, parseFloat(item.balance) || 0, item.address || '', rawJson]));
                             }
                         } else if (tableName === 'users') {
