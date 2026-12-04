@@ -2,6 +2,8 @@
     display: none !important;
     pointer-events: none !important;
     visibility: hidden !important;
+    content-visibility: hidden !important;
+    contain: layout style paint;
 }
 
 /* 🛡️ عزل تام لطبقات المودال المحجوبة ومنع اعتراض مؤشر الماوس */
@@ -2430,12 +2432,19 @@ body.dark-mode .moon-icon {
 /* ========================================== */
 
 /* --- تحسينات الأداء والسرعة (Performance & Speed Optimizations) --- */
-.section-view.hidden {
+.section-view.hidden,
+.modal.hidden,
+.modal-overlay.hidden,
+.settings-tab-pane.hidden,
+.tab-pane.hidden {
     content-visibility: hidden;
+    contain: layout style paint;
+    will-change: auto !important;
 }
 
 .section-view:not(.hidden) {
     content-visibility: auto;
+    contain: layout style;
     contain-intrinsic-size: 1px 1000px;
 }
 
