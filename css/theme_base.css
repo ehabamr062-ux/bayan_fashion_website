@@ -3363,8 +3363,7 @@ body.is-logged-out .main-container {
     align-items: center;
     gap: 8px;
     background: linear-gradient(135deg, #064e3b 0%, #065f46 50%, #047857 100%);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    /* backdrop-filter disabled for high GPU/CPU performance (opaque gradient background) */
     padding: 5px 10px;
     border-radius: 40px;
     border: 1.2px solid rgba(52, 211, 153, 0.4);
