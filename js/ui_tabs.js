@@ -2164,16 +2164,19 @@ function actuallyCloseTab(tabId) {
                 }
             }
         }
-        if (openTabs.length <= 1) {
-            if (typeof window.bayanTriggerMemoryPurge === 'function') {
-                window.bayanTriggerMemoryPurge();
+        if (window._bayanTabCloseGcTimer) clearTimeout(window._bayanTabCloseGcTimer);
+        window._bayanTabCloseGcTimer = setTimeout(() => {
+            if (openTabs.length <= 1) {
+                if (typeof window.bayanTriggerMemoryPurge === 'function') {
+                    window.bayanTriggerMemoryPurge();
+                }
+            } else {
+                const runGC = window.gc || (typeof global !== 'undefined' && global && global.gc);
+                if (typeof runGC === 'function') {
+                    try { runGC(); } catch (_) { }
+                }
             }
-        } else {
-            const runGC = window.gc || (typeof global !== 'undefined' && global && global.gc);
-            if (typeof runGC === 'function') {
-                try { runGC(); } catch (_) { }
-            }
-        }
+        }, 500);
     }
 }
 window.closeTab = closeTab;
