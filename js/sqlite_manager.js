@@ -1322,7 +1322,12 @@
                 CREATE INDEX IF NOT EXISTS idx_ti_barcode_size_color_date ON transaction_items(barcode, size, color, dateISO);
             `);
             try { this.db.run("ALTER TABLE transaction_items ADD COLUMN status TEXT DEFAULT '';"); } catch (_) { }
+            try { this.db.run("ALTER TABLE transaction_items ADD COLUMN productId TEXT DEFAULT '';"); } catch (_) { }
             try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_status_date ON transaction_items(status, dateISO);"); } catch (_) { }
+            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_productId_date ON transaction_items(productId, dateISO DESC);"); } catch (_) { }
+            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_partner_date ON transaction_items(partner, dateISO DESC);"); } catch (_) { }
+            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_prod_date ON transaction_items(productName, dateISO DESC) WHERE status != 'void';"); } catch (_) { }
+            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_barcode_date ON transaction_items(barcode, dateISO DESC) WHERE status != 'void';"); } catch (_) { }
 
             // 3. جدول الحسابات (العملاء والموردين)
             this.db.run(`
@@ -1565,6 +1570,45 @@
                 }
             } catch (idxTune520Err) {
                 console.warn("[SQLite] Index tuning v5.2.0 notice:", idxTune520Err.message);
+            }
+
+            // ⚡ ترقية وضبط الفهارس لمرة واحدة (v5.2.1):
+            // - ترشيد فهرسين مكررين على transactions لتسريع حفظ الفواتير
+            // - تفعيل فهارس حركة الصنف المستبعدة للملغي (WHERE status != 'void') + productId + مسحوبات العملاء
+            try {
+                let idxTuned521 = false;
+                if (this.isNative && this.nativeDb) {
+                    const rt521 = this.nativeDb.prepare("SELECT value FROM settings WHERE id = 'indexes_tuned_v521_done'").get();
+                    if (rt521 && String(rt521.value) === '1') idxTuned521 = true;
+                } else {
+                    const resT521 = this.db.exec("SELECT value FROM settings WHERE id = 'indexes_tuned_v521_done'");
+                    if (resT521 && resT521[0] && resT521[0].values && resT521[0].values.length > 0 && String(resT521[0].values[0][0]) === '1') {
+                        idxTuned521 = true;
+                    }
+                }
+                if (!idxTuned521) {
+                    this.runInTransaction(() => {
+                        try { this.db.run("DROP INDEX IF EXISTS idx_tx_partner_date_time_id;"); } catch (_) { }
+                        try { this.db.run("DROP INDEX IF EXISTS idx_tx_type_date_desc;"); } catch (_) { }
+                        try { this.db.run("ALTER TABLE transaction_items ADD COLUMN productId TEXT DEFAULT '';"); } catch (_) { }
+                        try {
+                            this.db.run(`
+                                UPDATE transaction_items
+                                SET productId = COALESCE(NULLIF(productId, ''), CAST(json_extract(raw_json, '$.productId') AS TEXT), '')
+                                WHERE (productId IS NULL OR productId = '') AND raw_json IS NOT NULL AND raw_json != '' AND raw_json != '{}';
+                            `);
+                        } catch (_) { }
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_productId_date ON transaction_items(productId, dateISO DESC);");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_partner_date ON transaction_items(partner, dateISO DESC);");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_prod_date ON transaction_items(productName, dateISO DESC) WHERE status != 'void';");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_barcode_date ON transaction_items(barcode, dateISO DESC) WHERE status != 'void';");
+                        this.db.run("INSERT OR REPLACE INTO settings (id, value) VALUES ('indexes_tuned_v521_done', '1');");
+                    });
+                    try { this.db.run("ANALYZE;"); } catch (_) { }
+                    try { this.db.run("PRAGMA optimize;"); } catch (_) { }
+                }
+            } catch (idxTune521Err) {
+                console.warn("[SQLite] Index tuning v5.2.1 notice:", idxTune521Err.message);
             }
 
             // ⚡ هجرة سريعة لمرة واحدة لتعبئة originalInvoiceId الصريح لأي مرتجع قديم (لتفعيل فهرس idx_tx_orig_inv بنسبة 100%)
