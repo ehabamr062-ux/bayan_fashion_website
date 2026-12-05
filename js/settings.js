@@ -329,9 +329,21 @@ function applyBusinessTypeUI() {
     const currentBType = (rawBType === 'grocery' || rawBType === 'supermarket') ? 'grocery' : 'clothing';
 
     const variantsCheck = document.getElementById('enableVariantsMatrix');
-    const enableVariants = (settings.enableVariantsMatrix !== undefined)
-        ? !!settings.enableVariantsMatrix
-        : (variantsCheck ? variantsCheck.checked : (currentBType !== 'grocery'));
+    const isLockedGrocery = (currentBType === 'grocery' && settings.businessTypeLocked === true);
+    const enableVariants = isLockedGrocery
+        ? false
+        : ((settings.enableVariantsMatrix !== undefined)
+            ? !!settings.enableVariantsMatrix
+            : (variantsCheck ? variantsCheck.checked : (currentBType !== 'grocery')));
+    if (variantsCheck) {
+        if (isLockedGrocery) {
+            variantsCheck.checked = false;
+            variantsCheck.disabled = true;
+            variantsCheck.title = 'المقاسات والألوان معطّلة تلقائياً لنظام البقالة والسوبر ماركت';
+        } else {
+            variantsCheck.disabled = false;
+        }
+    }
     const sectionsMap = settings.visibleDashboardSections || null;
 
     // 1. تفعيل أو تعطيل مصفوفة المقاسات والألوان وفقاً للإعدادات

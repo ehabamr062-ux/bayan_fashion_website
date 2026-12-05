@@ -641,11 +641,11 @@
             }
             // ✅ اللون أولاً بحجم ملموم ومضبوط وحبر أسود تقيل
             if (cols.color && allColors.length > 0) {
-                thHtml += `<th style="padding: 10px 6px; text-align: center; width: 90px; max-width: 100px; color: #000000; background: #dbeafe; font-weight: 900; font-size: 0.95rem; border-left: 1.5px solid #93c5fd; border-right: 1.5px solid #93c5fd;">اللون</th>`;
+                thHtml += `<th class="col-variant-color" style="padding: 10px 6px; text-align: center; width: 90px; max-width: 100px; color: #000000; background: #dbeafe; font-weight: 900; font-size: 0.95rem; border-left: 1.5px solid #93c5fd; border-right: 1.5px solid #93c5fd;">اللون</th>`;
             }
             // ✅ المقاس ثانياً بعد اللون
             if (cols.size && allSizes.length > 0) {
-                thHtml += `<th style="padding: 10px 6px; text-align: center; width: 90px; max-width: 100px; color: #000000; background: #d1fae5; font-weight: 900; font-size: 0.95rem; border-left: 1.5px solid #6ee7b7; border-right: 1.5px solid #6ee7b7;">المقاس</th>`;
+                thHtml += `<th class="col-variant-size" style="padding: 10px 6px; text-align: center; width: 90px; max-width: 100px; color: #000000; background: #d1fae5; font-weight: 900; font-size: 0.95rem; border-left: 1.5px solid #6ee7b7; border-right: 1.5px solid #6ee7b7;">المقاس</th>`;
             }
 
             if (cols.whStock) {
@@ -760,13 +760,13 @@
                     }
                     // ✅ اللون أولاً بحجم ملموم ومضبوط وحبر أسود تقيل
                     if (cols.color && allColors.length > 0) {
-                        rowTds += `<td style="padding: 8px 6px; text-align: center; width: 90px; max-width: 100px;">
+                        rowTds += `<td class="col-variant-color" style="padding: 8px 6px; text-align: center; width: 90px; max-width: 100px;">
                             <span style="background: #eff6ff; border: 2px solid #2563eb; color: #000000; font-weight: 900; font-size: 0.95rem; padding: 3px 10px; border-radius: 8px; display: inline-block; max-width: 85px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${v.color || 'موحد'}">${v.color || 'موحد'}</span>
                         </td>`;
                     }
                     // ✅ المقاس ثانياً بعد اللون وحبر أسود تقيل
                     if (cols.size && allSizes.length > 0) {
-                        rowTds += `<td style="padding: 8px 6px; text-align: center; width: 90px; max-width: 100px;">
+                        rowTds += `<td class="col-variant-size" style="padding: 8px 6px; text-align: center; width: 90px; max-width: 100px;">
                             <span style="background: #ecfdf5; border: 2px solid #059669; color: #000000; font-weight: 900; font-size: 0.95rem; padding: 3px 10px; border-radius: 8px; display: inline-block; max-width: 85px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${v.size || 'قياسي'}">${v.size || 'قياسي'}</span>
                         </td>`;
                     }
@@ -1290,8 +1290,8 @@
                             ${typeLabel}
                         </span>
                     </td>
-                    <td style="padding: 10px 10px; text-align: center; font-weight: 900; color: #000000; font-size: 0.95rem;">${sSize}</td>
-                    <td style="padding: 10px 10px; text-align: center; font-weight: 900; color: #000000; font-size: 0.95rem;">${sColor}</td>
+                    <td class="col-variant-size" style="padding: 10px 10px; text-align: center; font-weight: 900; color: #000000; font-size: 0.95rem;">${sSize}</td>
+                    <td class="col-variant-color" style="padding: 10px 10px; text-align: center; font-weight: 900; color: #000000; font-size: 0.95rem;">${sColor}</td>
                     <td style="padding: 10px 10px; text-align: center; font-weight: 900; color: #000000; font-size: 1rem;">${qty}</td>
                     <td style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.88rem;">${tx.unit || p.unit || 'قطعة'}</td>
                     <td style="padding: 10px 10px; text-align: center; font-weight: 900; font-family: monospace; color: #000000; font-size: 0.95rem;">${displayPrice}</td>
@@ -1317,8 +1317,8 @@
                                 <th style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.92rem;">م</th>
                                 <th style="padding: 10px 12px; text-align: right; color: #000000; font-weight: 900; font-size: 0.92rem;">التاريخ</th>
                                 <th style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.92rem;">الحركة</th>
-                                <th style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.92rem;">المقاس</th>
-                                <th style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.92rem;">اللون</th>
+                                <th class="col-variant-size" style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.92rem;">المقاس</th>
+                                <th class="col-variant-color" style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.92rem;">اللون</th>
                                 <th style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.92rem;">الكمية</th>
                                 <th style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.92rem;">الوحدة</th>
                                 <th style="padding: 10px 10px; text-align: center; color: #000000; font-weight: 900; font-size: 0.92rem;">السعر</th>

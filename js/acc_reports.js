@@ -6330,12 +6330,12 @@
                 const unitName = item.selectedUnit ? (typeof item.selectedUnit === 'object' ? item.selectedUnit.unitName : item.selectedUnit) : (item.unit || 'قطعة');
                 const diffLabel = diff < 0 ? `عجز (${Math.abs(diff)})` : (diff > 0 ? `زيادة (+${diff})` : 'مطابق (0)');
 
+                const _showAdjRepVars = !(typeof document !== 'undefined' && document.body && document.body.classList.contains('bayan-variants-disabled'));
                 return `
                     <tr>
                         <td style="padding: 6px 8px; border: 1px solid #000;">${idx + 1}</td>
                         <td style="text-align:right; padding: 6px 10px; border: 1px solid #000; font-weight:bold;">${item.name}</td>
-                        <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#047857;">${sSize}</td>
-                        <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#1d4ed8;">${sColor}</td>
+                        ${_showAdjRepVars ? `<td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#047857;">${sSize}</td><td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#1d4ed8;">${sColor}</td>` : ''}
                         <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; background:#f8fafc;">${book}</td>
                         <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; background:#eff6ff;">${counted} ${unitName}</td>
                         <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:${diff < 0 ? '#dc2626' : (diff > 0 ? '#16a34a' : '#000')};">${diffLabel}</td>
@@ -6345,6 +6345,8 @@
                     </tr>
                 `;
             }).join('');
+
+            const _showAdjRepVars = !(typeof document !== 'undefined' && document.body && document.body.classList.contains('bayan-variants-disabled'));
 
             const dtObj = typeof getTransactionDateTime === 'function' ? getTransactionDateTime('adjDate', 'adjTime') : { full: new Date().toLocaleString('ar-EG') };
 
@@ -6373,8 +6375,7 @@
                             <tr style="background:#f0f0f0;">
                                 <th style="padding: 8px; border: 1px solid #000;">م</th>
                                 <th style="padding: 8px; border: 1px solid #000; text-align:right;">الصنف</th>
-                                <th style="padding: 8px; border: 1px solid #000;">المقاس</th>
-                                <th style="padding: 8px; border: 1px solid #000;">اللون</th>
+                                ${_showAdjRepVars ? `<th style="padding: 8px; border: 1px solid #000;">المقاس</th><th style="padding: 8px; border: 1px solid #000;">اللون</th>` : ''}
                                 <th style="padding: 8px; border: 1px solid #000;">الدفتري</th>
                                 <th style="padding: 8px; border: 1px solid #000;">الفعلي</th>
                                 <th style="padding: 8px; border: 1px solid #000;">الفرق</th>
@@ -6388,7 +6389,7 @@
 
                         <tfoot>
                             <tr style="font-weight:bold; background:#f0f0f0;">
-                                <td colspan="4" style="padding: 8px; border: 1px solid #000;">الإجمالي الكلي</td>
+                                <td colspan="${_showAdjRepVars ? 4 : 2}" style="padding: 8px; border: 1px solid #000;">الإجمالي الكلي</td>
                                 <td style="padding: 8px; border: 1px solid #000;">-</td>
                                 <td style="padding: 8px; border: 1px solid #000;">${totalCountedQty}</td>
                                 <td style="padding: 8px; border: 1px solid #000; color:${totalDiffQty < 0 ? '#dc2626' : (totalDiffQty > 0 ? '#16a34a' : '#000')};">${totalDiffQty >= 0 ? '+' : ''}${totalDiffQty}</td>

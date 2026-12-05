@@ -1597,8 +1597,8 @@
                     <tr style="border-bottom:1px solid #e2e8f0; ${vItem.hasPriceMismatch ? 'background:#fef2f2;' : ''}">
                         <td style="padding:8px; text-align:center;">${idx + 1}</td>
                         <td style="padding:8px; font-weight:800;">${this._esc(it.name)}</td>
-                        <td style="padding:8px; text-align:center;">${this._esc(it.size || '-')}</td>
-                        <td style="padding:8px; text-align:center;">${this._esc(it.color || '-')}</td>
+                        <td class="col-variant-size" style="padding:8px; text-align:center;">${this._esc(it.size || '-')}</td>
+                        <td class="col-variant-color" style="padding:8px; text-align:center;">${this._esc(it.color || '-')}</td>
                         <td style="padding:8px; text-align:center; font-weight:900;">${parseFloat(it.qty) || 1}</td>
                         <td style="padding:8px; text-align:center;">${priceCellHtml}</td>
                         <td style="padding:8px; text-align:center;">${stockTag}</td>
@@ -1660,8 +1660,8 @@
                             <tr>
                                 <th style="padding:8px;">م</th>
                                 <th style="padding:8px; text-align:right;">الصنف</th>
-                                <th style="padding:8px;">المقاس</th>
-                                <th style="padding:8px;">اللون</th>
+                                <th class="col-variant-size" style="padding:8px;">المقاس</th>
+                                <th class="col-variant-color" style="padding:8px;">اللون</th>
                                 <th style="padding:8px;">الكمية</th>
                                 <th style="padding:8px;">السعر</th>
                                 <th style="padding:8px;">حالة المخزون (POS)</th>

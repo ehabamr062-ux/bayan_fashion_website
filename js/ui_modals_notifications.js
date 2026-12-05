@@ -350,8 +350,8 @@ window.showNotificationsModal = function (activeTab = null) {
                                                                 <thead style="background:#f1f5f9; color:#475569; font-weight:900;">
                                                                     <tr>
                                                                         <th style="padding:8px 14px; text-align:right;">الصنف المحول</th>
-                                                                        <th style="padding:8px 10px;">المقاس</th>
-                                                                        <th style="padding:8px 10px;">اللون</th>
+                                                                        <th class="col-variant-size" style="padding:8px 10px;">المقاس</th>
+                                                                        <th class="col-variant-color" style="padding:8px 10px;">اللون</th>
                                                                         <th style="padding:8px 14px;">الكمية</th>
                                                                     </tr>
                                                                 </thead>
@@ -359,8 +359,8 @@ window.showNotificationsModal = function (activeTab = null) {
                                                                     ${tr.items.map(it => `
                                                                         <tr style="border-top:1px solid #f1f5f9;">
                                                                             <td style="padding:10px 14px; font-weight:900; color:#0f172a; text-align:right;">${escapeStr(it.product)}</td>
-                                                                            <td style="padding:10px 10px; color:#475569; font-weight:bold;">${escapeStr(it.selectedSize || it.size || '-')}</td>
-                                                                            <td style="padding:10px 10px; color:#475569; font-weight:bold;">${escapeStr(it.selectedColor || it.color || '-')}</td>
+                                                                            <td class="col-variant-size" style="padding:10px 10px; color:#475569; font-weight:bold;">${escapeStr(it.selectedSize || it.size || '-')}</td>
+                                                                            <td class="col-variant-color" style="padding:10px 10px; color:#475569; font-weight:bold;">${escapeStr(it.selectedColor || it.color || '-')}</td>
                                                                             <td style="padding:10px 14px; font-weight:900; color:#047857; font-size:1.02rem;">${it.qty} ${escapeStr(it.unit || 'قطعة')}</td>
                                                                         </tr>
                                                                     `).join('')}
@@ -462,8 +462,8 @@ window.showNotificationsModal = function (activeTab = null) {
                                                                 <thead style="background:#f1f5f9; color:#475569; font-weight:900;">
                                                                     <tr>
                                                                         <th style="padding:8px 14px; text-align:right;">الصنف المحول</th>
-                                                                        <th style="padding:8px 10px;">المقاس</th>
-                                                                        <th style="padding:8px 10px;">اللون</th>
+                                                                        <th class="col-variant-size" style="padding:8px 10px;">المقاس</th>
+                                                                        <th class="col-variant-color" style="padding:8px 10px;">اللون</th>
                                                                         <th style="padding:8px 14px;">الكمية المستلمة</th>
                                                                     </tr>
                                                                 </thead>
@@ -471,8 +471,8 @@ window.showNotificationsModal = function (activeTab = null) {
                                                                     ${tr.items.map(it => `
                                                                         <tr style="border-top:1px solid #f1f5f9;">
                                                                             <td style="padding:10px 14px; font-weight:900; color:#0f172a; text-align:right;">${escapeStr(it.product)}</td>
-                                                                            <td style="padding:10px 10px; color:#475569; font-weight:bold;">${escapeStr(it.selectedSize || it.size || '-')}</td>
-                                                                            <td style="padding:10px 10px; color:#475569; font-weight:bold;">${escapeStr(it.selectedColor || it.color || '-')}</td>
+                                                                            <td class="col-variant-size" style="padding:10px 10px; color:#475569; font-weight:bold;">${escapeStr(it.selectedSize || it.size || '-')}</td>
+                                                                            <td class="col-variant-color" style="padding:10px 10px; color:#475569; font-weight:bold;">${escapeStr(it.selectedColor || it.color || '-')}</td>
                                                                             <td style="padding:10px 14px; font-weight:900; color:${isRejected ? '#b91c1c' : '#047857'}; font-size:1.02rem;">${it.qty} ${escapeStr(it.unit || 'قطعة')}</td>
                                                                         </tr>
                                                                     `).join('')}
@@ -1863,12 +1863,12 @@ window.renderCustomInvoiceModal = function (tx, autoPrint = false) {
                 const displaySize = (sSize && sSize !== '-') ? sSize : 'عام';
                 const displayColor = (sColor && sColor !== '-') ? sColor : 'عام';
 
+                const _showPrintVars = !(typeof document !== 'undefined' && document.body && document.body.classList.contains('bayan-variants-disabled'));
                 rowsHtml += `
                             <tr>
                                 <td style="padding: 6px 8px; border: 1px solid #000;">${idx + 1}</td>
                                 <td style="text-align:right; padding: 6px 10px; border: 1px solid #000; font-weight:bold;">${item.name}</td>
-                                <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#047857;">${displaySize}</td>
-                                <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#1d4ed8;">${displayColor}</td>
+                                ${_showPrintVars ? `<td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#047857;">${displaySize}</td><td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#1d4ed8;">${displayColor}</td>` : ''}
                                 <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold;">${qty} ${item.unit || ''}</td>
                                 <td style="padding: 6px 8px; border: 1px solid #000;">${price.toFixed(2)}</td>
                                 <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold;">${total.toFixed(2)}</td>
@@ -1876,6 +1876,7 @@ window.renderCustomInvoiceModal = function (tx, autoPrint = false) {
                         `;
             });
 
+            const _showPrintVars = !(typeof document !== 'undefined' && document.body && document.body.classList.contains('bayan-variants-disabled'));
             const content = `
                         <div class="print-container" style="direction:rtl; font-family:Cairo, sans-serif; padding: 20px;">
                             <div style="text-align:center; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 20px;">
@@ -1894,8 +1895,7 @@ window.renderCustomInvoiceModal = function (tx, autoPrint = false) {
                                     <tr style="background:#f0f0f0;">
                                         <th style="padding: 8px; border: 1px solid #000;">م</th>
                                         <th style="padding: 8px; border: 1px solid #000; text-align:right;">الصنف</th>
-                                        <th style="padding: 8px; border: 1px solid #000;">المقاس</th>
-                                        <th style="padding: 8px; border: 1px solid #000;">اللون</th>
+                                        ${_showPrintVars ? `<th style="padding: 8px; border: 1px solid #000;">المقاس</th><th style="padding: 8px; border: 1px solid #000;">اللون</th>` : ''}
                                         <th style="padding: 8px; border: 1px solid #000;">الكمية</th>
                                         <th style="padding: 8px; border: 1px solid #000;">سعر التحويل</th>
                                         <th style="padding: 8px; border: 1px solid #000;">الإجمالي</th>
@@ -1904,7 +1904,7 @@ window.renderCustomInvoiceModal = function (tx, autoPrint = false) {
                                 <tbody>${rowsHtml}</tbody>
                                 <tfoot>
                                     <tr style="font-weight:bold; background:#f0f0f0;">
-                                        <td colspan="6" style="padding: 8px; border: 1px solid #000;">إجمالي قيمة التحويل</td>
+                                        <td colspan="${_showPrintVars ? 6 : 4}" style="padding: 8px; border: 1px solid #000;">إجمالي قيمة التحويل</td>
                                         <td style="padding: 8px; border: 1px solid #000;">${totalValue.toFixed(2)}</td>
                                     </tr>
                                 </tfoot>
@@ -1947,12 +1947,12 @@ window.renderCustomInvoiceModal = function (tx, autoPrint = false) {
                 totalValue += total;
                 const sSize = item.size || item.selectedSize || '-';
                 const sColor = item.color || item.selectedColor || '-';
+                const _showAdjPrintVars = !(typeof document !== 'undefined' && document.body && document.body.classList.contains('bayan-variants-disabled'));
                 rowsHtml += `
                             <tr>
                                 <td style="padding: 6px 8px; border: 1px solid #000;">${idx + 1}</td>
                                 <td style="text-align:right; padding: 6px 10px; border: 1px solid #000; font-weight:bold;">${item.name}</td>
-                                <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#047857;">${sSize}</td>
-                                <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#1d4ed8;">${sColor}</td>
+                                ${_showAdjPrintVars ? `<td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#047857;">${sSize}</td><td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#1d4ed8;">${sColor}</td>` : ''}
                                 <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold;">${qty} ${item.unit || ''}</td>
                                 <td style="padding: 6px 8px; border: 1px solid #000;">${price.toFixed(2)}</td>
                                 <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold;">${total.toFixed(2)}</td>
@@ -1960,6 +1960,7 @@ window.renderCustomInvoiceModal = function (tx, autoPrint = false) {
                         `;
             });
 
+            const _showAdjPrintVars = !(typeof document !== 'undefined' && document.body && document.body.classList.contains('bayan-variants-disabled'));
             const content = `
                         <div class="print-container" style="direction:rtl; font-family:Cairo, sans-serif; padding: 20px;">
                             <div style="text-align:center; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 20px;">
@@ -1977,8 +1978,7 @@ window.renderCustomInvoiceModal = function (tx, autoPrint = false) {
                                     <tr style="background:#f0f0f0;">
                                         <th style="padding: 8px; border: 1px solid #000;">م</th>
                                         <th style="padding: 8px; border: 1px solid #000; text-align:right;">الصنف</th>
-                                        <th style="padding: 8px; border: 1px solid #000;">المقاس</th>
-                                        <th style="padding: 8px; border: 1px solid #000;">اللون</th>
+                                        ${_showAdjPrintVars ? `<th style="padding: 8px; border: 1px solid #000;">المقاس</th><th style="padding: 8px; border: 1px solid #000;">اللون</th>` : ''}
                                         <th style="padding: 8px; border: 1px solid #000;">الكمية الفعلية</th>
                                         <th style="padding: 8px; border: 1px solid #000;">السعر</th>
                                         <th style="padding: 8px; border: 1px solid #000;">الإجمالي</th>
@@ -1987,7 +1987,7 @@ window.renderCustomInvoiceModal = function (tx, autoPrint = false) {
                                 <tbody>${rowsHtml}</tbody>
                                 <tfoot>
                                     <tr style="font-weight:bold; background:#f0f0f0;">
-                                        <td colspan="4" style="padding: 8px; border: 1px solid #000;">الإجمالي الكلي</td>
+                                        <td colspan="${_showAdjPrintVars ? 4 : 2}" style="padding: 8px; border: 1px solid #000;">الإجمالي الكلي</td>
                                         <td style="padding: 8px; border: 1px solid #000;">${totalQty}</td>
                                         <td style="padding: 8px; border: 1px solid #000;">-</td>
                                         <td style="padding: 8px; border: 1px solid #000;">${totalValue.toFixed(2)}</td>

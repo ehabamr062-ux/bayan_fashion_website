@@ -3218,7 +3218,18 @@ body.bayan-variants-disabled #bayanVariantPickerOverlay,
 body.bayan-variants-disabled #tab-btn-variants,
 body.bayan-variants-disabled #tab-variants,
 body.bayan-variants-disabled #variantPriceSyncPromptBanner,
-body.bayan-variants-disabled .variant-badge-pill {
+body.bayan-variants-disabled .variant-badge-pill,
+body.bayan-variants-disabled #stmtDetailTable th:nth-child(3),
+body.bayan-variants-disabled #stmtDetailTable th:nth-child(4),
+body.bayan-variants-disabled #stmtDetailTable td:nth-child(3):not([colspan]),
+body.bayan-variants-disabled #stmtDetailTable td:nth-child(4):not([colspan]),
+body.bayan-variants-disabled #bulkTransferModal table thead th:nth-child(4),
+body.bayan-variants-disabled #bulkTransferModal table thead th:nth-child(5),
+body.bayan-variants-disabled #bulkTransferPreviewTbody td:nth-child(4):not([colspan]),
+body.bayan-variants-disabled #bulkTransferPreviewTbody td:nth-child(5):not([colspan]),
+body.bayan-variants-disabled .bp-queue-table th:nth-child(3),
+body.bayan-variants-disabled .bp-queue-table td:nth-child(3):not([colspan]),
+body.bayan-variants-disabled .wr-variant-subrow {
     display: none !important;
 }
 

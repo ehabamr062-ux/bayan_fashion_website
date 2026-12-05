@@ -5056,8 +5056,8 @@ function renderSectionInquiryVariantsTable() {
         let thHtml = `
                     <tr>
                         <th style="width: 35px; padding: 8px 4px; text-align: center;">#</th>
-                        <th style="padding: 8px; text-align: center;">المقاس (Size)</th>
-                        <th style="padding: 8px; text-align: center;">اللون (Color)</th>
+                        <th class="col-variant-size" style="padding: 8px; text-align: center;">المقاس (Size)</th>
+                        <th class="col-variant-color" style="padding: 8px; text-align: center;">اللون (Color)</th>
                 `;
         if (isSingleWh) {
             thHtml += `
@@ -5156,8 +5156,8 @@ function renderSectionInquiryVariantsTable() {
             return `
                         <tr style="border-bottom: 1px solid #f1f5f9;">
                             <td style="padding: 8px; font-weight: 800; color: #64748b; text-align: center;">${idx + 1}</td>
-                            <td style="padding: 8px; text-align: center;"><span class="inquiry-variant-size-badge" style="background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 6px; font-weight: 900;">${v.size || 'قياسي'}</span></td>
-                            <td style="padding: 8px; text-align: center;"><span class="inquiry-variant-color-badge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 8px; border-radius: 6px; font-weight: 900;">${v.color || 'موحد'}</span></td>
+                            <td class="col-variant-size" style="padding: 8px; text-align: center;"><span class="inquiry-variant-size-badge" style="background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 6px; font-weight: 900;">${v.size || 'قياسي'}</span></td>
+                            <td class="col-variant-color" style="padding: 8px; text-align: center;"><span class="inquiry-variant-color-badge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 8px; border-radius: 6px; font-weight: 900;">${v.color || 'موحد'}</span></td>
                             ${isSingleWh ? `
                                 <td style="padding: 8px; text-align: center; background: #fefce8; border-right: 2px solid #fef08a; border-left: 2px solid #fde047;">${formatStockBadge(selectedWhStock, '#fef08a', '#854d0e')}</td>
                                 <td style="padding: 8px; text-align: center; background: #f1f5f9;">${formatStockBadge(branchesStockTotal, '#e0f2fe', '#0369a1')}</td>

@@ -651,20 +651,22 @@ function printTransferNote() {
         const displaySize = (sSize && sSize !== '-') ? sSize : 'عام';
         const displayColor = (sColor && sColor !== '-') ? sColor : 'عام';
 
+        const _showTransferVars = !(typeof document !== 'undefined' && document.body && document.body.classList.contains('bayan-variants-disabled'));
         return `
                 <tr>
                     <td style="padding: 6px 8px; border: 1px solid #000;">${idx + 1}</td>
                     <td style="text-align:right; padding: 6px 10px; border: 1px solid #000; font-weight:bold;">
                         ${item.name}
                     </td>
-                    <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#047857;">${displaySize}</td>
-                    <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#1d4ed8;">${displayColor}</td>
+                    ${_showTransferVars ? `<td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#047857;">${displaySize}</td><td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold; color:#1d4ed8;">${displayColor}</td>` : ''}
                     <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold;">${item.qty} ${item.unitName || ''}</td>
                     <td style="padding: 6px 8px; border: 1px solid #000;">${(parseFloat(item.price) || 0).toFixed(2)}</td>
                     <td style="padding: 6px 8px; border: 1px solid #000; font-weight:bold;">${((parseFloat(item.qty) || 0) * (parseFloat(item.price) || 0)).toFixed(2)}</td>
                 </tr>
                 `;
     }).join('');
+
+    const _showTransferVars = !(typeof document !== 'undefined' && document.body && document.body.classList.contains('bayan-variants-disabled'));
 
     const totalValue = (window.transferItemsBatch || []).reduce((acc, item) => acc + (item.qty * item.price), 0);
 
@@ -702,9 +704,7 @@ function printTransferNote() {
 
                                 <th style="padding: 8px; border: 1px solid #000; text-align:right;">الصنف</th>
 
-                                <th style="padding: 8px; border: 1px solid #000;">المقاس</th>
-
-                                <th style="padding: 8px; border: 1px solid #000;">اللون</th>
+                                ${_showTransferVars ? `<th style="padding: 8px; border: 1px solid #000;">المقاس</th><th style="padding: 8px; border: 1px solid #000;">اللون</th>` : ''}
 
                                 <th style="padding: 8px; border: 1px solid #000;">الكمية</th>
 
@@ -722,7 +722,7 @@ function printTransferNote() {
 
                             <tr style="font-weight:bold; background:#f0f0f0;">
 
-                                <td colspan="6" style="padding: 8px; border: 1px solid #000;">إجمالي قيمة التحويل</td>
+                                <td colspan="${_showTransferVars ? 6 : 4}" style="padding: 8px; border: 1px solid #000;">إجمالي قيمة التحويل</td>
 
                                 <td style="padding: 8px; border: 1px solid #000;">${totalValue.toFixed(2)}</td>
 
@@ -898,8 +898,7 @@ function printTransferNote() {
                         <tr>
                             <th style="width: 40px;">م</th>
                             <th style="text-align: right;">الصنف</th>
-                            <th style="width: 80px;">المقاس</th>
-                            <th style="width: 80px;">اللون</th>
+                            ${_showTransferVars ? `<th style="width: 80px;">المقاس</th><th style="width: 80px;">اللون</th>` : ''}
                             <th style="width: 85px;">الكمية</th>
                             <th style="width: 100px;">${typeof window.getTransferPriceLabel === 'function' ? window.getTransferPriceLabel() : 'سعر التحويل'}</th>
                             <th style="width: 110px;">الإجمالي</th>
@@ -908,7 +907,7 @@ function printTransferNote() {
                     <tbody>${itemsHtml}</tbody>
                     <tfoot>
                         <tr style="font-weight: bold; background: #f1f5f9;">
-                            <td colspan="6" style="padding: 8px; border: 1.5px solid #000000; font-weight: 900;">إجمالي قيمة التحويل</td>
+                            <td colspan="${_showTransferVars ? 6 : 4}" style="padding: 8px; border: 1.5px solid #000000; font-weight: 900;">إجمالي قيمة التحويل</td>
                             <td style="padding: 8px; border: 1.5px solid #000000; font-weight: 900;">${totalValue.toFixed(2)}</td>
                         </tr>
                     </tfoot>
@@ -2330,8 +2329,8 @@ window.showIncomingTransferApprovalModal = function (invId) {
     const itemsHtml = transItems.map((it, idx) => `
                 <tr style="border-bottom:1px solid #e2e8f0; ${idx % 2 === 1 ? 'background:#f8fafc;' : ''}">
                     <td style="padding:10px 14px; font-weight:bold; color:#0f172a; text-align:right;">${it.product}</td>
-                    <td style="padding:10px; text-align:center; color:#047857; font-weight:800;">${(it.selectedSize || it.size) && (it.selectedSize || it.size) !== '-' ? (it.selectedSize || it.size) : 'عام'}</td>
-                    <td style="padding:10px; text-align:center; color:#1d4ed8; font-weight:800;">${(it.selectedColor || it.color) && (it.selectedColor || it.color) !== '-' ? (it.selectedColor || it.color) : 'عام'}</td>
+                    <td class="col-variant-size" style="padding:10px; text-align:center; color:#047857; font-weight:800;">${(it.selectedSize || it.size) && (it.selectedSize || it.size) !== '-' ? (it.selectedSize || it.size) : 'عام'}</td>
+                    <td class="col-variant-color" style="padding:10px; text-align:center; color:#1d4ed8; font-weight:800;">${(it.selectedColor || it.color) && (it.selectedColor || it.color) !== '-' ? (it.selectedColor || it.color) : 'عام'}</td>
                     <td style="padding:10px; text-align:center; font-weight:900; color:#047857; font-size:1.1rem;">${it.qty} <span style="font-size:0.75rem; color:#64748b;">${it.unit || 'قطعة'}</span></td>
                 </tr>
             `).join('');
@@ -2354,8 +2353,8 @@ window.showIncomingTransferApprovalModal = function (invId) {
                             <thead style="background:#f1f5f9; color:#334155; position:sticky; top:0; z-index:1;">
                                 <tr>
                                     <th style="padding:8px 14px; text-align:right;">الصنف</th>
-                                    <th style="padding:8px; text-align:center;">المقاس</th>
-                                    <th style="padding:8px; text-align:center;">اللون</th>
+                                    <th class="col-variant-size" style="padding:8px; text-align:center;">المقاس</th>
+                                    <th class="col-variant-color" style="padding:8px; text-align:center;">اللون</th>
                                     <th style="padding:8px; text-align:center;">الكمية</th>
                                 </tr>
                             </thead>
