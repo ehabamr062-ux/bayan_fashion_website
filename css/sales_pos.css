@@ -2893,13 +2893,27 @@
         /* =====================================================================
            ✨ توحيد وتجميل تصميم شاشات مرتجع البيع ومرتجع الشراء (v5.2.1)
            ===================================================================== */
+        #sales-return-section,
+        #purchase-return-section {
+            align-items: stretch !important;
+            min-height: calc(100vh - 96px) !important;
+        }
+
         #sales-return-section .products-panel,
         #purchase-return-section .products-panel {
             display: flex !important;
             flex-direction: column !important;
+            align-self: stretch !important;
+            height: auto !important;
+            min-height: 0 !important;
+            flex: 1 1 auto !important;
+            margin-top: 6px !important;
+            margin-bottom: 6px !important;
+            padding-bottom: 0 !important;
             background: #f8fafc !important;
             border-radius: 14px !important;
             overflow: hidden !important;
+            box-sizing: border-box !important;
         }
 
         #sales-return-section .panel-header,
@@ -2933,7 +2947,8 @@
         #sales-return-section .table-container,
         #purchase-return-section .table-container {
             flex: 1 1 auto !important;
-            min-height: 0 !important;
+            min-height: 260px !important;
+            max-height: none !important;
             margin: 10px 12px !important;
             padding: 0 !important;
             border: 1.5px solid #cbd5e1 !important;
@@ -2998,6 +3013,7 @@
             border: 1.5px solid #cbd5e1 !important;
             background: #ffffff !important;
             box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
+            flex-shrink: 0 !important;
         }
 
         #sales-return-section .checkout-panel,
