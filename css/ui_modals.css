@@ -3234,7 +3234,11 @@ body.bayan-variants-disabled #bulkTransferPreviewTbody td:nth-child(4):not([cols
 body.bayan-variants-disabled #bulkTransferPreviewTbody td:nth-child(5):not([colspan]),
 body.bayan-variants-disabled .bp-queue-table th:nth-child(3),
 body.bayan-variants-disabled .bp-queue-table td:nth-child(3):not([colspan]),
-body.bayan-variants-disabled .wr-variant-subrow {
+body.bayan-variants-disabled .wr-variant-subrow,
+body.bayan-variants-disabled #transferSingleItemSelect > div:has(#transferSize),
+body.bayan-variants-disabled #transferSingleItemSelect > div:has(#transferColor),
+body.bayan-variants-disabled div:has(> div > #searchInvoiceSize),
+body.bayan-variants-disabled div:has(> div > #searchInvoiceColor) {
     display: none !important;
 }
 
