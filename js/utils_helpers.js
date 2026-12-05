@@ -1455,9 +1455,11 @@ async function updateConnectionStatus(forcedState = null) {
 
     if (isOnline) {
         _cachedStatusDiv.className = 'connection-status online';
+        _cachedStatusDiv.title = 'متصل بالإنترنت';
         _cachedStatusText.innerText = 'متصل';
     } else {
         _cachedStatusDiv.className = 'connection-status offline';
+        _cachedStatusDiv.title = 'غير متصل بالإنترنت';
         _cachedStatusText.innerText = 'أوفلاين';
     }
 }

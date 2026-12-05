@@ -3646,7 +3646,7 @@ window.updateHeaderWarehouseSelect = function () {
         if (container) {
             container.classList.remove('warehouse-locked');
             container.style.setProperty('cursor', 'pointer', 'important');
-            container.title = 'المستودع النشط وحالة الاتصال';
+            container.removeAttribute('title');
         }
 
         if (lockBadge) {
