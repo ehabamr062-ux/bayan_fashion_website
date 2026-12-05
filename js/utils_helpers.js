@@ -1078,6 +1078,7 @@ function updateDatalists() {
 function fillDatalist(listId, array) {
     const list = document.getElementById(listId);
     if (!list) return;
+    const prevVal = (list.tagName === 'SELECT' && list.value && list.value !== '__ADD_CUSTOM__') ? list.value : '';
     list.innerHTML = '';
 
     if (list.tagName === 'SELECT') {
@@ -1100,6 +1101,10 @@ function fillDatalist(listId, array) {
         addOpt.value = '__ADD_CUSTOM__';
         addOpt.innerText = '➕ جديد...';
         list.appendChild(addOpt);
+    }
+
+    if (prevVal && list.tagName === 'SELECT' && Array.isArray(array) && array.includes(prevVal)) {
+        list.value = prevVal;
     }
 }
 
@@ -1133,13 +1138,18 @@ window.handleReasonSelectChange = async function (selectEl, kind) {
 };
 
 function addNewReason(value, array, listId) {
-    if (value && !array.includes(value)) {
-        array.push(value);
+    const cleanVal = String(value || '').trim();
+    if (cleanVal && cleanVal !== '__ADD_CUSTOM__' && Array.isArray(array) && !array.includes(cleanVal)) {
+        array.push(cleanVal);
         if (typeof setStore === 'function') {
             if (typeof discountReasons !== 'undefined' && array === discountReasons) setStore('pos_discount_reasons', JSON.stringify(discountReasons));
             else if (typeof taxReasons !== 'undefined' && array === taxReasons) setStore('pos_tax_reasons', JSON.stringify(taxReasons));
             else if (typeof purchaseDiscountReasons !== 'undefined' && array === purchaseDiscountReasons) setStore('pos_p_discount_reasons', JSON.stringify(purchaseDiscountReasons));
             else if (typeof purchaseTaxReasons !== 'undefined' && array === purchaseTaxReasons) setStore('pos_p_tax_reasons', JSON.stringify(purchaseTaxReasons));
+        }
+        // 💾 حفظ فوري في قاعدة بيانات SQLite لضمان بقاء البند بعد إغلاق وإعادة فتح البرنامج
+        if (window.BayanSQLite && typeof window.BayanSQLite.saveAllToSQLiteNow === 'function') {
+            try { window.BayanSQLite.saveAllToSQLiteNow(); } catch (_) { }
         }
         updateDatalists();
     }

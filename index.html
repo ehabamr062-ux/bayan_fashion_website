@@ -3120,7 +3120,7 @@
                         </select>
                         <select id="purchaseDiscountReason"
                             style="flex: 1; height: 30px; font-size: 0.8rem; font-weight: 700; border: 1.5px solid #cbd5e1; border-radius: 6px; padding: 0 6px; min-width: 70px; background: #ffffff; color: #0f172a; cursor: pointer;"
-                            onchange="calculatePurchaseTotals()">
+                            onchange="if(typeof handleReasonSelectChange==='function') handleReasonSelectChange(this, 'purchaseDiscount'); calculatePurchaseTotals()">
                             <!-- القائمة تملأ برمجياً -->
                         </select>
                     </div>
@@ -3151,7 +3151,7 @@
                         </select>
                         <select id="purchaseTaxReason"
                             style="flex: 1; height: 30px; font-size: 0.8rem; font-weight: 700; border: 1.5px solid #cbd5e1; border-radius: 6px; padding: 0 6px; min-width: 70px; background: #ffffff; color: #0f172a; cursor: pointer;"
-                            onchange="calculatePurchaseTotals()">
+                            onchange="if(typeof handleReasonSelectChange==='function') handleReasonSelectChange(this, 'purchaseTax'); calculatePurchaseTotals()">
                             <!-- القائمة تملأ برمجياً -->
                         </select>
                     </div>
