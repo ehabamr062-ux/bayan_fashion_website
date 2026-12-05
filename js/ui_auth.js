@@ -225,13 +225,14 @@ function updateLoginUsersList() {
         if (standardForm) standardForm.classList.remove('hidden');
         if (setupForm) setupForm.classList.add('hidden');
     } else {
-        // لا يوجد مستخدمين مسجلين: إظهار شاشة إعداد المالك لأول مرة
+        // لا يوجد مستخدمين مسجلين: إظهار شاشة إعداد المالك لأول مرة (بدءاً بخطوة اختيار المجال)
         if (standardForm) standardForm.classList.add('hidden');
-        if (setupForm) setupForm.classList.remove('hidden');
-        setTimeout(() => {
-            const setupInput = document.getElementById('setupAdminName');
-            if (setupInput) setupInput.focus();
-        }, 150);
+        if (setupForm) {
+            setupForm.classList.remove('hidden');
+            if (typeof window._prepareFirstTimeBusinessStep === 'function') {
+                window._prepareFirstTimeBusinessStep(setupForm);
+            }
+        }
     }
 
     if (!uSelect) return;
@@ -249,9 +250,12 @@ window.showFirstTimeSetupManual = function () {
     const standardForm = document.getElementById('standardLoginForm');
     const setupForm = document.getElementById('firstTimeSetupForm');
     if (standardForm) standardForm.classList.add('hidden');
-    if (setupForm) setupForm.classList.remove('hidden');
-    const setupInput = document.getElementById('setupAdminName');
-    if (setupInput) setupInput.focus();
+    if (setupForm) {
+        setupForm.classList.remove('hidden');
+        if (typeof window._prepareFirstTimeBusinessStep === 'function') {
+            window._prepareFirstTimeBusinessStep(setupForm);
+        }
+    }
 };
 
 window.showStandardLoginManual = function () {
@@ -334,11 +338,12 @@ function initLogin() {
                 } else {
                     // قاعدة بيانات جديدة أو بعد التصفير ولا يوجد أي مستخدم: إظهار شاشة إعداد المالك فوراً
                     if (standardForm) standardForm.classList.add('hidden');
-                    if (setupForm) setupForm.classList.remove('hidden');
-                    setTimeout(() => {
-                        const setupInput = document.getElementById('setupAdminName');
-                        if (setupInput) setupInput.focus();
-                    }, 150);
+                    if (setupForm) {
+                        setupForm.classList.remove('hidden');
+                        if (typeof window._prepareFirstTimeBusinessStep === 'function') {
+                            window._prepareFirstTimeBusinessStep(setupForm);
+                        }
+                    }
                 }
             }).catch(() => { });
         }
@@ -353,11 +358,12 @@ function initLogin() {
     if (isFirstTime) {
         // شاشة إعداد المالك لأول مرة (للتثبيت الجديد أو بعد تصفير البيانات)
         if (standardForm) standardForm.classList.add('hidden');
-        if (setupForm) setupForm.classList.remove('hidden');
-        setTimeout(() => {
-            const setupInput = document.getElementById('setupAdminName');
-            if (setupInput) setupInput.focus();
-        }, 200);
+        if (setupForm) {
+            setupForm.classList.remove('hidden');
+            if (typeof window._prepareFirstTimeBusinessStep === 'function') {
+                window._prepareFirstTimeBusinessStep(setupForm);
+            }
+        }
     } else {
         // شاشة تسجيل الدخول المعتادة هي الأصلية والمستقرة دائماً
         if (standardForm) standardForm.classList.remove('hidden');
@@ -1640,6 +1646,204 @@ let calcExpression = "";
 let calcHistory = [];
 let isCalcHistoryLoaded = false; // تتبع حالة التحميل
 
+// ================= الخطوة الأولى في الإعداد لأول مرة: اختيار مجال النشاط (تُحفظ وتُقفل نهائياً) =================
+window._selectedFirstTimeBusinessType = null;
+
+function _getBusinessTypeDisplayLabel(type) {
+    return (type === 'grocery')
+        ? 'البقالة والسوبر ماركت وتجارة الجملة والتجزئة 🛒'
+        : 'الملابس والأحذية والفاشون 👗';
+}
+
+window._prepareFirstTimeBusinessStep = function (setupForm) {
+    const formEl = setupForm || document.getElementById('firstTimeSetupForm');
+    if (!formEl) return;
+
+    // 1. تغليف عناصر فورم التسجيل الأصلي (اسم المستخدم + كلمة المرور + التأكيد) مرة واحدة فقط دون تعديل أي عنصر بداخله
+    let step2Wrap = document.getElementById('setupStep2Credentials');
+    if (!step2Wrap) {
+        step2Wrap = document.createElement('div');
+        step2Wrap.id = 'setupStep2Credentials';
+        while (formEl.firstChild) {
+            step2Wrap.appendChild(formEl.firstChild);
+        }
+        formEl.appendChild(step2Wrap);
+    }
+
+    // 2. قراءة حالة القفل من الإعدادات المحفوظة في قاعدة البيانات
+    const posSettings = _safeJsonParse(getStore('pos_settings'), {});
+    const isLocked = posSettings && posSettings.businessTypeLocked === true && (posSettings.businessType === 'grocery' || posSettings.businessType === 'clothing');
+
+    const updateLockedBadgeInStep2 = (chosenType) => {
+        let badge = document.getElementById('setupChosenBizBadge');
+        if (!badge) {
+            badge = document.createElement('div');
+            badge.id = 'setupChosenBizBadge';
+            badge.style.cssText = 'margin-bottom: 14px; padding: 9px 14px; border-radius: 12px; background: rgba(16, 185, 129, 0.14); border: 1.5px solid rgba(52, 211, 153, 0.45); color: #a7f3d0; font-size: 0.82rem; font-weight: 800; text-align: center; display: flex; align-items: center; justify-content: center; gap: 6px;';
+            step2Wrap.insertBefore(badge, step2Wrap.firstChild);
+        }
+        badge.innerHTML = `<span>🔒</span><span>النشاط المثبت: ${_getBusinessTypeDisplayLabel(chosenType)}</span>`;
+    };
+
+    // إذا تم اختيار المجال وقفله مسبقاً في قاعدة البيانات: اعرض خطوة اسم المستخدم وكلمة المرور مباشرة بدون رجوع
+    if (isLocked) {
+        window._selectedFirstTimeBusinessType = posSettings.businessType;
+        const hiddenBiz = formEl.querySelector('input[name="setupBusinessType"]');
+        if (hiddenBiz) hiddenBiz.value = posSettings.businessType;
+
+        const step1 = document.getElementById('setupStep1BusinessType');
+        if (step1) step1.classList.add('hidden');
+        step2Wrap.classList.remove('hidden');
+        updateLockedBadgeInStep2(posSettings.businessType);
+        setTimeout(() => {
+            const setupInput = document.getElementById('setupAdminName');
+            if (setupInput) setupInput.focus();
+        }, 120);
+        return;
+    }
+
+    // 3. إخفاء الخطوة 2 وإظهار الخطوة 1 (مربعين لاختيار المجال + زر التالي)
+    step2Wrap.classList.add('hidden');
+
+    let step1 = document.getElementById('setupStep1BusinessType');
+    if (!step1) {
+        step1 = document.createElement('div');
+        step1.id = 'setupStep1BusinessType';
+        step1.style.cssText = 'direction: rtl; text-align: center;';
+        step1.innerHTML = `
+            <div style="margin-bottom: 18px;">
+                <h2 style="font-weight: 900; color: #38bdf8; margin: 0 0 6px 0; font-size: 1.35rem;">🏢 اختر مجال نشاطك التجاري</h2>
+                <p style="font-size: 0.82rem; color: #cbd5e1; font-weight: 700; margin: 0;">الخطوة 1 من 2 — يُحفظ هذا الاختيار نهائياً في قاعدة البيانات</p>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px;">
+                <button type="button" id="setupBizCardGrocery" onclick="selectFirstTimeBusinessType('grocery')"
+                    style="position: relative; background: rgba(255,255,255,0.06); border: 2px solid rgba(255,255,255,0.2); border-radius: 16px; padding: 16px 10px; color: #fff; cursor: pointer; text-align: center; transition: all 0.2s ease; display: flex; flex-direction: column; align-items: center; gap: 8px;">
+                    <span id="setupBizCheckGrocery" style="display: none; position: absolute; top: 8px; left: 8px; width: 22px; height: 22px; border-radius: 50%; background: #22c55e; color: #fff; font-size: 0.8rem; font-weight: 900; align-items: center; justify-content: center;">✓</span>
+                    <div style="font-size: 2.2rem; line-height: 1;">🛒</div>
+                    <div style="font-weight: 900; font-size: 0.92rem; color: #f8fafc;">البقالة والسوبر ماركت</div>
+                    <div style="font-size: 0.72rem; color: #cbd5e1; font-weight: 600; line-height: 1.4;">السوبر ماركت، البقالة، وتجارة الجملة والتجزئة</div>
+                </button>
+
+                <button type="button" id="setupBizCardClothing" onclick="selectFirstTimeBusinessType('clothing')"
+                    style="position: relative; background: rgba(255,255,255,0.06); border: 2px solid rgba(255,255,255,0.2); border-radius: 16px; padding: 16px 10px; color: #fff; cursor: pointer; text-align: center; transition: all 0.2s ease; display: flex; flex-direction: column; align-items: center; gap: 8px;">
+                    <span id="setupBizCheckClothing" style="display: none; position: absolute; top: 8px; left: 8px; width: 22px; height: 22px; border-radius: 50%; background: #22c55e; color: #fff; font-size: 0.8rem; font-weight: 900; align-items: center; justify-content: center;">✓</span>
+                    <div style="font-size: 2.2rem; line-height: 1;">👗</div>
+                    <div style="font-weight: 900; font-size: 0.92rem; color: #f8fafc;">الملابس والأحذية</div>
+                    <div style="font-size: 0.72rem; color: #cbd5e1; font-weight: 600; line-height: 1.4;">الملابس، الأحذية، الشنط والمقاسات والألوان</div>
+                </button>
+            </div>
+
+            <button type="button" id="setupBusinessNextBtn" onclick="confirmFirstTimeBusinessStep()"
+                style="background: linear-gradient(135deg, #0ea5e9, #0284c7); box-shadow: 0 0 15px rgba(14, 165, 233, 0.35); color: #fff; border: none; border-radius: 14px; font-weight: 900; font-size: 1.05rem; width: 100%; height: 48px; cursor: pointer; opacity: 0.65; transition: all 0.2s ease;">
+                التالي ⬅️
+            </button>
+        `;
+        formEl.insertBefore(step1, step2Wrap);
+    } else {
+        step1.classList.remove('hidden');
+    }
+
+    if (window._selectedFirstTimeBusinessType) {
+        window.selectFirstTimeBusinessType(window._selectedFirstTimeBusinessType);
+    }
+};
+
+window.selectFirstTimeBusinessType = function (type) {
+    const rawType = (type === 'grocery' || type === 'supermarket') ? 'grocery' : 'clothing';
+    window._selectedFirstTimeBusinessType = rawType;
+
+    const hiddenBiz = document.querySelector('#firstTimeSetupForm input[name="setupBusinessType"]');
+    if (hiddenBiz) hiddenBiz.value = rawType;
+
+    const groceryCard = document.getElementById('setupBizCardGrocery');
+    const clothingCard = document.getElementById('setupBizCardClothing');
+    const groceryCheck = document.getElementById('setupBizCheckGrocery');
+    const clothingCheck = document.getElementById('setupBizCheckClothing');
+    const nextBtn = document.getElementById('setupBusinessNextBtn');
+
+    const activeStyle = (card, check, borderColor, bgColor) => {
+        if (card) {
+            card.style.borderColor = borderColor;
+            card.style.background = bgColor;
+            card.style.boxShadow = `0 0 18px ${borderColor}55`;
+            card.style.transform = 'translateY(-2px)';
+        }
+        if (check) check.style.display = 'inline-flex';
+    };
+
+    const inactiveStyle = (card, check) => {
+        if (card) {
+            card.style.borderColor = 'rgba(255,255,255,0.2)';
+            card.style.background = 'rgba(255,255,255,0.06)';
+            card.style.boxShadow = 'none';
+            card.style.transform = 'none';
+        }
+        if (check) check.style.display = 'none';
+    };
+
+    if (rawType === 'grocery') {
+        activeStyle(groceryCard, groceryCheck, '#38bdf8', 'rgba(14, 165, 233, 0.22)');
+        inactiveStyle(clothingCard, clothingCheck);
+    } else {
+        activeStyle(clothingCard, clothingCheck, '#22c55e', 'rgba(34, 197, 94, 0.22)');
+        inactiveStyle(groceryCard, groceryCheck);
+    }
+
+    if (nextBtn) {
+        nextBtn.style.opacity = '1';
+        nextBtn.style.background = 'linear-gradient(135deg, #22c55e, #15803d)';
+        nextBtn.style.boxShadow = '0 0 18px rgba(34, 197, 94, 0.45)';
+    }
+};
+
+window.confirmFirstTimeBusinessStep = function () {
+    const chosenType = window._selectedFirstTimeBusinessType;
+    if (chosenType !== 'grocery' && chosenType !== 'clothing') {
+        if (typeof showToast === 'function') {
+            showToast('⚠️ يرجى اختيار مجال نشاطك التجاري أولاً للمتابعة!', 'warning');
+        }
+        return;
+    }
+
+    // 🔒 حفظ المجال المختار وقفله نهائياً في قاعدة البيانات (لا يمكن الرجوع لتغييره)
+    let posSettings = _safeJsonParse(getStore('pos_settings'), {});
+    posSettings.businessType = chosenType;
+    posSettings.enableVariantsMatrix = (chosenType === 'clothing');
+    posSettings.businessTypeLocked = true;
+    setStore('pos_settings', JSON.stringify(posSettings));
+
+    if (window.BayanSQLite && typeof window.BayanSQLite.saveAllToSQLiteNow === 'function') {
+        try { window.BayanSQLite.saveAllToSQLiteNow(); } catch (_) { }
+    }
+    if (typeof selectBusinessType === 'function') {
+        try { selectBusinessType(chosenType); } catch (_) { }
+    } else if (typeof applyBusinessTypeUI === 'function') {
+        try { applyBusinessTypeUI(); } catch (_) { }
+    }
+
+    // إخفاء خطوة اختيار المجال نهائياً والانتقال لفورم اسم المستخدم وكلمة المرور العادي
+    const step1 = document.getElementById('setupStep1BusinessType');
+    const step2Wrap = document.getElementById('setupStep2Credentials');
+    if (step1) step1.remove();
+    if (step2Wrap) {
+        step2Wrap.classList.remove('hidden');
+        let badge = document.getElementById('setupChosenBizBadge');
+        if (!badge) {
+            badge = document.createElement('div');
+            badge.id = 'setupChosenBizBadge';
+            badge.style.cssText = 'margin-bottom: 14px; padding: 9px 14px; border-radius: 12px; background: rgba(16, 185, 129, 0.14); border: 1.5px solid rgba(52, 211, 153, 0.45); color: #a7f3d0; font-size: 0.82rem; font-weight: 800; text-align: center; display: flex; align-items: center; justify-content: center; gap: 6px;';
+            step2Wrap.insertBefore(badge, step2Wrap.firstChild);
+        }
+        badge.innerHTML = `<span>🔒</span><span>النشاط المثبت: ${_getBusinessTypeDisplayLabel(chosenType)}</span>`;
+    }
+
+    setTimeout(() => {
+        const setupInput = document.getElementById('setupAdminName');
+        if (setupInput) setupInput.focus();
+    }, 100);
+};
+
 window.executeFirstTimeSetup = async function () {
     const name = document.getElementById('setupAdminName').value.trim();
     const pin = document.getElementById('setupAdminPin').value.trim();
@@ -1651,13 +1855,25 @@ window.executeFirstTimeSetup = async function () {
     if (pin !== pinConfirm) return showToast("❌ رمز المرور غير متطابق!", "error");
 
     try {
-        // تثبيت نوع النشاط في إعدادات النظام pos_settings ليكون فاشون ومقاسات وألوان دائماً
+        // تثبيت نوع النشاط المختار من الخطوة الأولى وقفله نهائياً في قاعدة البيانات pos_settings
         let posSettings = _safeJsonParse(getStore('pos_settings'), {});
+        const hiddenBizVal = document.querySelector('#firstTimeSetupForm input[name="setupBusinessType"]')?.value;
+        const chosenType = (window._selectedFirstTimeBusinessType === 'grocery' || window._selectedFirstTimeBusinessType === 'clothing')
+            ? window._selectedFirstTimeBusinessType
+            : ((posSettings.businessType === 'grocery' || posSettings.businessType === 'clothing')
+                ? posSettings.businessType
+                : ((hiddenBizVal === 'grocery') ? 'grocery' : 'clothing'));
 
-        posSettings.businessType = 'clothing';
-        posSettings.enableVariantsMatrix = true;
+        posSettings.businessType = chosenType;
+        posSettings.enableVariantsMatrix = (chosenType === 'clothing');
+        posSettings.businessTypeLocked = true;
 
         setStore('pos_settings', JSON.stringify(posSettings));
+        if (typeof selectBusinessType === 'function') {
+            try { selectBusinessType(chosenType); } catch (_) { }
+        } else if (typeof applyBusinessTypeUI === 'function') {
+            try { applyBusinessTypeUI(); } catch (_) { }
+        }
 
         // إضافة المستخدم الأول كأدمن مع تشفير PIN في قاعدة البيانات
         const cleanSetupPin = String(pin || '')
@@ -1700,7 +1916,7 @@ window.executeFirstTimeSetup = async function () {
         document.getElementById('displayAdminName').innerText = name;
         document.getElementById('displayAdminPin').innerText = pin;
         const displayBizEl = document.getElementById('displayAdminBusinessType');
-        if (displayBizEl) displayBizEl.innerText = 'ملابس وأحذية وموضة 👕';
+        if (displayBizEl) displayBizEl.innerText = _getBusinessTypeDisplayLabel(chosenType);
 
         document.getElementById('currentUserDisplay').innerHTML = `<span style="opacity: 0.8;">👤</span><span>${currentUser.name} (مدير)</span>`;
         document.getElementById('currentWarehouseName').innerText = `📦 المخزن الرئيسي`;
@@ -1896,6 +2112,9 @@ window.closeSetupSuccessAndEnter = function () {
     if (wpBar) wpBar.classList.add('hidden');
     if (infoWidget) infoWidget.classList.add('hidden');
 
+    if (typeof applyBusinessTypeUI === 'function') {
+        try { applyBusinessTypeUI(); } catch (_) { }
+    }
     switchSection('dashboard');
     updateNotifications();
 };

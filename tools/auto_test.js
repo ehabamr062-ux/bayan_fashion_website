@@ -226,9 +226,16 @@ async function runAutoTest() {
                 } catch (e) { }
             });
 
-            // ب) نموذج الإعداد لأول مرة إن وجد
+            // ب) نموذج الإعداد لأول مرة إن وجد (الخطوة 1: اختيار المجال -> الخطوة 2: اسم المستخدم وكلمة المرور)
             const setupForm = page.locator('#firstTimeSetupForm');
             if (await setupForm.isVisible().catch(() => false)) {
+                const bizStep = page.locator('#setupStep1BusinessType');
+                if (await bizStep.isVisible().catch(() => false)) {
+                    await safeClick(page, '#setupBizCardClothing');
+                    await page.waitForTimeout(150);
+                    await safeClick(page, '#setupBusinessNextBtn');
+                    await page.waitForTimeout(250);
+                }
                 await safeFill(page, '#setupAdminName', 'المدير العام');
                 await safeFill(page, '#setupAdminPin', '1234');
                 await safeFill(page, '#setupAdminPinConfirm', '1234');

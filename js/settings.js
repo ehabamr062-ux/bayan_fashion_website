@@ -96,7 +96,10 @@ async function saveSettings() {
         showInquiryCostPrice: getChk('showInquiryCostPrice', currentSettings.showInquiryCostPrice || false),
         requireOriginalInvoiceForReturn: getChk('requireOriginalInvoiceForReturn', currentSettings.requireOriginalInvoiceForReturn !== undefined ? currentSettings.requireOriginalInvoiceForReturn : true),
         // Business Profile & UI Customization Settings
-        businessType: (document.getElementById('appBusinessTypeSelect')?.value) || (document.getElementById('appBusinessType')?.value) || currentSettings.businessType || "clothing",
+        businessTypeLocked: currentSettings.businessTypeLocked === true,
+        businessType: (currentSettings.businessTypeLocked === true && currentSettings.businessType)
+            ? currentSettings.businessType
+            : ((document.getElementById('appBusinessTypeSelect')?.value) || (document.getElementById('appBusinessType')?.value) || currentSettings.businessType || "clothing"),
         directToSalesOnLogin: getChk('directToSalesOnLogin', currentSettings.directToSalesOnLogin !== undefined ? currentSettings.directToSalesOnLogin : true),
         enableVariantsMatrix: getChk('enableVariantsMatrix', currentSettings.enableVariantsMatrix !== undefined ? currentSettings.enableVariantsMatrix : true),
         splitWholesaleRetailReports: getChk('splitWholesaleRetailReports', currentSettings.splitWholesaleRetailReports !== undefined ? currentSettings.splitWholesaleRetailReports : true),
@@ -192,6 +195,17 @@ function selectBusinessType(type) {
         selectEl.value = rawType;
     }
 
+    // 🔒 إذا كان النشاط مقفولاً نهائياً منذ الإعداد الأولي، تعطيل التغيير في الواجهة
+    let _savedSet = {};
+    try { _savedSet = JSON.parse(getStore('pos_settings') || '{}'); } catch (_) { }
+    const isBizLocked = _savedSet && _savedSet.businessTypeLocked === true;
+    if (selectEl) {
+        selectEl.disabled = isBizLocked;
+        selectEl.style.opacity = isBizLocked ? '0.68' : '1';
+        selectEl.style.cursor = isBizLocked ? 'not-allowed' : 'pointer';
+        selectEl.title = isBizLocked ? 'نوع النشاط مثبت نهائياً منذ الإعداد الأولي ولا يمكن تغييره' : '';
+    }
+
     // تحديث كارت المعاينة والشارة في شاشة الإعدادات
     const statusBadge = document.getElementById('businessTypeStatusBadge');
     const previewCard = document.getElementById('businessTypePreviewCard');
@@ -254,6 +268,19 @@ function selectBusinessType(type) {
 }
 
 function onBusinessTypeChange(type) {
+    let existingSettings = {};
+    try {
+        existingSettings = JSON.parse(getStore('pos_settings') || '{}');
+    } catch (e) { }
+
+    if (existingSettings && existingSettings.businessTypeLocked === true && existingSettings.businessType) {
+        selectBusinessType(existingSettings.businessType);
+        if (typeof showToast === 'function') {
+            showToast('🔒 نوع النشاط مثبت نهائياً في قاعدة البيانات منذ الإعداد الأولي ولا يمكن تغييره.', 'warning');
+        }
+        return;
+    }
+
     const rawType = (type === 'grocery' || type === 'supermarket') ? 'grocery' : 'clothing';
 
     // ضبط مصفوفة المقاسات والألوان بذكاء عند التبديل
