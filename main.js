@@ -171,6 +171,9 @@ function createWindow() {
     }
     openWindows.add(win);
 
+    // تمرير مسار جذر التطبيق الأصلي (app.asar) للواجهة لضمان إيجاد better-sqlite3 عند التشغيل من Hot Patch
+    process.env.BAYAN_APP_ROOT = __dirname;
+
     // ⚡ تحميل واجهة التحديث الفوري الخفيف (Hot Patch) إن وُجدت وكانت أحدث وأكثر أماناً، وإلا النسخة الأصلية
     const entryHtml = (typeof resolveHotPatchEntryHtml === 'function')
         ? resolveHotPatchEntryHtml()
@@ -2105,6 +2108,15 @@ ipcMain.handle('check-for-updates', async () => {
         console.log('[Updater] 🔒 Check blocked via IPC: Auto-updates are frozen.');
         return { success: false, frozen: true, message: 'التحديثات التلقائية مجمدة ومقفولة بناءً على رغبة العميل.' };
     }
+    // ⚡ فحص التحديث الفوري الخفيف (Hot Patch) أولاً قبل التحقق من المثبّت الكامل
+    if (typeof checkAndApplyHotPatch === 'function' && !isTestMode && app.isPackaged) {
+        try {
+            const hpRes = await checkAndApplyHotPatch({ manual: true });
+            if (hpRes && hpRes.updated) {
+                return { success: true, hotPatch: true, updateInfo: { version: hpRes.version } };
+            }
+        } catch (_) { }
+    }
     if (!autoUpdater) return { success: false, message: 'AutoUpdater not ready' };
     try {
         const checkResult = await autoUpdater.checkForUpdates();
@@ -2411,6 +2423,21 @@ async function checkAndApplyHotPatch(opts = {}) {
             }
         }
 
+        // دالة نسخ آمنة تعمل 100% داخل app.asar وخارجه (بدلاً من fs.cpSync التي قد تفشل مع asar)
+        const copyDirAsarSafe = (srcDir, destDir) => {
+            fs.mkdirSync(destDir, { recursive: true });
+            const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+            for (const ent of entries) {
+                const sPath = path.join(srcDir, ent.name);
+                const dPath = path.join(destDir, ent.name);
+                if (ent.isDirectory()) {
+                    copyDirAsarSafe(sPath, dPath);
+                } else if (ent.isFile()) {
+                    fs.writeFileSync(dPath, fs.readFileSync(sPath));
+                }
+            }
+        };
+
         // تجهيز مجلد staging بنسخ الأصول الثابتة والملفات غير المتغيرة محلياً
         fs.mkdirSync(stagingDir, { recursive: true });
         for (const staticDir of ['js', 'css', 'lib', 'fonts', 'media', 'mobile']) {
@@ -2418,7 +2445,7 @@ async function checkAndApplyHotPatch(opts = {}) {
             const fallbackDir = path.join(__dirname, staticDir);
             const pickDir = fs.existsSync(srcDir) ? srcDir : (fs.existsSync(fallbackDir) ? fallbackDir : null);
             if (pickDir) {
-                fs.cpSync(pickDir, path.join(stagingDir, staticDir), { recursive: true });
+                copyDirAsarSafe(pickDir, path.join(stagingDir, staticDir));
             }
         }
         for (const rootFile of ['index.html', 'version.json', 'version.txt', 'manifest.json', 'announcements.json']) {
@@ -2426,7 +2453,7 @@ async function checkAndApplyHotPatch(opts = {}) {
                 ? path.join(baseLocalDir, rootFile)
                 : path.join(__dirname, rootFile);
             if (fs.existsSync(srcF)) {
-                fs.copyFileSync(srcF, path.join(stagingDir, rootFile));
+                fs.writeFileSync(path.join(stagingDir, rootFile), fs.readFileSync(srcF));
             }
         }
 

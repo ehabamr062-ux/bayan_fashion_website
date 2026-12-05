@@ -1,7 +1,7 @@
 {
   "version": "5.2.1",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-05T20:16:30.208Z",
+  "generatedAt": "2026-12-05T21:10:07.117Z",
   "fileCount": 59,
   "files": {
     "index.html": "c4658f7929eba4ddb924ec5911b39c29ba3275eb2dd40bff510c5834376e56e2",
@@ -42,7 +42,7 @@
     "js/salesperson_manager.js": "8f42953723d6ab27038e8a4116503107d859d8899babf999fc28c46e5ade9299",
     "js/security.js": "a0b5fcfb21e3ffc8b7691e0d1b4884933ad7e9eef7d755b7480e00307cfc54cb",
     "js/settings.js": "4033d62541ed75538076118deb897c64d04114ace9835a3cc3f85b424d09d8cb",
-    "js/sqlite_manager.js": "42fb202b19d81dc0816dbb2505b16c84127c6ea1094e8b213edf459b439ae8f5",
+    "js/sqlite_manager.js": "bd242bd114da264ceb5586e4ac640bc310984d9e9ffc616aa9d65354878fbc35",
     "js/store.js": "bb4e4be7c34c58f68036c43af7d089af0b026114c819263280bf2a2f9bfe4255",
     "js/supabase_sync.js": "83b06b0a2778b5f19d1db67318dd45f5f99cdf14ab3f04387dc9868dbcea9705",
     "js/trash.js": "3ba9a7d8874603b4b25a02e7a422cb36815010801672fe3257104ebbcadb8f1e",

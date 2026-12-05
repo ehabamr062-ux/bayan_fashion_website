@@ -445,7 +445,18 @@
                 // ⚡ 1. محاولة التشغيل المباشر عبر محرك Native SQLite C++ (better-sqlite3) فائق السرعة والديمومة
                 if (this.isElectron && this.req && this.dbPath) {
                     try {
-                        const Database = this.req('better-sqlite3');
+                        let Database = null;
+                        try {
+                            Database = this.req('better-sqlite3');
+                        } catch (_primaryReqErr) {
+                            // 🛡️ عند التشغيل من مجلد Hot Patch، تحميل better-sqlite3 من جذر التطبيق الأصلي (app.asar)
+                            const appRoot = (typeof process !== 'undefined' && process.env && process.env.BAYAN_APP_ROOT) ? process.env.BAYAN_APP_ROOT : '';
+                            if (appRoot && this.path) {
+                                Database = this.req(this.path.join(appRoot, 'node_modules', 'better-sqlite3'));
+                            } else {
+                                throw _primaryReqErr;
+                            }
+                        }
                         if (typeof Database === 'function') {
                             const nativeDb = new Database(this.dbPath);
                             nativeDb.pragma('journal_mode = WAL');
