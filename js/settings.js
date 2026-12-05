@@ -3612,8 +3612,6 @@ window.updateHeaderWarehouseSelect = function () {
 
         if (container) {
             container.classList.add('warehouse-locked');
-            container.style.setProperty('cursor', 'not-allowed', 'important');
-            container.title = '🔒 المستودع مقفل: لا يمكن للموظف تغيير المخزن';
         }
 
         if (lockBadge) {
@@ -3645,8 +3643,6 @@ window.updateHeaderWarehouseSelect = function () {
 
         if (container) {
             container.classList.remove('warehouse-locked');
-            container.style.setProperty('cursor', 'pointer', 'important');
-            container.removeAttribute('title');
         }
 
         if (lockBadge) {

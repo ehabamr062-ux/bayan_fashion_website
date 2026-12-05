@@ -1450,16 +1450,17 @@ async function updateConnectionStatus(forcedState = null) {
     if (!_cachedStatusDiv || !_cachedStatusText) return;
 
     const isOnline = typeof forcedState === 'boolean' ? forcedState : navigator.onLine;
+    const targetTitle = isOnline ? 'متصل بالإنترنت' : 'غير متصل بالإنترنت';
+    _cachedStatusDiv.title = targetTitle;
+    _cachedStatusText.title = targetTitle;
     if (_lastConnectionState === isOnline) return; // منع إعادة الرسم غير الضروري
     _lastConnectionState = isOnline;
 
     if (isOnline) {
         _cachedStatusDiv.className = 'connection-status online';
-        _cachedStatusDiv.title = 'متصل بالإنترنت';
         _cachedStatusText.innerText = 'متصل';
     } else {
         _cachedStatusDiv.className = 'connection-status offline';
-        _cachedStatusDiv.title = 'غير متصل بالإنترنت';
         _cachedStatusText.innerText = 'أوفلاين';
     }
 }
