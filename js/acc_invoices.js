@@ -2696,12 +2696,16 @@ window.revertAndClearOldInvoice = async function (invId, type) {
                     }
                 } else {
                     let delta = 0;
-                    if (itType.includes('مرتجع بيع') || itType.includes('شراء') || itType.includes('تسوية') || itType.includes('جرد') || itType.includes('adj')) {
+                    if (itType.includes('مرتجع بيع')) {
                         delta = -baseQty;
-                    } else if (itType.includes('مرتجع شراء') || itType.includes('بيع')) {
+                    } else if (itType.includes('مرتجع شراء')) {
+                        delta = baseQty;
+                    } else if (itType.includes('شراء') || itType.includes('تسوية') || itType.includes('جرد') || itType.includes('adj')) {
+                        delta = -baseQty;
+                    } else if (itType.includes('بيع')) {
                         delta = baseQty;
                     }
-                    if (itType.includes('شراء') && item.previousCost !== undefined && item.previousCost !== null && !isNaN(parseFloat(item.previousCost))) {
+                    if (itType.includes('شراء') && !itType.includes('مرتجع') && item.previousCost !== undefined && item.previousCost !== null && !isNaN(parseFloat(item.previousCost))) {
                         p.cost = parseFloat(item.previousCost);
                     }
                     if (delta !== 0) {
@@ -3027,12 +3031,16 @@ async function deleteTransaction(idx) {
                                 }
                             } else {
                                 let delta = 0;
-                                if (itType.includes('مرتجع بيع') || itType.includes('شراء') || itType.includes('تسوية') || itType.includes('جرد') || itType.includes('adj')) {
+                                if (itType.includes('مرتجع بيع')) {
                                     delta = -baseQty;
-                                } else if (itType.includes('مرتجع شراء') || itType.includes('بيع')) {
+                                } else if (itType.includes('مرتجع شراء')) {
+                                    delta = baseQty;
+                                } else if (itType.includes('شراء') || itType.includes('تسوية') || itType.includes('جرد') || itType.includes('adj')) {
+                                    delta = -baseQty;
+                                } else if (itType.includes('بيع')) {
                                     delta = baseQty;
                                 }
-                                if (itType.includes('شراء') && item.previousCost !== undefined && item.previousCost !== null && !isNaN(parseFloat(item.previousCost))) {
+                                if (itType.includes('شراء') && !itType.includes('مرتجع') && item.previousCost !== undefined && item.previousCost !== null && !isNaN(parseFloat(item.previousCost))) {
                                     p.cost = parseFloat(item.previousCost);
                                 }
                                 if (delta !== 0) {
