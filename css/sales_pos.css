@@ -2889,3 +2889,218 @@
             background: #1e293b !important;
             color: #94a3b8 !important;
         }
+
+        /* =====================================================================
+           ✨ توحيد وتجميل تصميم شاشات مرتجع البيع ومرتجع الشراء (v5.2.1)
+           ===================================================================== */
+        #sales-return-section .products-panel,
+        #purchase-return-section .products-panel {
+            display: flex !important;
+            flex-direction: column !important;
+            background: #f8fafc !important;
+            border-radius: 14px !important;
+            overflow: hidden !important;
+        }
+
+        #sales-return-section .panel-header,
+        #purchase-return-section .panel-header {
+            width: 100% !important;
+            box-sizing: border-box !important;
+            padding: 10px 14px !important;
+            gap: 10px !important;
+            overflow: visible !important;
+            align-items: flex-end !important;
+            background: #ffffff !important;
+            border-bottom: 2px solid #e2e8f0 !important;
+        }
+
+        #sales-return-section .panel-header .search-container.header-column,
+        #purchase-return-section .panel-header .search-container.header-column {
+            width: 185px !important;
+            min-width: 165px !important;
+            flex-shrink: 0 !important;
+        }
+
+        #sales-return-section .panel-header .header-label-badge,
+        #purchase-return-section .panel-header .header-label-badge {
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 4px !important;
+            margin-bottom: 4px !important;
+            white-space: nowrap !important;
+        }
+
+        #sales-return-section .table-container,
+        #purchase-return-section .table-container {
+            flex: 1 1 auto !important;
+            min-height: 0 !important;
+            margin: 10px 12px !important;
+            padding: 0 !important;
+            border: 1.5px solid #cbd5e1 !important;
+            border-radius: 12px !important;
+            background: #ffffff !important;
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04) !important;
+            overflow-y: auto !important;
+            overflow-x: auto !important;
+        }
+
+        #sales-return-section .invoice-table,
+        #purchase-return-section .invoice-table {
+            width: 100% !important;
+            min-width: 100% !important;
+            border-collapse: collapse !important;
+            border: none !important;
+            border-radius: 0 !important;
+            margin: 0 !important;
+            table-layout: auto !important;
+        }
+
+        #sales-return-section .invoice-table thead,
+        #purchase-return-section .invoice-table thead {
+            background: linear-gradient(135deg, #0f172a, #1e293b) !important;
+        }
+
+        #sales-return-section .invoice-table thead th,
+        #purchase-return-section .invoice-table thead th {
+            background: transparent !important;
+            color: #ffffff !important;
+            font-weight: 800 !important;
+            font-size: 0.86rem !important;
+            padding: 11px 8px !important;
+            border-bottom: 2px solid #ef4444 !important;
+            border-radius: 0 !important;
+            white-space: nowrap !important;
+        }
+
+        #sales-return-section .invoice-table thead th.col-variant-size,
+        #purchase-return-section .invoice-table thead th.col-variant-size {
+            background: #064e3b !important;
+            color: #ffffff !important;
+        }
+
+        #sales-return-section .invoice-table thead th.col-variant-color,
+        #purchase-return-section .invoice-table thead th.col-variant-color {
+            background: #1e3a8a !important;
+            color: #ffffff !important;
+        }
+
+        #sales-return-section .invoice-table thead th:last-child,
+        #purchase-return-section .invoice-table thead th:last-child {
+            background: #dc2626 !important;
+            color: #ffffff !important;
+        }
+
+        #sales-return-section .invoice-summary-compact,
+        #purchase-return-section .invoice-summary-compact {
+            margin: 0 12px 10px 12px !important;
+            padding: 9px 14px !important;
+            border-radius: 12px !important;
+            border: 1.5px solid #cbd5e1 !important;
+            background: #ffffff !important;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
+        }
+
+        #sales-return-section .checkout-panel,
+        #purchase-return-section .checkout-panel {
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 10px !important;
+            background: #ffffff !important;
+            border: 1.5px solid #e2e8f0 !important;
+            border-radius: 14px !important;
+        }
+
+        #sales-return-section .checkout-panel > div,
+        #purchase-return-section .checkout-panel > div {
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+        }
+
+        #sales-return-section .checkout-panel .amounts-grid .amount-box,
+        #purchase-return-section .checkout-panel .amounts-grid .amount-box {
+            padding: 12px 14px !important;
+            border-radius: 12px !important;
+        }
+
+        #sales-return-section #salesReturnReason,
+        #purchase-return-section #purReturnReason {
+            width: 100% !important;
+            height: 44px !important;
+            border-radius: 10px !important;
+            border: 1.5px solid #fca5a5 !important;
+            background: #ffffff !important;
+            color: #0f172a !important;
+            font-weight: 800 !important;
+            font-size: 0.9rem !important;
+            padding: 0 12px !important;
+            box-sizing: border-box !important;
+        }
+
+        #sales-return-section .return-notes-card,
+        #purchase-return-section .return-notes-card {
+            flex: 1 1 auto !important;
+            display: flex !important;
+            flex-direction: column !important;
+            background: #f8fafc !important;
+            border: 1.5px solid #e2e8f0 !important;
+            border-radius: 12px !important;
+            padding: 10px 12px !important;
+            min-height: 76px !important;
+        }
+
+        #sales-return-section .return-notes-card textarea,
+        #purchase-return-section .return-notes-card textarea {
+            flex: 1 1 auto !important;
+            width: 100% !important;
+            min-height: 48px !important;
+            resize: none !important;
+            border: 1.5px solid #cbd5e1 !important;
+            border-radius: 8px !important;
+            padding: 8px 10px !important;
+            font-family: inherit !important;
+            font-size: 0.85rem !important;
+            font-weight: 700 !important;
+            color: #0f172a !important;
+            background: #ffffff !important;
+            box-sizing: border-box !important;
+            outline: none !important;
+        }
+
+        #sales-return-section .return-notes-card textarea:focus,
+        #purchase-return-section .return-notes-card textarea:focus {
+            border-color: #ef4444 !important;
+        }
+
+        #sales-return-section .checkout-panel .action-bar,
+        #purchase-return-section .checkout-panel .action-bar {
+            margin-top: auto !important;
+        }
+
+        body.dark-mode #sales-return-section .products-panel,
+        body.dark-mode #purchase-return-section .products-panel,
+        body.dark-mode #sales-return-section .panel-header,
+        body.dark-mode #purchase-return-section .panel-header,
+        body.dark-mode #sales-return-section .table-container,
+        body.dark-mode #purchase-return-section .table-container,
+        body.dark-mode #sales-return-section .invoice-summary-compact,
+        body.dark-mode #purchase-return-section .invoice-summary-compact,
+        body.dark-mode #sales-return-section .checkout-panel,
+        body.dark-mode #purchase-return-section .checkout-panel {
+            background: #0f172a !important;
+            border-color: #334155 !important;
+        }
+
+        body.dark-mode #sales-return-section .return-notes-card,
+        body.dark-mode #purchase-return-section .return-notes-card {
+            background: #1e293b !important;
+            border-color: #334155 !important;
+        }
+
+        body.dark-mode #sales-return-section .return-notes-card textarea,
+        body.dark-mode #purchase-return-section .return-notes-card textarea,
+        body.dark-mode #sales-return-section #salesReturnReason,
+        body.dark-mode #purchase-return-section #purReturnReason {
+            background: #0f172a !important;
+            color: #f8fafc !important;
+            border-color: #475569 !important;
+        }

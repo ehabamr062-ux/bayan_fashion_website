@@ -686,10 +686,23 @@ async function saveSalesReturn(force = false, accountChecked = false) {
 
             let fallbackSqlItems = null;
             const cleanStr = (s) => (s || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىي]/g, 'ي').replace(/\s+/g, ' ');
+            const _getItemFactor = (it) => {
+                const rawF = (it && it.selectedUnit && typeof it.selectedUnit === 'object') ? it.selectedUnit.factor : (it ? it.unitFactor : 1);
+                const f = parseFloat(rawF);
+                return (Number.isFinite(f) && f > 0) ? f : 1;
+            };
+            // تجميع الكميات المطلوبة بالوحدة الأساسية لكل (صنف + مقاس + لون) لمنع التجاوز عند تكرار الصنف بسطرين
+            const requestedByKey = new Map();
+            for (const it of returnCart) {
+                const k = `${cleanStr(it.name)}|${(it.selectedSize || it.size || '').trim()}|${(it.selectedColor || it.color || '').trim()}`;
+                const baseReq = (parseFloat(it.qty) || 0) * _getItemFactor(it);
+                requestedByKey.set(k, (requestedByKey.get(k) || 0) + baseReq);
+            }
             for (const item of returnCart) {
                 const itemClean = cleanStr(item.name);
                 const itemSize = (item.selectedSize || item.size || '').trim();
                 const itemColor = (item.selectedColor || item.color || '').trim();
+                const itemKey = `${itemClean}|${itemSize}|${itemColor}`;
 
                 let origItems = (window.transactions || transactions || []).filter(t =>
                     String(t.invoiceId) === String(originalInvoiceId) &&
@@ -713,8 +726,8 @@ async function saveSalesReturn(force = false, accountChecked = false) {
                 const esc = (typeof escapeHtml === 'function')
                     ? escapeHtml
                     : (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
-                const reqReturnQty = parseFloat(item.qty) || 0;
-                const totalSoldQty = origItems.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
+                const reqReturnQty = requestedByKey.get(itemKey) || ((parseFloat(item.qty) || 0) * _getItemFactor(item));
+                const totalSoldQty = origItems.reduce((sum, i) => sum + ((parseFloat(i.qty) || 0) * _getItemFactor(i)), 0);
                 let otherReturns = (window.transactions || transactions || []).filter(t =>
                     String(t.originalInvoiceId) === String(originalInvoiceId) &&
                     (cleanStr(t.product) === itemClean || cleanStr(t.productName) === itemClean || (item.id && (t.productId == item.id || t.product == item.id))) &&
@@ -733,7 +746,7 @@ async function saveSalesReturn(force = false, accountChecked = false) {
                         (!isEditMode || String(t.invoiceId) !== String(editingInvoiceId))
                     );
                 }
-                const alreadyReturned = otherReturns.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
+                const alreadyReturned = otherReturns.reduce((sum, i) => sum + ((parseFloat(i.qty) || 0) * _getItemFactor(i)), 0);
                 const maxAllowed = Math.max(0, totalSoldQty - alreadyReturned);
 
                 if (totalSoldQty <= 0 || reqReturnQty <= 0 || reqReturnQty > maxAllowed) {
@@ -844,6 +857,7 @@ async function saveSalesReturn(force = false, accountChecked = false) {
                     return s.includes('فيزا') || s.includes('فودافون') || (s.includes('كاش') && !s.includes('نقدي')) || s.includes('محفظ') || s.includes('بنك') || s.includes('شيك') || s.includes('تحويل') || s.includes('اجل') || s.includes('حساب');
                 };
                 (window.transactions || []).forEach(t => {
+                    if (!t || String(t.status || '').toLowerCase() === 'void') return;
                     if (isNonCash(t.method)) return;
                     const type = t.type || '';
                     const amt = (t.isInvoiceHead || t.isInvoiceHead === undefined) ? (parseFloat(t.paidAmount !== undefined ? t.paidAmount : (t.paid !== undefined ? t.paid : t.total)) || 0) : 0;
@@ -1062,6 +1076,8 @@ async function saveSalesReturn(force = false, accountChecked = false) {
                 partner: finalPartner,
 
                 reason: reason,
+
+                notes: (document.getElementById('salesReturnNotes')?.value || '').trim(),
 
                 user: currentUser ? currentUser.name : '-',
 
@@ -1875,6 +1891,8 @@ async function savePurchaseReturn(force = false, accountChecked = false) {
                 partner: finalPartner,
 
                 reason: reason,
+
+                notes: (document.getElementById('purReturnNotes')?.value || '').trim(),
 
                 user: currentUser ? currentUser.name : '-',
 

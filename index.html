@@ -1546,24 +1546,24 @@
                         style="display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
 
                         <!-- Stats -->
-                        <div style="display: flex; gap: 8px; flex: 1; min-width: 250px;">
+                        <div style="display: flex; gap: 8px; flex: 1; min-width: 250px; flex-wrap: wrap;">
                             <div
-                                style="background: white; padding: 4px 8px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 6px; box-shadow: 0 1px 2px rgba(0,0,0,0.02);">
-                                <span style="font-size: 0.75rem; color: #64748b; font-weight: 800;">📦</span>
+                                style="background: #f8fafc; padding: 5px 10px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 6px;">
+                                <span style="font-size: 0.78rem; color: #475569; font-weight: 800;">📦 الأصناف:</span>
                                 <span id="returnItemsCount"
-                                    style="font-size: 1rem; font-weight: 900; color: #f97316;">0</span>
+                                    style="font-size: 0.98rem; font-weight: 900; color: #ea580c;">0</span>
                             </div>
                             <div
-                                style="background: white; padding: 4px 8px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 6px; box-shadow: 0 1px 2px rgba(0,0,0,0.02);">
-                                <span style="font-size: 0.75rem; color: #64748b; font-weight: 800;">🔢</span>
+                                style="background: #f8fafc; padding: 5px 10px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 6px;">
+                                <span style="font-size: 0.78rem; color: #475569; font-weight: 800;">🔢 الكمية:</span>
                                 <span id="returnTotalQty"
-                                    style="font-size: 1rem; font-weight: 900; color: #f97316;">0</span>
+                                    style="font-size: 0.98rem; font-weight: 900; color: #ea580c;">0</span>
                             </div>
                             <div
-                                style="background: white; padding: 4px 12px; border-radius: 8px; border: 1px solid #cbd5e1; display: flex; align-items: center; gap: 8px; box-shadow: inset 0 1px 2px rgba(255,255,255,0.5);">
-                                <span style="font-size: 0.75rem; color: #475569; font-weight: 800;">💰</span>
+                                style="background: #fef2f2; padding: 5px 12px; border-radius: 8px; border: 1px solid #fecaca; display: flex; align-items: center; gap: 6px;">
+                                <span style="font-size: 0.78rem; color: #991b1b; font-weight: 800;">💰 المجموع:</span>
                                 <span id="salesReturnSubTotal"
-                                    style="font-size: 1.1rem; font-weight: 900; color: #0f172a;">0.00</span>
+                                    style="font-size: 1.05rem; font-weight: 900; color: #991b1b;">0.00</span>
                             </div>
                         </div>
 
@@ -1701,8 +1701,8 @@
                     </div>
                 </div>
 
-                <div style="margin-top:15px; margin-bottom:15px;">
-                    <label class="form-label">سبب الإرجاع:</label>
+                <div style="background: #fef2f2; padding: 10px 12px; border-radius: 12px; border: 1px solid #fecaca;">
+                    <label class="form-label" style="font-size: 0.8rem; color: #991b1b; font-weight: 900; display: block; margin-bottom: 6px;">📋 سبب الإرجاع:</label>
                     <select id="salesReturnReason" class="search-input">
                         <option value="تالف">تالف / معيب</option>
                         <option value="غير مطابق">غير مطابق للمواصفات</option>
@@ -1712,12 +1712,11 @@
                     </select>
                 </div>
 
-                <div style="margin-top:15px; width:100%;">
-                    <label class="form-label" style="font-weight: 800; font-size: 0.85rem;">خيارات رد المبلغ
-                        للعميل:</label>
-                    <div style="margin-top: 6px; width:100%;">
+                <div style="width:100%; background: #f8fafc; padding: 10px 12px; border-radius: 12px; border: 1px solid #e2e8f0;">
+                    <label class="form-label" style="font-weight: 900; font-size: 0.8rem; color: #334155; display: block; margin-bottom: 6px;">💳 خيارات رد المبلغ للعميل:</label>
+                    <div style="width:100%;">
                         <select id="sales-return-sectionPaymentMethodSelect" onchange="selectMethod(this)"
-                            style="width: 100%; height: 48px; border-radius: 12px; border: 2px solid var(--accent-gold); padding: 0 10px; font-weight: 800; font-size: 0.92rem; background: var(--card-bg); color: var(--text-primary); cursor: pointer; outline: none; transition: 0.3s; box-shadow: 0 3px 8px rgba(0,0,0,0.05); text-align: right;">
+                            style="width: 100%; height: 44px; border-radius: 10px; border: 2px solid var(--accent-gold); padding: 0 10px; font-weight: 800; font-size: 0.9rem; background: var(--card-bg); color: var(--text-primary); cursor: pointer; outline: none; transition: 0.3s; box-shadow: 0 2px 6px rgba(0,0,0,0.04); text-align: right;">
                             <option value="نقدي (من الخزنة)" data-id="cash" data-type="cash" data-method="cash">💵 نقدي
                                 (من الخزنة / الدرج)</option>
                             <option value="فودافون كاش" data-id="vodafone_cash" data-type="bank" data-method="bank">📱
@@ -1730,6 +1729,11 @@
                                 ⏳ خصم من حساب العميل (آجل)</option>
                         </select>
                     </div>
+                </div>
+
+                <div class="return-notes-card">
+                    <label for="salesReturnNotes" style="font-size: 0.8rem; font-weight: 900; color: #475569; margin-bottom: 6px; display: block;">📝 ملاحظات المرتجع (اختياري):</label>
+                    <textarea id="salesReturnNotes" rows="2" placeholder="اكتب أي ملاحظات إضافية عن حالة البضاعة أو سبب الإرجاع..."></textarea>
                 </div>
 
                 <div class="action-bar"
@@ -1883,24 +1887,24 @@
                         style="display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
 
                         <!-- Stats -->
-                        <div style="display: flex; gap: 8px; flex: 1; min-width: 250px;">
+                        <div style="display: flex; gap: 8px; flex: 1; min-width: 250px; flex-wrap: wrap;">
                             <div
-                                style="background: white; padding: 4px 8px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 6px; box-shadow: 0 1px 2px rgba(0,0,0,0.02);">
-                                <span style="font-size: 0.75rem; color: #64748b; font-weight: 800;">📦</span>
+                                style="background: #f8fafc; padding: 5px 10px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 6px;">
+                                <span style="font-size: 0.78rem; color: #475569; font-weight: 800;">📦 الأصناف:</span>
                                 <span id="purReturnItemsCount"
-                                    style="font-size: 1rem; font-weight: 900; color: #e11d48;">0</span>
+                                    style="font-size: 0.98rem; font-weight: 900; color: #e11d48;">0</span>
                             </div>
                             <div
-                                style="background: white; padding: 4px 8px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 6px; box-shadow: 0 1px 2px rgba(0,0,0,0.02);">
-                                <span style="font-size: 0.75rem; color: #64748b; font-weight: 800;">🔢</span>
+                                style="background: #f8fafc; padding: 5px 10px; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 6px;">
+                                <span style="font-size: 0.78rem; color: #475569; font-weight: 800;">🔢 الكمية:</span>
                                 <span id="purReturnTotalQty"
-                                    style="font-size: 1rem; font-weight: 900; color: #e11d48;">0</span>
+                                    style="font-size: 0.98rem; font-weight: 900; color: #e11d48;">0</span>
                             </div>
                             <div
-                                style="background: white; padding: 4px 12px; border-radius: 8px; border: 1px solid #cbd5e1; display: flex; align-items: center; gap: 8px; box-shadow: inset 0 1px 2px rgba(255,255,255,0.5);">
-                                <span style="font-size: 0.75rem; color: #475569; font-weight: 800;">💰</span>
+                                style="background: #fff1f2; padding: 5px 12px; border-radius: 8px; border: 1px solid #fecdd3; display: flex; align-items: center; gap: 6px;">
+                                <span style="font-size: 0.78rem; color: #9f1239; font-weight: 800;">💰 المجموع:</span>
                                 <span id="purReturnSubTotal"
-                                    style="font-size: 1.1rem; font-weight: 900; color: #0f172a;">0.00</span>
+                                    style="font-size: 1.05rem; font-weight: 900; color: #9f1239;">0.00</span>
                             </div>
                         </div>
 
@@ -2072,6 +2076,11 @@
                         <span class="amount-value" id="purReturnTotalAmount"
                             style="font-size: 1.5rem; font-weight: 900;">0.00</span>
                     </div>
+                </div>
+
+                <div class="return-notes-card">
+                    <label for="purReturnNotes" style="font-size: 0.8rem; font-weight: 900; color: #475569; margin-bottom: 6px; display: block;">📝 ملاحظات مرتجع الشراء (اختياري):</label>
+                    <textarea id="purReturnNotes" rows="2" placeholder="اكتب أي ملاحظات إضافية عن البضاعة المرتجعة للمورد..."></textarea>
                 </div>
 
                 <div class="action-bar"
