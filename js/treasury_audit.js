@@ -467,12 +467,10 @@ async function updateTreasuryAuditStats() {
     });
 
     // 🎯 المعادلة المحاسبية الحقيقية والمنطقية:
-    // الفارق = (الفلوس الفعلية المحصلة - المصروفات) - المبيعات المطلوبة
-    // 1. لو المحصل 500 والمبيعات 168.5 👈 زيادة +331.50 ج.م 🟢
-    // 2. لو المحصل 200 والمبيعات 500 👈 عجز -300.00 ج.م 🔴
-    // 3. لو المحصل 500 والمبيعات 500 👈 متطابق 0.00 ⚖️
+    // الفارق = (الفلوس الفعلية المحصلة بالدرج + المصروفات الخارجة منه) - المبيعات المطلوبة
+    // مثال: مبيعات 1000 ومصروفات 200 ومحصل فعلي 800 👈 (800 + 200) - 1000 = 0.00 (متطابق ⚖️)
     let netDiff = 0;
-    const netActual = actualCollected - expensesTotal;
+    const netActual = actualCollected + expensesTotal;
     if (actualCollected > 0 || expensesTotal > 0) {
         netDiff = netActual - salesTotal;
     } else {
