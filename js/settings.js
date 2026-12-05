@@ -322,11 +322,26 @@ function applyBusinessTypeUI() {
         settings = JSON.parse(getStore('pos_settings') || '{}');
     } catch (e) { }
 
-    const rawBType = (document.getElementById('appBusinessTypeSelect') ? document.getElementById('appBusinessTypeSelect').value : null)
+    // 🔒 الأولوية دائماً لقيمة النشاط المحفوظة في قاعدة البيانات (pos_settings) قبل القيمة الافتراضية في HTML
+    const rawBType = settings.businessType
+        || (document.getElementById('appBusinessTypeSelect') ? document.getElementById('appBusinessTypeSelect').value : null)
         || (document.getElementById('appBusinessType') ? document.getElementById('appBusinessType').value : null)
-        || settings.businessType
         || 'clothing';
     const currentBType = (rawBType === 'grocery' || rawBType === 'supermarket') ? 'grocery' : 'clothing';
+
+    // مزامنة حقول الإعدادات في الـ DOM مع القيمة الحقيقية المحفوظة
+    const _selBiz = document.getElementById('appBusinessTypeSelect');
+    const _hidBiz = document.getElementById('appBusinessType');
+    if (_hidBiz && _hidBiz.value !== currentBType) _hidBiz.value = currentBType;
+    if (_selBiz) {
+        if (_selBiz.value !== currentBType) _selBiz.value = currentBType;
+        if (settings.businessTypeLocked === true) {
+            _selBiz.disabled = true;
+            _selBiz.style.opacity = '0.68';
+            _selBiz.style.cursor = 'not-allowed';
+            _selBiz.title = 'نوع النشاط مثبت نهائياً منذ الإعداد الأولي ولا يمكن تغييره';
+        }
+    }
 
     const variantsCheck = document.getElementById('enableVariantsMatrix');
     const isLockedGrocery = (currentBType === 'grocery' && settings.businessTypeLocked === true);
