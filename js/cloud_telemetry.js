@@ -115,7 +115,7 @@
                 triggerSource: triggerSource,
                 installDate: installDate ? new Date(installDate).toLocaleDateString('ar-EG') : '---',
                 lastActive: new Date().toLocaleString('ar-EG'),
-                appVersion: (typeof window.APP_VERSION !== 'undefined' ? window.APP_VERSION : (window.appVersion || 'V5.2.0')),
+                appVersion: (typeof window.APP_VERSION !== 'undefined' ? window.APP_VERSION : (window.appVersion || 'V5.2.1')),
                 ...onlineStore
             };
         },
@@ -469,8 +469,8 @@
         _readCurrentVersionClean: function () {
             const raw = (typeof window.APP_VERSION !== 'undefined')
                 ? window.APP_VERSION
-                : ((typeof window.appVersion !== 'undefined') ? window.appVersion : '5.2.0');
-            return String(raw || '5.2.0').replace(/^v/i, '').trim();
+                : ((typeof window.appVersion !== 'undefined') ? window.appVersion : '5.2.1');
+            return String(raw || '5.2.1').replace(/^v/i, '').trim();
         },
 
         /**
@@ -650,7 +650,7 @@
                 const errMsg = (err && err.message) ? err.message : String(err);
                 const stack = (err && err.stack) ? err.stack.split('\n').slice(0, 3).join('\n') : '';
                 const shop = readSafeStore('shopName', 'غير محدد');
-                const version = (typeof window.APP_VERSION !== 'undefined') ? window.APP_VERSION : '5.2.0';
+                const version = (typeof window.APP_VERSION !== 'undefined') ? window.APP_VERSION : '5.2.1';
                 const platform = this.detectPlatform();
 
                 const msg = `⚠️ <b>تنبيه خطأ برمجي - بَيَان POS (v${version})</b>\n` +
@@ -689,7 +689,7 @@
                     const shop = readSafeStore('shopName', 'مستخدم جديد');
                     const phone = readSafeStore('shopPhone1') || readSafeStore('shopPhone') || 'غير مسجل';
                     const plan = (typeof window.getBayanPlan === 'function') ? window.getBayanPlan() : 'باقة نسخة المجانية';
-                    const version = (typeof window.APP_VERSION !== 'undefined') ? window.APP_VERSION : '5.2.0';
+                    const version = (typeof window.APP_VERSION !== 'undefined') ? window.APP_VERSION : '5.2.1';
                     const platform = this.detectPlatform();
                     const originUrl = (typeof window !== 'undefined' && window.location && window.location.href && window.location.href.startsWith('http'))
                         ? (window.location.origin + window.location.pathname)
@@ -824,7 +824,7 @@
 
                 const shop = readSafeStore('shopName', 'غير مسمى');
                 const phone = readSafeStore('shopPhone1') || readSafeStore('shopPhone') || 'غير مسجل';
-                const version = (typeof window.APP_VERSION !== 'undefined') ? window.APP_VERSION : '5.2.0';
+                const version = (typeof window.APP_VERSION !== 'undefined') ? window.APP_VERSION : '5.2.1';
                 const platform = this.detectPlatform();
 
                 let header = '🧾 <b>نشاط فواتير POS — محطة استخدام جديدة!</b>';

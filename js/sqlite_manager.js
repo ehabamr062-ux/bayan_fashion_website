@@ -521,7 +521,7 @@
                             } catch (reqErr) { }
                         }
                         if (typeof initSqlJs !== 'function') {
-                            await this._loadScript('lib/sql-wasm.js?v=5.2.0');
+                            await this._loadScript('lib/sql-wasm.js?v=5.2.1');
                         }
                     }
                     const config = {};
@@ -587,7 +587,7 @@
                     if (!config.wasmBinary && typeof window !== 'undefined') {
                         try {
                             if (!window.SQL_WASM_BASE64) {
-                                await this._loadScript('lib/sql-wasm-binary.js?v=5.2.0');
+                                await this._loadScript('lib/sql-wasm-binary.js?v=5.2.1');
                             }
                             const decoded = decodeInlineBase64Wasm();
                             if (decoded) {
