@@ -2497,3 +2497,60 @@ window.gracefulCleanShutdown = function() {
 
     console.log("✅ [Bayan Core] Clean shutdown completed successfully (Zero Lag).");
 };
+
+// =========================================================================
+// ⚡ ربط محرك التحديث الفوري الخفيف (Hot UI Patch) في الواجهة
+// =========================================================================
+(function initHotPatchRendererBridge() {
+    try {
+        if (typeof require === 'undefined') return;
+        const { ipcRenderer } = require('electron');
+        if (!ipcRenderer) return;
+
+        // 1. تأكيد نجاح إقلاع الواجهة لنواة إلكترون (لتعطيل التراجع التلقائي Auto-Rollback)
+        const sendBootOk = () => {
+            try { ipcRenderer.send('hot-patch-boot-ok'); } catch (_) { }
+        };
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => setTimeout(sendBootOk, 1200));
+        } else {
+            setTimeout(sendBootOk, 1200);
+        }
+
+        // 2. استقبال إشعار جاهزية التحديث الفوري الخفيف وإظهار شريط تطبيق فوري في ثانية واحدة
+        ipcRenderer.on('hot-patch-ready', (_ev, info) => {
+            const ver = (info && info.version) ? String(info.version) : '';
+            const count = (info && info.changedFilesCount) ? Number(info.changedFilesCount) : 0;
+            if (document.getElementById('bayanHotPatchBanner')) return;
+
+            const banner = document.createElement('div');
+            banner.id = 'bayanHotPatchBanner';
+            banner.style.cssText = 'position:fixed; bottom:18px; left:18px; z-index:999999; background:linear-gradient(135deg,#065f46,#047857); color:#ffffff; border:2px solid #34d399; border-radius:14px; padding:12px 16px; box-shadow:0 12px 30px rgba(0,0,0,0.35); display:flex; align-items:center; gap:12px; font-family:Cairo,sans-serif; direction:rtl; max-width:92vw;';
+            banner.innerHTML = `
+                <div style="font-size:1.5rem;">⚡</div>
+                <div style="display:flex; flex-direction:column; gap:2px;">
+                    <div style="font-weight:900; font-size:0.9rem;">تحديث فوري خفيف جاهز (V${ver})</div>
+                    <div style="font-size:0.76rem; color:#d1fae5; font-weight:700;">تم تنزيل ${count > 0 ? count + ' ملف' : 'التحديث'} بدون تسطيب — يُطبّق في ثانية واحدة</div>
+                </div>
+                <button type="button" id="bayanApplyHotPatchBtn" style="background:#ffffff; color:#065f46; border:none; border-radius:10px; padding:8px 14px; font-weight:900; font-size:0.82rem; cursor:pointer; white-space:nowrap;">تطبيق الآن ⚡</button>
+                <button type="button" onclick="document.getElementById('bayanHotPatchBanner')?.remove()" style="background:rgba(255,255,255,0.16); color:#fff; border:none; border-radius:8px; width:28px; height:28px; font-weight:900; cursor:pointer;">✕</button>
+            `;
+            document.body.appendChild(banner);
+
+            const applyBtn = document.getElementById('bayanApplyHotPatchBtn');
+            if (applyBtn) {
+                applyBtn.addEventListener('click', async () => {
+                    if (typeof hasAnyUnsavedData === 'function' && hasAnyUnsavedData()) {
+                        if (typeof showToast === 'function') {
+                            showToast('⚠️ يرجى حفظ الفاتورة المفتوحة أولاً ثم الضغط على «تطبيق الآن»', 'warning');
+                        }
+                        return;
+                    }
+                    applyBtn.disabled = true;
+                    applyBtn.textContent = 'جاري التحديث...';
+                    await ipcRenderer.invoke('apply-hot-patch-reload');
+                });
+            }
+        });
+    } catch (_) { }
+})();

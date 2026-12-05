@@ -1,0 +1,78 @@
+name: Generate Hot Patch Manifest
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'index.html'
+      - 'version.json'
+      - 'js/**'
+      - 'css/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build hot_patch_manifest.json with SHA-256 hashes
+        run: |
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          const crypto = require("crypto");
+
+          const verJson = JSON.parse(fs.readFileSync("version.json", "utf8"));
+          const files = {};
+          const addFile = (rel) => {
+            const p = rel.replace(/\\/g, "/");
+            if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+              const h = crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+              files[p] = h;
+            }
+          };
+
+          addFile("index.html");
+          addFile("version.json");
+          for (const dir of ["js", "css"]) {
+            if (!fs.existsSync(dir)) continue;
+            const list = fs.readdirSync(dir).sort();
+            for (const name of list) {
+              if (name.endsWith(".js") || name.endsWith(".css")) {
+                addFile(path.join(dir, name));
+              }
+            }
+          }
+
+          const manifest = {
+            version: verJson.version || "5.2.1",
+            minNativeVersion: verJson.minNativeVersion || verJson.version || "5.2.1",
+            generatedAt: new Date().toISOString(),
+            fileCount: Object.keys(files).length,
+            files
+          };
+          fs.writeFileSync("hot_patch_manifest.json", JSON.stringify(manifest, null, 2) + "\n", "utf8");
+          console.log("Generated hot_patch_manifest.json for v" + manifest.version + " (" + manifest.fileCount + " files)");
+          '
+
+      - name: Commit and push updated manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add hot_patch_manifest.json
+          if git diff --cached --quiet; then
+            echo "Manifest already up to date."
+          else
+            git commit -m "chore(hot-patch): auto-update manifest [skip ci]"
+            git push
+          fi

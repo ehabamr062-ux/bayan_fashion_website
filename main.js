@@ -171,7 +171,20 @@ function createWindow() {
     }
     openWindows.add(win);
 
-    win.loadFile(path.join(__dirname, 'index.html'));
+    // ⚡ تحميل واجهة التحديث الفوري الخفيف (Hot Patch) إن وُجدت وكانت أحدث وأكثر أماناً، وإلا النسخة الأصلية
+    const entryHtml = (typeof resolveHotPatchEntryHtml === 'function')
+        ? resolveHotPatchEntryHtml()
+        : path.join(__dirname, 'index.html');
+
+    // 🛡️ حارس التراجع التلقائي (Auto-Rollback) إذا فشل تحميل ملف التحديث الخفيف لأي سبب
+    win.webContents.on('did-fail-load', (_ev, errorCode, errorDescription, validatedURL) => {
+        if (errorCode === -3) return; // تجاهل الإلغاء المتعمد
+        if (typeof handleHotPatchLoadFailure === 'function' && handleHotPatchLoadFailure(win, errorDescription, validatedURL)) {
+            return;
+        }
+    });
+
+    win.loadFile(entryHtml);
 
     // 🔒 تحصين أمان النوافذ والروابط الخارجية (Electron Security Hardening)
     win.webContents.setWindowOpenHandler(({ url }) => {
@@ -2154,8 +2167,362 @@ ipcMain.handle('quit-and-install-update', async () => {
 
 try { ipcMain.removeHandler('get-app-version'); } catch (e) { }
 ipcMain.handle('get-app-version', () => {
+    if (typeof getEffectiveAppVersion === 'function') {
+        return getEffectiveAppVersion();
+    }
     return app.getVersion() || '5.2.1';
 });
+
+// =========================================================================
+// ⚡ محرك التحديث الفوري الخفيف للواجهة (Hot UI Patch Engine — 1-2 sec reload)
+// ينزّل فقط ملفات index.html / js / css المتغيرة مع فحص SHA-256 وتراجع تلقائي
+// =========================================================================
+const HOT_PATCH_BASE_URLS = [
+    'https://ehabamr062-ux.github.io/bayan_fashion_website',
+    'https://raw.githubusercontent.com/ehabamr062-ux/bayan_fashion_website/main'
+];
+const https = require('https');
+let _activeHotPatchVersion = null;
+let _hotPatchCheckInFlight = false;
+
+function getHotPatchRootDir() {
+    return path.join(getBayanDbDir(), 'hot_patch');
+}
+function getHotPatchActiveDir() {
+    return path.join(getHotPatchRootDir(), 'active');
+}
+function getHotPatchMetaPath() {
+    return path.join(getHotPatchRootDir(), 'meta.json');
+}
+
+function compareSemverParts(v1, v2) {
+    const p1 = String(v1 || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    const p2 = String(v2 || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(p1.length, p2.length, 3); i++) {
+        const a = p1[i] || 0;
+        const b = p2[i] || 0;
+        if (a > b) return 1;
+        if (a < b) return -1;
+    }
+    return 0;
+}
+
+function readHotPatchMeta() {
+    try {
+        const metaPath = getHotPatchMetaPath();
+        if (!fs.existsSync(metaPath)) return null;
+        return JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    } catch (_) {
+        return null;
+    }
+}
+
+function writeHotPatchMeta(meta) {
+    try {
+        const rootDir = getHotPatchRootDir();
+        if (!fs.existsSync(rootDir)) fs.mkdirSync(rootDir, { recursive: true });
+        fs.writeFileSync(getHotPatchMetaPath(), JSON.stringify(meta, null, 2), 'utf8');
+    } catch (_) { }
+}
+
+function clearHotPatchActive(reason) {
+    try {
+        console.warn('[HotPatch] Clearing active hot patch:', reason || 'cleanup');
+        const activeDir = getHotPatchActiveDir();
+        if (fs.existsSync(activeDir)) fs.rmSync(activeDir, { recursive: true, force: true });
+        const metaPath = getHotPatchMetaPath();
+        if (fs.existsSync(metaPath)) fs.unlinkSync(metaPath);
+        _activeHotPatchVersion = null;
+    } catch (e) {
+        console.warn('[HotPatch] Cleanup warning:', e.message);
+    }
+}
+
+function getEffectiveAppVersion() {
+    const nativeVer = app.getVersion() || '5.2.1';
+    if (_activeHotPatchVersion && compareSemverParts(_activeHotPatchVersion, nativeVer) > 0) {
+        return _activeHotPatchVersion;
+    }
+    return nativeVer;
+}
+
+function resolveHotPatchEntryHtml() {
+    const fallback = path.join(__dirname, 'index.html');
+    // تعطيل Hot Patch في وضع الاختبار الآلي أو وضع التطوير غير المُحزَّم
+    if (isTestMode || !app.isPackaged) return fallback;
+
+    const meta = readHotPatchMeta();
+    const activeHtml = path.join(getHotPatchActiveDir(), 'index.html');
+    const nativeVer = app.getVersion() || '5.2.1';
+
+    if (!meta || !meta.version || !fs.existsSync(activeHtml)) {
+        return fallback;
+    }
+
+    // إذا تم تثبيت نسخة EXE أحدث من أو تساوي الباتش -> نظّف الباتش القديم واستخدم النسخة الأصلية
+    if (compareSemverParts(meta.version, nativeVer) <= 0) {
+        clearHotPatchActive('native_version_caught_up');
+        return fallback;
+    }
+
+    // التحقق من توافق الحد الأدنى لنسخة Electron الأصلية
+    if (meta.minNativeVersion && compareSemverParts(nativeVer, meta.minNativeVersion) < 0) {
+        clearHotPatchActive('min_native_version_mismatch');
+        return fallback;
+    }
+
+    // حارس الإقلاع: إذا فشل الباتش مرتين متتاليتين في الإقلاع -> تراجع تلقائي فوري للنسخة الأصلية
+    const attempts = Number(meta.bootAttempts || 0);
+    if (!meta.verified && attempts >= 2) {
+        clearHotPatchActive('boot_attempts_exceeded');
+        return fallback;
+    }
+
+    if (!meta.verified) {
+        meta.bootAttempts = attempts + 1;
+        writeHotPatchMeta(meta);
+    }
+
+    _activeHotPatchVersion = meta.version;
+    console.log(`⚡ [HotPatch] Loading active UI patch v${meta.version} from ${activeHtml}`);
+    return activeHtml;
+}
+
+function handleHotPatchLoadFailure(win, errorDescription, validatedURL) {
+    if (!_activeHotPatchVersion) return false;
+    console.error(`🛡️ [HotPatch] Load failed (${errorDescription} | ${validatedURL}) — rolling back to bundled index.html`);
+    clearHotPatchActive('did_fail_load');
+    if (win && !win.isDestroyed()) {
+        win.loadFile(path.join(__dirname, 'index.html'));
+    }
+    return true;
+}
+
+function sha256Buffer(buf) {
+    return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function sha256File(filePath) {
+    try {
+        if (!fs.existsSync(filePath)) return null;
+        return sha256Buffer(fs.readFileSync(filePath));
+    } catch (_) {
+        return null;
+    }
+}
+
+function fetchHttpsBuffer(urlStr, timeoutMs = 15000, redirectsLeft = 4) {
+    return new Promise((resolve, reject) => {
+        const req = https.get(urlStr, { timeout: timeoutMs, headers: { 'User-Agent': 'BayanPOS-HotPatch/1.0', 'Cache-Control': 'no-cache' } }, (res) => {
+            if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
+                res.resume();
+                const nextUrl = new URL(res.headers.location, urlStr).toString();
+                return fetchHttpsBuffer(nextUrl, timeoutMs, redirectsLeft - 1).then(resolve).catch(reject);
+            }
+            if (res.statusCode !== 200) {
+                res.resume();
+                return reject(new Error(`HTTP ${res.statusCode} for ${urlStr}`));
+            }
+            const chunks = [];
+            res.on('data', c => chunks.push(c));
+            res.on('end', () => resolve(Buffer.concat(chunks)));
+            res.on('error', reject);
+        });
+        req.on('timeout', () => { req.destroy(new Error(`Timeout fetching ${urlStr}`)); });
+        req.on('error', reject);
+    });
+}
+
+async function fetchFromMirrors(relPath) {
+    let lastErr = null;
+    const cleanRel = String(relPath || '').replace(/^\/+/, '');
+    const cacheBust = `?t=${Date.now()}`;
+    for (const base of HOT_PATCH_BASE_URLS) {
+        try {
+            const buf = await fetchHttpsBuffer(`${base}/${cleanRel}${cacheBust}`, 15000);
+            return buf;
+        } catch (e) {
+            lastErr = e;
+        }
+    }
+    throw lastErr || new Error('All mirrors failed for ' + cleanRel);
+}
+
+function isSafeRelPatchPath(relPath) {
+    if (!relPath || typeof relPath !== 'string') return false;
+    if (relPath.includes('..') || path.isAbsolute(relPath) || relPath.includes('\\')) return false;
+    return /^(index\.html|version\.json|js\/[A-Za-z0-9_.-]+\.js|css\/[A-Za-z0-9_.-]+\.css)$/.test(relPath);
+}
+
+async function checkAndApplyHotPatch(opts = {}) {
+    if (isTestMode || !app.isPackaged) {
+        return { success: false, skipped: true, reason: 'dev_or_test_mode' };
+    }
+    if (isAutoUpdatesFrozenOnDisk() && !opts.manual) {
+        return { success: false, frozen: true, reason: 'updates_frozen' };
+    }
+    if (_hotPatchCheckInFlight) {
+        return { success: false, busy: true };
+    }
+    _hotPatchCheckInFlight = true;
+
+    const rootDir = getHotPatchRootDir();
+    const stagingDir = path.join(rootDir, 'staging_' + Date.now());
+    try {
+        const manifestBuf = await fetchFromMirrors('hot_patch_manifest.json');
+        const manifest = JSON.parse(manifestBuf.toString('utf8'));
+        if (!manifest || !manifest.version || !manifest.files || typeof manifest.files !== 'object') {
+            return { success: false, reason: 'invalid_manifest' };
+        }
+
+        const nativeVer = app.getVersion() || '5.2.1';
+        const currentVer = getEffectiveAppVersion();
+
+        if (compareSemverParts(manifest.version, currentVer) <= 0) {
+            return { success: true, upToDate: true, currentVersion: currentVer };
+        }
+
+        // إذا كان التحديث يتطلب نسخة Electron/main.js أحدث -> اتركه لـ electron-updater الكامل
+        if (manifest.minNativeVersion && compareSemverParts(nativeVer, manifest.minNativeVersion) < 0) {
+            return {
+                success: false,
+                needsFullInstaller: true,
+                remoteVersion: manifest.version,
+                minNativeVersion: manifest.minNativeVersion
+            };
+        }
+
+        const baseLocalDir = (_activeHotPatchVersion && fs.existsSync(getHotPatchActiveDir()))
+            ? getHotPatchActiveDir()
+            : __dirname;
+
+        const fileEntries = Object.entries(manifest.files).filter(([rel]) => isSafeRelPatchPath(rel));
+        if (fileEntries.length === 0) {
+            return { success: false, reason: 'empty_manifest' };
+        }
+
+        // تحديد الملفات المتغيرة فعلياً عبر SHA-256
+        const changedFiles = [];
+        for (const [relPath, expectedHash] of fileEntries) {
+            const localFile = path.join(baseLocalDir, relPath);
+            const curHash = sha256File(localFile);
+            if (!curHash || curHash.toLowerCase() !== String(expectedHash || '').toLowerCase()) {
+                changedFiles.push({ relPath, expectedHash: String(expectedHash || '').toLowerCase() });
+            }
+        }
+
+        // تجهيز مجلد staging بنسخ الأصول الثابتة والملفات غير المتغيرة محلياً
+        fs.mkdirSync(stagingDir, { recursive: true });
+        for (const staticDir of ['js', 'css', 'lib', 'fonts', 'media', 'mobile']) {
+            const srcDir = path.join(baseLocalDir, staticDir);
+            const fallbackDir = path.join(__dirname, staticDir);
+            const pickDir = fs.existsSync(srcDir) ? srcDir : (fs.existsSync(fallbackDir) ? fallbackDir : null);
+            if (pickDir) {
+                fs.cpSync(pickDir, path.join(stagingDir, staticDir), { recursive: true });
+            }
+        }
+        for (const rootFile of ['index.html', 'version.json', 'version.txt', 'manifest.json', 'announcements.json']) {
+            const srcF = fs.existsSync(path.join(baseLocalDir, rootFile))
+                ? path.join(baseLocalDir, rootFile)
+                : path.join(__dirname, rootFile);
+            if (fs.existsSync(srcF)) {
+                fs.copyFileSync(srcF, path.join(stagingDir, rootFile));
+            }
+        }
+
+        // تنزيل الملفات المتغيرة فقط والتحقق من بصمة SHA-256 لكل ملف
+        for (const item of changedFiles) {
+            const buf = await fetchFromMirrors(item.relPath);
+            const actualHash = sha256Buffer(buf).toLowerCase();
+            if (item.expectedHash && actualHash !== item.expectedHash) {
+                throw new Error(`SHA-256 mismatch for ${item.relPath}`);
+            }
+            const destPath = path.join(stagingDir, item.relPath);
+            fs.mkdirSync(path.dirname(destPath), { recursive: true });
+            fs.writeFileSync(destPath, buf);
+        }
+
+        // التأكد من وجود index.html سليم في staging
+        if (!fs.existsSync(path.join(stagingDir, 'index.html'))) {
+            throw new Error('Missing index.html in staged hot patch');
+        }
+
+        // تبديل ذري آمن staging -> active
+        const activeDir = getHotPatchActiveDir();
+        const backupOldDir = path.join(rootDir, 'active_prev_' + Date.now());
+        if (fs.existsSync(activeDir)) {
+            fs.renameSync(activeDir, backupOldDir);
+        }
+        fs.renameSync(stagingDir, activeDir);
+        if (fs.existsSync(backupOldDir)) {
+            try { fs.rmSync(backupOldDir, { recursive: true, force: true }); } catch (_) { }
+        }
+
+        writeHotPatchMeta({
+            version: manifest.version,
+            minNativeVersion: manifest.minNativeVersion || nativeVer,
+            installedAt: new Date().toISOString(),
+            changedFilesCount: changedFiles.length,
+            bootAttempts: 0,
+            verified: false
+        });
+
+        _activeHotPatchVersion = manifest.version;
+        console.log(`⚡ [HotPatch] Staged & activated v${manifest.version} (${changedFiles.length} changed files downloaded)`);
+
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('hot-patch-ready', {
+                version: manifest.version,
+                changedFilesCount: changedFiles.length
+            });
+        }
+
+        return {
+            success: true,
+            updated: true,
+            version: manifest.version,
+            changedFilesCount: changedFiles.length
+        };
+    } catch (err) {
+        console.warn('[HotPatch] Check/apply notice:', err.message);
+        try { if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true }); } catch (_) { }
+        return { success: false, error: err.message };
+    } finally {
+        _hotPatchCheckInFlight = false;
+    }
+}
+
+ipcMain.on('hot-patch-boot-ok', () => {
+    const meta = readHotPatchMeta();
+    if (meta && !meta.verified) {
+        meta.verified = true;
+        meta.bootAttempts = 0;
+        writeHotPatchMeta(meta);
+        console.log(`✅ [HotPatch] Verified boot OK for v${meta.version}`);
+    }
+});
+
+try { ipcMain.removeHandler('check-hot-patch'); } catch (e) { }
+ipcMain.handle('check-hot-patch', async (_ev, opts) => {
+    return await checkAndApplyHotPatch(opts || { manual: true });
+});
+
+try { ipcMain.removeHandler('apply-hot-patch-reload'); } catch (e) { }
+ipcMain.handle('apply-hot-patch-reload', async () => {
+    const activeHtml = path.join(getHotPatchActiveDir(), 'index.html');
+    if (mainWindow && !mainWindow.isDestroyed() && fs.existsSync(activeHtml)) {
+        await mainWindow.loadFile(activeHtml);
+        return { success: true, version: getEffectiveAppVersion() };
+    }
+    return { success: false, error: 'No active hot patch found' };
+});
+
+// فحص صامت تلقائي للتحديثات الخفيفة بعد 25 ثانية من الإقلاع (بدون تعطيل العمل)
+if (!isTestMode && app.isPackaged) {
+    setTimeout(() => {
+        checkAndApplyHotPatch({ manual: false }).catch(() => { });
+    }, 25000);
+}
 
 // =========================================================================
 // 🧹 حارس الذاكرة لنواة إلكترون وتفريغ الكاش (Memory Guard & Cache Trimmer)
