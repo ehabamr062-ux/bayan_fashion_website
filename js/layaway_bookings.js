@@ -13,13 +13,29 @@
     let _bookingsCache = null;
     let _loadedFromDb = false;
     let _activeTab = 'active';
+    let _isSubmitting = false;
 
     function escapeHtml(str) {
         return String(str == null ? '' : str)
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function canCancelLayaway() {
+        try {
+            const u = window.currentUser;
+            if (!u) return false;
+            if (u.role === 'admin' || u.isAdmin === true || u.id === 'admin') return true;
+            if (typeof checkPermission === 'function') {
+                return !!(checkPermission('vouchers_disburse') || checkPermission('sales_return') || checkPermission('docs_delete'));
+            }
+            return false;
+        } catch (_) {
+            return false;
+        }
     }
 
     function getTodayISO() {
@@ -64,6 +80,8 @@
             let row = null;
             if (dbReady) {
                 row = await db.settings.get(STORAGE_KEY).catch(() => null);
+            } else if (sqliteReady && typeof window.BayanSQLite.get === 'function') {
+                row = window.BayanSQLite.get('settings', STORAGE_KEY);
             }
             const parsed = parseStoredValue(row && row.value !== undefined ? row.value : row);
             if (Array.isArray(parsed) && parsed.length > 0) {
@@ -451,7 +469,12 @@
         window._dailyReportNeedsRefresh = true;
     }
 
-    function refreshAllRelatedViews() {
+    function refreshAllRelatedViews(customerName) {
+        try {
+            if (typeof window.invalidateAccountBalancesCache === 'function') {
+                window.invalidateAccountBalancesCache(customerName || null);
+            }
+        } catch (_) { }
         try { updateDashboardBadge(); } catch (_) { }
         try { if (typeof renderInventoryTable === 'function') renderInventoryTable(); } catch (_) { }
         try { if (typeof renderInvoicesTable === 'function') renderInvoicesTable(); } catch (_) { }
@@ -591,6 +614,7 @@
     }
 
     async function confirmCreateBooking() {
+        if (_isSubmitting) return;
         const currentCart = (typeof cart !== 'undefined' && Array.isArray(cart)) ? cart : (window.cart || []);
         if (!currentCart || currentCart.length === 0) return;
 
@@ -617,6 +641,9 @@
             if (typeof showToast === 'function') showToast('⚠️ يرجى إدخال مبلغ عربون صحيح أكبر من الصفر', 'warning');
             return;
         }
+
+        _isSubmitting = true;
+        try {
 
         const remainingAmt = Math.max(0, totalAmt - depositAmt);
         const overpaymentCredit = Math.max(0, depositAmt - totalAmt);
@@ -722,11 +749,14 @@
             window._bayanSuppressCartClearRadar = false;
         }
 
-        refreshAllRelatedViews();
+        refreshAllRelatedViews(finalCustName);
         if (typeof showToast === 'function') {
             showToast(`🔖 تم تأكيد الحجز #${bookingId} وحجز القطع وتسجيل العربون (${depositAmt.toFixed(2)} ج.م) في خزينة اليوم!`, 'success');
         }
         printBookingReceipt(bookingObj, 'deposit');
+        } finally {
+            _isSubmitting = false;
+        }
     }
 
     // =========================================================================
@@ -781,6 +811,9 @@
     }
 
     async function confirmCompleteBooking(bookingId) {
+        if (_isSubmitting) return;
+        _isSubmitting = true;
+        try {
         const list = await hydrateFromDb();
         const booking = list.find(b => b.id === bookingId);
         if (!booking || booking.status !== 'active') return;
@@ -796,44 +829,52 @@
         const cashier = getCurrentUserName();
         const invId = getNextSystemSeq('بيع', 1);
 
-        // تسجيل فاتورة البيع الرسمية بتاريخ يوم الاستكمال وبقيمة paidAmount = المتبقي فقط!
-        const saleRows = (booking.items || []).map((it, idx) => ({
-            id: 'LAY_SALE_' + Date.now() + '_' + idx,
-            invoiceId: invId,
-            isInvoiceHead: idx === 0,
-            date: nowFull,
-            dateISO: todayISO,
-            time: nowTime,
-            timeISO: nowTime,
-            type: 'بيع 🛍️',
-            productId: it.productId || it.id || null,
-            product: it.name,
-            barcode: it.barcode || '',
-            code: it.barcode || '',
-            size: it.size || '',
-            color: it.color || '',
-            selectedSize: it.size || '',
-            selectedColor: it.color || '',
-            qty: parseFloat(it.qty) || 1,
-            unit: it.unit || 'قطعة',
-            unitFactor: parseFloat(it.unitFactor) || 1,
-            price: parseFloat(it.price) || 0,
-            cost: parseFloat(it.cost) || 0,
-            total: parseFloat(it.total) || ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)),
-            paidAmount: idx === 0 ? remainingAmt : 0,
-            remaining: 0,
-            depositAlreadyPaid: idx === 0 ? booking.depositPaid : 0,
-            isLayawayCompletion: true,
-            bookingId: booking.id,
-            method: remainingMethod,
-            partner: booking.customerName,
-            accountId: booking.accountId || null,
-            phone: booking.customerPhone || '',
-            warehouse: booking.warehouse || getCurrentWarehouse(),
-            treasury: booking.treasury || getCurrentTreasury(),
-            user: cashier,
-            notes: `استكمال حجز #${booking.id} (عربون سابق: ${booking.depositPaid.toFixed(2)} ج.م بتاريخ ${booking.createdDateISO} | مسدد اليوم: ${remainingAmt.toFixed(2)} ج.م)`
-        }));
+        // تسجيل فاتورة البيع الرسمية بتاريخ يوم الاستكمال وبقيمة paidAmount = المتبقي فقط مع حساب الربح الدقيق!
+        const saleRows = (booking.items || []).map((it, idx) => {
+            const itQty = parseFloat(it.qty) || 1;
+            const itPrice = parseFloat(it.price) || 0;
+            const itCost = parseFloat(it.cost) || 0;
+            const itTotal = parseFloat(it.total) || (itQty * itPrice);
+            const itProfit = Math.round(((itPrice - itCost) * itQty) * 100) / 100;
+            return {
+                id: 'LAY_SALE_' + Date.now() + '_' + idx,
+                invoiceId: invId,
+                isInvoiceHead: idx === 0,
+                date: nowFull,
+                dateISO: todayISO,
+                time: nowTime,
+                timeISO: nowTime,
+                type: 'بيع 🛍️',
+                productId: it.productId || it.id || null,
+                product: it.name,
+                barcode: it.barcode || '',
+                code: it.barcode || '',
+                size: it.size || '',
+                color: it.color || '',
+                selectedSize: it.size || '',
+                selectedColor: it.color || '',
+                qty: itQty,
+                unit: it.unit || 'قطعة',
+                unitFactor: parseFloat(it.unitFactor) || 1,
+                price: itPrice,
+                cost: itCost,
+                total: itTotal,
+                profit: itProfit,
+                paidAmount: idx === 0 ? remainingAmt : 0,
+                remaining: 0,
+                depositAlreadyPaid: idx === 0 ? booking.depositPaid : 0,
+                isLayawayCompletion: true,
+                bookingId: booking.id,
+                method: remainingMethod,
+                partner: booking.customerName,
+                accountId: booking.accountId || null,
+                phone: booking.customerPhone || '',
+                warehouse: booking.warehouse || getCurrentWarehouse(),
+                treasury: booking.treasury || getCurrentTreasury(),
+                user: cashier,
+                notes: `استكمال حجز #${booking.id} (عربون سابق: ${booking.depositPaid.toFixed(2)} ج.م بتاريخ ${booking.createdDateISO} | مسدد اليوم: ${remainingAmt.toFixed(2)} ج.م)`
+            };
+        });
 
         await saveTransactionsToStorage(saleRows, []);
 
@@ -846,19 +887,26 @@
         await persistBookings();
 
         document.getElementById('layawayActionModal')?.remove();
-        refreshAllRelatedViews();
+        refreshAllRelatedViews(booking.customerName);
         renderModal();
 
         if (typeof showToast === 'function') {
             showToast(`🎉 تم استكمال الحجز #${booking.id} وإصدار الفاتورة #${invId} بنجاح!`, 'success');
         }
         printBookingReceipt(booking, 'completed');
+        } finally {
+            _isSubmitting = false;
+        }
     }
 
     // =========================================================================
     // 3️⃣ إلغاء الحجز وفك المخزون (مع خيار رد العربون من خزينة يوم الإلغاء)
     // =========================================================================
     function openCancelModal(bookingId) {
+        if (!canCancelLayaway()) {
+            if (typeof showToast === 'function') showToast('🔒 إلغاء الحجز ورد العربون يتطلب صلاحية المدير أو صلاحية الصرف/المرتجعات', 'warning');
+            return;
+        }
         const booking = loadSync().find(b => b.id === bookingId);
         if (!booking || booking.status !== 'active') return;
 
@@ -896,6 +944,13 @@
     }
 
     async function confirmCancelBooking(bookingId) {
+        if (_isSubmitting) return;
+        if (!canCancelLayaway()) {
+            if (typeof showToast === 'function') showToast('🔒 غير مصرح لك بإلغاء الحجز أو رد العربون', 'warning');
+            return;
+        }
+        _isSubmitting = true;
+        try {
         const list = await hydrateFromDb();
         const booking = list.find(b => b.id === bookingId);
         if (!booking || booking.status !== 'active') return;
@@ -911,7 +966,7 @@
         // 1. إعادة القطع المحجوزة لرصيد المخزن
         const affectedProducts = await adjustStockForBookingItems(booking.items, +1, booking.warehouse);
 
-        // 2. تسجيل سند صرف رد العربون إذا اختار الرد بتسلسل سندات الصرف الرسمي
+        // 2. تسوية العربون مالياً ومحاسبياً (رد من الخزينة أو مصادرة/تسوية لإغلاق رصيد العميل على 0.00)
         if (doRefund && booking.depositPaid > 0) {
             const refundVoucherNo = getNextSystemSeq('صرف', 1);
             const refundTx = {
@@ -927,6 +982,7 @@
                 category: 'رد عربون حجز',
                 product: `رد عربون إلغاء حجز #${booking.id}`,
                 partner: booking.customerName,
+                accountId: booking.accountId || null,
                 qty: 1,
                 price: booking.depositPaid,
                 total: booking.depositPaid,
@@ -939,6 +995,37 @@
                 bookingId: booking.id
             };
             await saveTransactionsToStorage([refundTx], affectedProducts);
+        } else if (!doRefund && booking.depositPaid > 0) {
+            // قيد تسوية/مصادرة عربون غير مسترد: يقفل رصيد العميل الدائن على 0.00 دون المساس بنقدية درج اليوم
+            const forfeitSeq = getNextSystemSeq('بيع', 1);
+            const forfeitTx = {
+                id: 'LAY_FORFEIT_' + Date.now(),
+                invoiceId: forfeitSeq,
+                isInvoiceHead: true,
+                date: nowFull,
+                dateISO: todayISO,
+                time: nowTime,
+                timeISO: nowTime,
+                type: 'بيع - تسوية عربون غير مسترد 🔖',
+                product: `تسوية مصادرة عربون إلغاء حجز #${booking.id}`,
+                partner: booking.customerName,
+                accountId: booking.accountId || null,
+                qty: 1,
+                price: booking.depositPaid,
+                cost: 0,
+                total: booking.depositPaid,
+                profit: booking.depositPaid,
+                paidAmount: 0,
+                remaining: booking.depositPaid,
+                isLayawayForfeit: true,
+                method: 'تسوية حساب (حساب)',
+                treasury: booking.treasury || getCurrentTreasury(),
+                warehouse: booking.warehouse || getCurrentWarehouse(),
+                user: cashier,
+                notes: `تسوية مصادرة عربون غير مسترد لإلغاء حجز #${booking.id} (إقفال رصيد العميل بدون صرف نقدي)`,
+                bookingId: booking.id
+            };
+            await saveTransactionsToStorage([forfeitTx], affectedProducts);
         }
 
         booking.status = 'cancelled';
@@ -949,11 +1036,14 @@
         await persistBookings();
 
         document.getElementById('layawayActionModal')?.remove();
-        refreshAllRelatedViews();
+        refreshAllRelatedViews(booking.customerName);
         renderModal();
 
         if (typeof showToast === 'function') {
-            showToast(`✅ تم إلغاء الحجز #${booking.id} وإعادة القطع للمخزون${doRefund ? ' ورد العربون من خزينة اليوم' : ''}.`, 'info');
+            showToast(`✅ تم إلغاء الحجز #${booking.id} وإعادة القطع للمخزون${doRefund ? ' ورد العربون من خزينة اليوم' : ' وتسوية رصيد العميل'}.`, 'info');
+        }
+        } finally {
+            _isSubmitting = false;
         }
     }
 

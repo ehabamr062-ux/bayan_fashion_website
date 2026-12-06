@@ -1140,6 +1140,15 @@ async function saveSalesReturn(force = false, accountChecked = false) {
             if (typeof window.invalidateAccountBalancesCache === 'function') window.invalidateAccountBalancesCache(finalPartner);
         }
 
+        if (window.BayanFraudRadar && typeof window.BayanFraudRadar.recordEvent === 'function') {
+            const retTotal = (typeof netTotal !== 'undefined' ? parseFloat(netTotal) : (typeof grandTotal !== 'undefined' ? parseFloat(grandTotal) : 0)) || 0;
+            window.BayanFraudRadar.recordEvent('sales_return', {
+                invoiceId: String(returnInvoiceId || ''),
+                amount: retTotal,
+                details: `${isEditMode ? 'تعديل' : 'تسجيل'} مرتجع بيع رقم #${returnInvoiceId || ''} — العميل: ${finalPartner || 'عميل نقدي'}`
+            });
+        }
+
         showCustomAlert({
 
             type: 'success',

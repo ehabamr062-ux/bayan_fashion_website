@@ -94,6 +94,9 @@
             if (dbReady) {
                 evRow = await db.settings.get(STORAGE_KEY_EVENTS).catch(() => null);
                 cfgRow = await db.settings.get(STORAGE_KEY_CONFIG).catch(() => null);
+            } else if (sqliteReady && typeof window.BayanSQLite.get === 'function') {
+                evRow = window.BayanSQLite.get('settings', STORAGE_KEY_EVENTS);
+                cfgRow = window.BayanSQLite.get('settings', STORAGE_KEY_CONFIG);
             }
             const parsedEv = parseStoredValue(evRow && evRow.value !== undefined ? evRow.value : evRow);
             if (Array.isArray(parsedEv) && parsedEv.length > 0) {
@@ -646,6 +649,7 @@
     }
 
     function saveConfigFromUI() {
+        if (!isRadarAdmin()) return;
         loadSyncFromLocal();
         _configCache = {
             warnDeleteCount: Math.max(1, parseInt(document.getElementById('frCfgWarnDel')?.value, 10) || 4),
@@ -662,6 +666,7 @@
     }
 
     function pruneOldEvents(days) {
+        if (!isRadarAdmin()) return;
         loadSyncFromLocal();
         const cutoff = new Date();
         cutoff.setDate(cutoff.getDate() - (days || 30));
@@ -677,6 +682,7 @@
     }
 
     function printReport() {
+        if (!isRadarAdmin()) return;
         const rangeKey = document.getElementById('frRangeFilter')?.value || '7d';
         const cashierFilter = document.getElementById('frCashierFilter')?.value || 'all';
         const events = filterEvents(rangeKey, cashierFilter, 'all', '');
@@ -727,7 +733,7 @@
         pruneOldEvents,
         printReport,
         updateAdminBadge,
-        getConfig: () => { loadSyncFromLocal(); return _configCache || DEFAULT_CONFIG; },
+        getConfig: () => { loadSyncFromLocal(); return Object.assign({}, _configCache || DEFAULT_CONFIG); },
         isAdmin: isRadarAdmin
     };
     window.openFraudRadarModal = openModal;
