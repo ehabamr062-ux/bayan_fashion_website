@@ -1504,19 +1504,19 @@
             const transactions = [];
             const txChunk = 3500;
             const nowTime = new Date().getTime();
-            const todayISO = new Date().toISOString().split('T')[0];
+            const todayISO = new Date().toLocaleDateString('en-CA');
 
             const saleInvoicesPool = [];
 
             for (let i = 1; i <= numTxs; i++) {
-                // تاريخ واقعي مع ضمان تواجد حركات اليوم الحالي
+                // تاريخ واقعي محلي مع ضمان تواجد حركات اليوم الحالي
                 let dateISO;
                 if (i <= Math.max(15, Math.floor(numTxs * 0.05))) {
                     dateISO = todayISO;
                 } else {
                     const daysAgo = Math.floor(Math.random() * daysRange);
                     const txTimestamp = nowTime - (daysAgo * 86400000);
-                    dateISO = new Date(txTimestamp).toISOString().split('T')[0];
+                    dateISO = new Date(txTimestamp).toLocaleDateString('en-CA');
                 }
 
                 // محاكاة ساعات الذروة (65% في المساء و 35% في الصباح)
@@ -1701,10 +1701,11 @@
                     }
                 }
 
-                // كائن الفاتورة فائق الرشاقة (بدون أي مفاتيح زائدة)
+                // كائن الفاتورة متوافق 100% مع فهارس وأعمدة V5.2.9 (isInvoiceHead + profit + priceLevel + productId + status)
                 const txObj = {
                     id: i,
                     invoiceId: invoiceId,
+                    isInvoiceHead: true,
                     dateISO: dateISO,
                     time: time,
                     type: txType,
@@ -1712,6 +1713,9 @@
                     total: total,
                     paidAmount: paidAmount,
                     remaining: remaining,
+                    profit: isSale ? Math.round((invoiceProfit || 0) * 100) / 100 : 0,
+                    priceLevel: (i % 10 === 0) ? 'wholesale' : 'retail',
+                    status: '',
                     method: method,
                     cashier: chosenUser.name,
                     warehouse: chosenWh.name
@@ -1723,10 +1727,12 @@
 
                 if (!isVoucher) {
                     if (isMultiItem && multiItemsList) {
+                        txObj.productId = multiItemsList[0].productId || null;
                         txObj.product = multiItemsList[0].product;
                         txObj.barcode = multiItemsList[0].barcode;
                         txObj.items = multiItemsList;
                     } else if (singleProd) {
+                        txObj.productId = singleProd.id;
                         txObj.product = singleProd.name;
                         txObj.barcode = singleProd.barcode;
                         txObj.qty = singleQty;
@@ -1747,9 +1753,9 @@
             updateUI(95, 'جاري ضغط وهيكلة حزمة النسخة الاحتياطية الرسمية...');
             await new Promise(r => setTimeout(r, 20));
 
-            // هيكل النسخة الاحتياطية فائق الخفة والمتوافق 100% مع نظام بيان POS
+            // هيكل النسخة الاحتياطية فائق الخفة والمتوافق 100% مع نظام بيان POS V5.2.9
             const backupPayload = {
-                version: "5.1.0",
+                version: "5.2.9",
                 backupDate: new Date().toISOString(),
                 hwid: "CUSTOM_STRESS_TEST_OFFLINE_DEVICE",
                 deviceMachineId: "CUSTOM_STRESS_TEST_OFFLINE_DEVICE",
