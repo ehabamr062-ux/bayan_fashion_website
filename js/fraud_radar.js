@@ -73,50 +73,77 @@
         }
     }
 
+    function parseStoredValue(raw) {
+        if (raw == null) return null;
+        if (typeof raw === 'string') {
+            try { return JSON.parse(raw); } catch (_) { return null; }
+        }
+        return raw;
+    }
+
     async function hydrateFromDb() {
         loadSyncFromLocal();
+        const dbReady = (typeof db !== 'undefined' && db && db.settings && typeof db.settings.get === 'function');
+        const sqliteReady = (window.BayanSQLite && window.BayanSQLite.db);
         if (_loadedFromDb) return;
+        if (!dbReady && !sqliteReady) return; // سنعيد المحاولة فور جاهزية قاعدة البيانات
         _loadedFromDb = true;
         try {
-            if (typeof db !== 'undefined' && db && db.settings && typeof db.settings.get === 'function') {
-                const evRow = await db.settings.get(STORAGE_KEY_EVENTS).catch(() => null);
-                if (evRow && Array.isArray(evRow.value) && evRow.value.length > 0) {
-                    // دمج آمن مع ما في localStorage دون فقدان أحدث الأحداث
-                    const map = new Map();
-                    evRow.value.forEach(e => { if (e && e.id) map.set(e.id, e); });
-                    (_eventsCache || []).forEach(e => { if (e && e.id) map.set(e.id, e); });
-                    _eventsCache = Array.from(map.values())
-                        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-                        .slice(0, MAX_EVENTS);
-                    try { localStorage.setItem(STORAGE_KEY_EVENTS, JSON.stringify(_eventsCache)); } catch (_) { }
-                }
-                const cfgRow = await db.settings.get(STORAGE_KEY_CONFIG).catch(() => null);
-                if (cfgRow && cfgRow.value && typeof cfgRow.value === 'object') {
-                    _configCache = Object.assign({}, DEFAULT_CONFIG, cfgRow.value);
-                    try { localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(_configCache)); } catch (_) { }
-                }
+            let evRow = null;
+            let cfgRow = null;
+            if (dbReady) {
+                evRow = await db.settings.get(STORAGE_KEY_EVENTS).catch(() => null);
+                cfgRow = await db.settings.get(STORAGE_KEY_CONFIG).catch(() => null);
+            }
+            const parsedEv = parseStoredValue(evRow && evRow.value !== undefined ? evRow.value : evRow);
+            if (Array.isArray(parsedEv) && parsedEv.length > 0) {
+                // دمج آمن مع ما في localStorage دون فقدان أحدث الأحداث
+                const map = new Map();
+                parsedEv.forEach(e => { if (e && e.id) map.set(e.id, e); });
+                (_eventsCache || []).forEach(e => { if (e && e.id) map.set(e.id, e); });
+                _eventsCache = Array.from(map.values())
+                    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+                    .slice(0, MAX_EVENTS);
+                try { localStorage.setItem(STORAGE_KEY_EVENTS, JSON.stringify(_eventsCache)); } catch (_) { }
+            }
+            const parsedCfg = parseStoredValue(cfgRow && cfgRow.value !== undefined ? cfgRow.value : cfgRow);
+            if (parsedCfg && typeof parsedCfg === 'object' && !Array.isArray(parsedCfg)) {
+                _configCache = Object.assign({}, DEFAULT_CONFIG, parsedCfg);
+                try { localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(_configCache)); } catch (_) { }
             }
         } catch (_) { }
     }
 
     function persistEvents() {
+        const data = _eventsCache || [];
         try {
-            localStorage.setItem(STORAGE_KEY_EVENTS, JSON.stringify(_eventsCache || []));
+            localStorage.setItem(STORAGE_KEY_EVENTS, JSON.stringify(data));
         } catch (_) { }
         try {
             if (typeof db !== 'undefined' && db && db.settings && typeof db.settings.put === 'function') {
-                db.settings.put({ id: STORAGE_KEY_EVENTS, value: _eventsCache || [] }).catch(() => { });
+                db.settings.put({ id: STORAGE_KEY_EVENTS, value: data }).catch(() => { });
+            } else if (window.BayanSQLite && window.BayanSQLite.db && typeof window.BayanSQLite.put === 'function') {
+                window.BayanSQLite.put('settings', { id: STORAGE_KEY_EVENTS, value: data });
+            }
+            if (window.BayanSQLite && typeof window.BayanSQLite.schedulePersist === 'function') {
+                window.BayanSQLite.schedulePersist(50);
             }
         } catch (_) { }
     }
 
     function persistConfig() {
+        const cfg = _configCache || DEFAULT_CONFIG;
         try {
-            localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(_configCache || DEFAULT_CONFIG));
+            localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(cfg));
         } catch (_) { }
         try {
             if (typeof db !== 'undefined' && db && db.settings && typeof db.settings.put === 'function') {
-                db.settings.put({ id: STORAGE_KEY_CONFIG, value: _configCache || DEFAULT_CONFIG }).catch(() => { });
+                db.settings.put({ id: STORAGE_KEY_CONFIG, value: cfg }).catch(() => { });
+            } else if (window.BayanSQLite && window.BayanSQLite.db && typeof window.BayanSQLite.put === 'function') {
+                window.BayanSQLite.put('settings', { id: STORAGE_KEY_CONFIG, value: cfg });
+            }
+            if (window.BayanSQLite && typeof window.BayanSQLite.schedulePersist === 'function') {
+                window.BayanSQLite.schedulePersist(50);
             }
         } catch (_) { }
     }
