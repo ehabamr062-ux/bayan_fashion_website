@@ -2033,6 +2033,19 @@ function removeFromCart(index) {
     if (isEditMode && !checkPermission('docs_edit')) return;
     window._activeCartRow = null;
     const item = cart[index];
+    if (item && window.BayanFraudRadar && typeof window.BayanFraudRadar.recordEvent === 'function') {
+        const lineQty = parseFloat(item.qty) || 1;
+        const linePrice = parseFloat(item.price) || 0;
+        const lineAmt = lineQty * linePrice;
+        window.BayanFraudRadar.recordEvent('cart_item_delete', {
+            product: item.name || item.product || 'صنف',
+            size: item.size || item.selectedSize || '',
+            color: item.color || item.selectedColor || '',
+            qty: lineQty,
+            amount: lineAmt,
+            details: `حذف من عمود الإجراءات بسلة البيع (سعر الوحدة: ${linePrice.toFixed(2)} ج.م)`
+        });
+    }
     cart.splice(index, 1);
     if (typeof markPosInvoiceModified === 'function') markPosInvoiceModified();
 
@@ -2204,6 +2217,15 @@ function updateCartPrice(index, newPrice) {
 }
 
 function resetBill() {
+    if (!window._bayanSuppressCartClearRadar && Array.isArray(cart) && cart.length > 0 && !window._posInvoiceReadOnly && window.BayanFraudRadar && typeof window.BayanFraudRadar.recordEvent === 'function') {
+        const clearedTotal = cart.reduce((s, it) => s + ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)), 0);
+        const namesPreview = cart.slice(0, 3).map(it => it.name || it.product).filter(Boolean).join('، ');
+        window.BayanFraudRadar.recordEvent('cart_clear', {
+            qty: cart.length,
+            amount: clearedTotal,
+            details: `تفريغ/إلغاء سلة بها ${cart.length} أصناف قبل الحفظ (${namesPreview}${cart.length > 3 ? '...' : ''})`
+        });
+    }
     window._activeCartRow = null;
     window._lastSaveBillTimestamp = 0;
     cart = [];
@@ -4030,7 +4052,27 @@ async function saveBill(force = false, accountChecked = false, event = null) {
 
         }
 
-        resetBill();
+        // 🛡️ رصد الخصم اليدوي المرتفع بصمت في رادار الرقابة
+        if (window.BayanFraudRadar && typeof window.BayanFraudRadar.recordEvent === 'function' && autoPrintInvoiceData) {
+            const discAmt = parseFloat(autoPrintInvoiceData.discount) || 0;
+            const subAmt = parseFloat(autoPrintInvoiceData.subtotal) || (parseFloat(autoPrintInvoiceData.total) + discAmt) || 0;
+            const discPct = subAmt > 0 ? (discAmt / subAmt) * 100 : 0;
+            const frCfg = window.BayanFraudRadar.getConfig ? window.BayanFraudRadar.getConfig() : { maxDiscountPct: 15, maxDiscountAmount: 200 };
+            if (discAmt > 0 && (discPct >= (frCfg.maxDiscountPct || 15) || discAmt >= (frCfg.maxDiscountAmount || 200))) {
+                window.BayanFraudRadar.recordEvent('high_discount', {
+                    invoiceId: autoPrintInvoiceData.invoiceId || '',
+                    amount: discAmt,
+                    details: `خصم يدوي ${discAmt.toFixed(2)} ج.م (${discPct.toFixed(1)}%) على فاتورة #${autoPrintInvoiceData.invoiceId || ''}`
+                });
+            }
+        }
+
+        window._bayanSuppressCartClearRadar = true;
+        try {
+            resetBill();
+        } finally {
+            window._bayanSuppressCartClearRadar = false;
+        }
 
         // 🖨️ إرسال أمر الطباعة التلقائي المباشر (صامت تماماً وفوري دون أي نوافذ)
         if (shouldAutoPrint && autoPrintInvoiceData && typeof printInvoice === 'function') {

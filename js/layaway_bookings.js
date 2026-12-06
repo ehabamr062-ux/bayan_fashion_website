@@ -1,0 +1,926 @@
+// =========================================================================
+// 🔖 نظام الحجز والعربون (Layaway & Deposit Booking System)
+// - حجز فوري من المخزون عند دفع العربون
+// - ترحيل العربون لتقرير الحركة اليومية وخزينة يوم الدفع الفعلي
+// - ترحيل المتبقي فقط لخزينة يوم استكمال البيع بدون تكرار أو عجز وهمي
+// - فك الحجز وإعادة المخزون مع خيار رد العربون من خزينة يوم الإلغاء
+// الإصدار: V5.2.3
+// =========================================================================
+(function () {
+    'use strict';
+
+    const STORAGE_KEY = 'bayan_layaway_bookings_v1';
+    let _bookingsCache = null;
+    let _loadedFromDb = false;
+    let _activeTab = 'active';
+
+    function escapeHtml(str) {
+        return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function getTodayISO() {
+        return new Date().toLocaleDateString('en-CA');
+    }
+
+    function getFutureDateISO(daysAhead) {
+        const d = new Date();
+        d.setDate(d.getDate() + (daysAhead || 3));
+        return d.toLocaleDateString('en-CA');
+    }
+
+    function loadSync() {
+        if (!_bookingsCache) {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                _bookingsCache = Array.isArray(parsed) ? parsed : [];
+            } catch (_) {
+                _bookingsCache = [];
+            }
+        }
+        return _bookingsCache;
+    }
+
+    async function hydrateFromDb() {
+        loadSync();
+        if (_loadedFromDb) return _bookingsCache;
+        _loadedFromDb = true;
+        try {
+            if (typeof db !== 'undefined' && db && db.settings && typeof db.settings.get === 'function') {
+                const row = await db.settings.get(STORAGE_KEY).catch(() => null);
+                if (row && Array.isArray(row.value) && row.value.length > 0) {
+                    const map = new Map();
+                    row.value.forEach(b => { if (b && b.id) map.set(b.id, b); });
+                    (_bookingsCache || []).forEach(b => { if (b && b.id) map.set(b.id, b); });
+                    _bookingsCache = Array.from(map.values()).sort((a, b) => (b.createdTs || 0) - (a.createdTs || 0));
+                    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(_bookingsCache)); } catch (_) { }
+                }
+            }
+        } catch (_) { }
+        return _bookingsCache;
+    }
+
+    function persistBookings() {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(_bookingsCache || []));
+        } catch (_) { }
+        try {
+            if (typeof db !== 'undefined' && db && db.settings && typeof db.settings.put === 'function') {
+                db.settings.put({ id: STORAGE_KEY, value: _bookingsCache || [] }).catch(() => { });
+            }
+        } catch (_) { }
+    }
+
+    function getPaymentMethodOptionsHtml(selectedVal) {
+        const defaults = ['كاش (نقدي)', 'فودافون كاش', 'إنستاباي', 'فيزا / كارت بنكي', 'تحويل بنكي'];
+        const list = [];
+        try {
+            const posSel = document.getElementById('posPaymentMethod') || document.getElementById('paymentMethod');
+            if (posSel && posSel.options && posSel.options.length > 0) {
+                Array.from(posSel.options).forEach(opt => {
+                    const v = String(opt.value || opt.text || '').trim();
+                    if (v && !v.includes('آجل') && !v.includes('اجل') && !list.includes(v)) {
+                        list.push(v);
+                    }
+                });
+            }
+        } catch (_) { }
+        const finalMethods = list.length > 0 ? list : defaults;
+        return finalMethods.map(m => `<option value="${escapeHtml(m)}" ${m === selectedVal ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
+    }
+
+    function getCurrentWarehouse() {
+        try {
+            if (typeof window.getCurrentActiveWarehouse === 'function') return window.getCurrentActiveWarehouse();
+            const el = document.getElementById('posWarehouse') || document.getElementById('headerWarehouseSelect');
+            if (el && el.value) return el.value;
+        } catch (_) { }
+        return 'المخزن الرئيسي';
+    }
+
+    function getCurrentTreasury() {
+        try {
+            const el = document.getElementById('posTreasurySelect') || document.getElementById('dailyReportTreasurySelect');
+            if (el && el.value && el.value !== 'all') return el.value;
+        } catch (_) { }
+        return 'الخزينة الرئيسية';
+    }
+
+    function getCurrentUserName() {
+        try {
+            if (window.currentUser && (window.currentUser.name || window.currentUser.username)) {
+                return String(window.currentUser.name || window.currentUser.username).trim();
+            }
+        } catch (_) { }
+        return 'الكاشير';
+    }
+
+    // =========================================================================
+    // 📦 ضبط المخزون (خصم عند الحجز / إرجاع عند الإلغاء)
+    // =========================================================================
+    async function adjustStockForBookingItems(items, directionSign, warehouseName) {
+        // directionSign: -1 للحجز (خصم من المتاح)، +1 لفك الحجز (إرجاع للمتاح)
+        const affectedProducts = [];
+        const dbProds = (typeof productsDB !== 'undefined' && Array.isArray(productsDB)) ? productsDB : (window.productsDB || []);
+        const targetWh = (window.FashionStockEngine && typeof window.FashionStockEngine.resolveWarehouse === 'function')
+            ? window.FashionStockEngine.resolveWarehouse(warehouseName)
+            : (warehouseName || 'المخزن الرئيسي');
+
+        for (const it of (items || [])) {
+            const qty = (parseFloat(it.qty) || 1) * (parseFloat(it.unitFactor) || 1);
+            if (qty <= 0) continue;
+
+            const prod = dbProds.find(p =>
+                p && (
+                    (it.id && String(p.id) === String(it.id)) ||
+                    (it.productId && String(p.id) === String(it.productId)) ||
+                    (it.name && p.name === it.name)
+                )
+            );
+            if (!prod) continue;
+
+            const delta = directionSign * qty;
+            if (window.FashionStockEngine && typeof window.FashionStockEngine.applyMovement === 'function') {
+                window.FashionStockEngine.applyMovement({
+                    product: prod,
+                    variantRef: {
+                        barcode: it.barcode || it.variantBarcode || '',
+                        size: it.size || it.selectedSize || '',
+                        color: it.color || it.selectedColor || ''
+                    },
+                    qtyDelta: delta,
+                    warehouseName: targetWh,
+                    allowCreateVariant: false
+                });
+            } else {
+                if (!prod.warehouseStocks || typeof prod.warehouseStocks !== 'object') prod.warehouseStocks = {};
+                const cur = parseFloat(prod.warehouseStocks[targetWh]) || 0;
+                prod.warehouseStocks[targetWh] = cur + delta;
+                prod.stock = (parseFloat(prod.stock) || 0) + delta;
+            }
+            if (!affectedProducts.includes(prod)) affectedProducts.push(prod);
+        }
+
+        if (affectedProducts.length > 0) {
+            try {
+                if (typeof db !== 'undefined' && db && db.products && typeof db.products.bulkPut === 'function') {
+                    await db.products.bulkPut(affectedProducts);
+                }
+            } catch (_) { }
+            try {
+                if (window.BayanSQLite && typeof window.BayanSQLite.bulkPut === 'function') {
+                    window.BayanSQLite.bulkPut('products', affectedProducts);
+                    if (typeof window.BayanSQLite.schedulePersist === 'function') window.BayanSQLite.schedulePersist(50);
+                }
+            } catch (_) { }
+        }
+
+        if (typeof window.invalidateStockCache === 'function') window.invalidateStockCache();
+        window._inventoryNeedsRefresh = true;
+        return affectedProducts;
+    }
+
+    async function saveTransactionsToStorage(txRows, affectedProducts = []) {
+        if (!Array.isArray(txRows) || txRows.length === 0) return;
+
+        if (typeof transactions !== 'undefined' && Array.isArray(transactions)) {
+            transactions.push(...txRows);
+        } else if (Array.isArray(window.transactions)) {
+            window.transactions.push(...txRows);
+        }
+
+        try {
+            if (typeof window.saveTransactionChanges === 'function') {
+                await window.saveTransactionChanges({
+                    newTransactions: txRows,
+                    modifiedTransactions: [],
+                    modifiedProducts: affectedProducts,
+                    modifiedAccounts: []
+                });
+            } else if (typeof saveData === 'function') {
+                await saveData();
+            }
+        } catch (e) {
+            console.warn('[Layaway] saveTransactionChanges fallback:', e);
+        }
+
+        try {
+            if (window.BayanSQLite && typeof window.BayanSQLite.bulkPut === 'function') {
+                window.BayanSQLite.bulkPut('transactions', txRows);
+                if (affectedProducts.length > 0) window.BayanSQLite.bulkPut('products', affectedProducts);
+                if (typeof window.BayanSQLite.schedulePersist === 'function') window.BayanSQLite.schedulePersist(50);
+            }
+        } catch (_) { }
+
+        window._bayanLastDataChangeTime = Date.now();
+        window._dailyReportNeedsRefresh = true;
+    }
+
+    function refreshAllRelatedViews() {
+        try { updateDashboardBadge(); } catch (_) { }
+        try { if (typeof renderInventoryTable === 'function') renderInventoryTable(); } catch (_) { }
+        try { if (typeof renderInvoicesTable === 'function') renderInvoicesTable(); } catch (_) { }
+        try { if (typeof generateDailyReport === 'function' && document.getElementById('opsSummaryBody')) generateDailyReport(); } catch (_) { }
+        try { if (typeof updateTreasuryAuditStats === 'function' && document.getElementById('trSalesTotal')) updateTreasuryAuditStats(); } catch (_) { }
+    }
+
+    // =========================================================================
+    // 1️⃣ نافذة إنشاء حجز جديد من سلة البيع (POS)
+    // =========================================================================
+    function openCreateBookingModal() {
+        const currentCart = (typeof cart !== 'undefined' && Array.isArray(cart)) ? cart : (window.cart || []);
+        if (!currentCart || currentCart.length === 0) {
+            if (typeof showToast === 'function') showToast('⚠️ أضف صنفاً واحداً على الأقل إلى سلة البيع أولاً لعمل حجز بعربون!', 'warning');
+            return;
+        }
+
+        const totalAmt = currentCart.reduce((s, it) => s + ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)), 0);
+        if (totalAmt <= 0) {
+            if (typeof showToast === 'function') showToast('⚠️ إجمالي السلة يجب أن يكون أكبر من الصفر', 'warning');
+            return;
+        }
+
+        const existingCustName = document.getElementById('customerName')?.value?.trim() ||
+            document.getElementById('posCustomerName')?.value?.trim() || '';
+        const existingCustPhone = document.getElementById('customerPhone')?.value?.trim() || '';
+
+        const old = document.getElementById('layawayCreateModal');
+        if (old) old.remove();
+
+        const modalHtml = `
+        <div id="layawayCreateModal" class="modal" style="display:flex; position:fixed; inset:0; background:rgba(15,23,42,0.7); backdrop-filter:blur(4px); z-index:99995; align-items:center; justify-content:center; padding:16px;">
+            <div style="background:#fff; width:min(540px, 95vw); border-radius:20px; overflow:hidden; box-shadow:0 25px 60px rgba(0,0,0,0.35); border:1.5px solid #cbd5e1; direction:rtl;">
+                <div style="background:linear-gradient(135deg, #0f766e, #0d9488); color:#fff; padding:16px 20px; display:flex; align-items:center; justify-content:space-between;">
+                    <div style="font-size:1.05rem; font-weight:900;">🔖 حجز بضاعة بعربون مقدم</div>
+                    <button type="button" onclick="document.getElementById('layawayCreateModal').remove()" style="background:rgba(255,255,255,0.2); color:#fff; border:none; border-radius:8px; padding:5px 10px; font-weight:900; cursor:pointer;">✕</button>
+                </div>
+                <div style="padding:18px 20px;">
+                    <div style="background:#f0fdfa; border:1px solid #99f6e4; border-radius:12px; padding:10px 14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center;">
+                        <span style="font-weight:800; color:#115e59; font-size:0.86rem;">عدد الأصناف بالسلة: <strong>${currentCart.length}</strong></span>
+                        <span style="font-weight:900; color:#0f766e; font-size:1.05rem;">الإجمالي: ${totalAmt.toFixed(2)} ج.م</span>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                        <div>
+                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">👤 اسم العميل *</label>
+                            <input type="text" id="layCustName" value="${escapeHtml(existingCustName)}" placeholder="مثال: أ. محمد علي" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">📱 رقم الموبايل</label>
+                            <input type="text" id="layCustPhone" value="${escapeHtml(existingCustPhone)}" placeholder="01xxxxxxxxx" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#0f766e; margin-bottom:4px;">💵 مبلغ العربون المدفوع اليوم *</label>
+                            <input type="number" id="layDepositAmt" step="0.01" min="1" max="${(totalAmt - 0.01).toFixed(2)}" placeholder="أدخل العربون..." oninput="window.BayanLayaway.updateCreateRemainingPreview(${totalAmt})" style="width:100%; padding:9px; border:2px solid #14b8a6; border-radius:9px; font-weight:900; font-size:0.95rem; color:#0f766e;">
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">💳 طريقة دفع العربون</label>
+                            <select id="layDepositMethod" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700; background:#fff;">
+                                ${getPaymentMethodOptionsHtml('كاش (نقدي)')}
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">📅 تاريخ انتهاء الحجز</label>
+                            <input type="date" id="layExpireDate" value="${getFutureDateISO(3)}" min="${getTodayISO()}" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
+                        </div>
+                        <div style="display:flex; flex-direction:column; justify-content:center; background:#fffbeb; border:1px solid #fde68a; border-radius:9px; padding:8px 12px;">
+                            <span style="font-size:0.74rem; color:#92400e; font-weight:800;">المتبقي عند الاستلام:</span>
+                            <span id="layRemainingPreview" style="font-size:1.05rem; font-weight:900; color:#b45309;">${totalAmt.toFixed(2)} ج.م</span>
+                        </div>
+                    </div>
+
+                    <div style="margin-top:10px;">
+                        <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">📝 ملاحظات (اختياري)</label>
+                        <input type="text" id="layNotes" placeholder="مثال: سيستلم يوم الخميس مساءً..." style="width:100%; padding:8px 10px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:600;">
+                    </div>
+
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:8px 12px; margin-top:12px; font-size:0.77rem; color:#475569; line-height:1.6;">
+                        ✅ سيتم <b>حجز القطع من المخزون فوراً</b> وإدراج العربون في <b>تقرير الحركة اليومية وخزينة اليوم</b>، وعند الاستكمال يُدرج المبلغ المتبقي فقط في خزينة يوم الاستكمال.
+                    </div>
+
+                    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+                        <button type="button" onclick="document.getElementById('layawayCreateModal').remove()" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:10px; padding:9px 16px; font-weight:800; cursor:pointer;">إلغاء</button>
+                        <button type="button" onclick="window.BayanLayaway.confirmCreateBooking()" style="background:#0d9488; color:#fff; border:none; border-radius:10px; padding:9px 20px; font-weight:900; cursor:pointer;">🔖 تأكيد الحجز وطباعة إيصال العربون</button>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+
+        document.body.insertAdjacentHTML('beforeend', modalHtml);
+        setTimeout(() => { document.getElementById('layCustName')?.focus(); }, 60);
+    }
+
+    function updateCreateRemainingPreview(totalAmt) {
+        const dep = parseFloat(document.getElementById('layDepositAmt')?.value) || 0;
+        const rem = Math.max(0, totalAmt - dep);
+        const el = document.getElementById('layRemainingPreview');
+        if (el) el.textContent = `${rem.toFixed(2)} ج.م`;
+    }
+
+    async function confirmCreateBooking() {
+        const currentCart = (typeof cart !== 'undefined' && Array.isArray(cart)) ? cart : (window.cart || []);
+        if (!currentCart || currentCart.length === 0) return;
+
+        const custName = String(document.getElementById('layCustName')?.value || '').trim();
+        const custPhone = String(document.getElementById('layCustPhone')?.value || '').trim();
+        const depositAmt = parseFloat(document.getElementById('layDepositAmt')?.value) || 0;
+        const depositMethod = String(document.getElementById('layDepositMethod')?.value || 'كاش (نقدي)').trim();
+        const expireDate = String(document.getElementById('layExpireDate')?.value || getFutureDateISO(3)).trim();
+        const notes = String(document.getElementById('layNotes')?.value || '').trim();
+
+        const totalAmt = currentCart.reduce((s, it) => s + ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)), 0);
+
+        if (!custName) {
+            if (typeof showToast === 'function') showToast('⚠️ يرجى إدخال اسم العميل', 'warning');
+            return;
+        }
+        if (depositAmt <= 0) {
+            if (typeof showToast === 'function') showToast('⚠️ يرجى إدخال مبلغ عربون صحيح أكبر من الصفر', 'warning');
+            return;
+        }
+        if (depositAmt >= totalAmt) {
+            if (typeof showToast === 'function') showToast('ℹ️ العميل دفع كامل المبلغ — استخدم زر «حفظ الفاتورة» العادي بدلاً من الحجز بعربون.', 'info');
+            return;
+        }
+
+        const now = new Date();
+        const todayISO = getTodayISO();
+        const nowTime = now.toTimeString().slice(0, 5);
+        const nowFull = now.toLocaleString('ar-EG');
+        const bookingId = 'LAY-' + todayISO.replace(/-/g, '') + '-' + String(Date.now()).slice(-4);
+        const warehouse = getCurrentWarehouse();
+        const treasury = getCurrentTreasury();
+        const cashier = getCurrentUserName();
+
+        const clonedItems = currentCart.map(it => ({
+            id: it.id || null,
+            productId: it.id || it.productId || null,
+            name: it.name || it.product || 'صنف',
+            barcode: it.barcode || it.variantBarcode || it.code || '',
+            size: it.size || it.selectedSize || '',
+            color: it.color || it.selectedColor || '',
+            qty: parseFloat(it.qty) || 1,
+            unit: it.unit || it.unitName || 'قطعة',
+            unitFactor: parseFloat(it.unitFactor) || 1,
+            price: parseFloat(it.price) || 0,
+            cost: parseFloat(it.cost) || 0,
+            total: (parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)
+        }));
+
+        // 1. خصم وحجز المخزون فوراً
+        const affectedProducts = await adjustStockForBookingItems(clonedItems, -1, warehouse);
+
+        // 2. تسجيل حركة سند قبض العربون في تاريخ اليوم الفعلي
+        const itemsPreview = clonedItems.slice(0, 2).map(x => x.name).join('، ') + (clonedItems.length > 2 ? '...' : '');
+        const depositTx = {
+            id: 'LAY_DEP_' + Date.now(),
+            invoiceId: bookingId,
+            isInvoiceHead: true,
+            date: nowFull,
+            dateISO: todayISO,
+            time: nowTime,
+            timeISO: nowTime,
+            type: 'سند قبض - عربون حجز 🔖',
+            voucherCategory: 'عربون حجز',
+            category: 'عربون حجز',
+            product: `عربون حجز #${bookingId} (${itemsPreview})`,
+            partner: custName,
+            phone: custPhone,
+            qty: 1,
+            price: depositAmt,
+            total: depositAmt,
+            paidAmount: depositAmt,
+            method: depositMethod,
+            treasury: treasury,
+            warehouse: warehouse,
+            user: cashier,
+            notes: `عربون حجز #${bookingId} | إجمالي البضاعة: ${totalAmt.toFixed(2)} | متبقي: ${(totalAmt - depositAmt).toFixed(2)} | ينتهي: ${expireDate}${notes ? ' | ' + notes : ''}`,
+            bookingId: bookingId
+        };
+
+        await saveTransactionsToStorage([depositTx], affectedProducts);
+
+        // 3. حفظ سجل الحجز
+        const bookingObj = {
+            id: bookingId,
+            status: 'active',
+            createdTs: now.getTime(),
+            createdAt: nowFull,
+            createdDateISO: todayISO,
+            expiresDateISO: expireDate,
+            customerName: custName,
+            customerPhone: custPhone,
+            warehouse: warehouse,
+            treasury: treasury,
+            cashier: cashier,
+            items: clonedItems,
+            totalAmount: totalAmt,
+            depositPaid: depositAmt,
+            depositMethod: depositMethod,
+            remainingAmount: Math.max(0, totalAmt - depositAmt),
+            notes: notes,
+            depositTxId: depositTx.id
+        };
+
+        await hydrateFromDb();
+        _bookingsCache.unshift(bookingObj);
+        persistBookings();
+
+        // 4. إغلاق النافذة وتفريغ السلة بصمت بدون إثارة رادار الرقابة
+        document.getElementById('layawayCreateModal')?.remove();
+        window._bayanSuppressCartClearRadar = true;
+        try {
+            if (typeof resetBill === 'function') resetBill();
+        } finally {
+            window._bayanSuppressCartClearRadar = false;
+        }
+
+        refreshAllRelatedViews();
+        if (typeof showToast === 'function') {
+            showToast(`🔖 تم تأكيد الحجز #${bookingId} وحجز القطع وتسجيل العربون (${depositAmt.toFixed(2)} ج.م) في خزينة اليوم!`, 'success');
+        }
+        printBookingReceipt(bookingObj, 'deposit');
+    }
+
+    // =========================================================================
+    // 2️⃣ استكمال الحجز وتحويله لفاتورة بيع (يدخل المتبقي فقط في خزينة يوم الاستكمال)
+    // =========================================================================
+    function openCompleteModal(bookingId) {
+        const booking = loadSync().find(b => b.id === bookingId);
+        if (!booking || booking.status !== 'active') return;
+
+        const old = document.getElementById('layawayActionModal');
+        if (old) old.remove();
+
+        const modalHtml = `
+        <div id="layawayActionModal" class="modal" style="display:flex; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:99996; align-items:center; justify-content:center; padding:16px;">
+            <div style="background:#fff; width:min(460px, 95vw); border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,0.35); direction:rtl;">
+                <div style="background:linear-gradient(135deg, #059669, #10b981); color:#fff; padding:14px 18px; font-weight:900; display:flex; justify-content:space-between; align-items:center;">
+                    <span>✅ استكمال البيع للحجز #${escapeHtml(booking.id)}</span>
+                    <button type="button" onclick="document.getElementById('layawayActionModal').remove()" style="background:rgba(255,255,255,0.2);color:#fff;border:none;border-radius:7px;padding:4px 9px;font-weight:900;cursor:pointer;">✕</button>
+                </div>
+                <div style="padding:16px 18px; font-size:0.86rem;">
+                    <div style="margin-bottom:8px;"><b>👤 العميل:</b> ${escapeHtml(booking.customerName)} ${booking.customerPhone ? '(' + escapeHtml(booking.customerPhone) + ')' : ''}</div>
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:12px; line-height:1.8;">
+                        <div>💰 إجمالي الفاتورة: <strong>${booking.totalAmount.toFixed(2)} ج.م</strong></div>
+                        <div style="color:#0f766e;">🔖 العربون المسدد سابقاً (${escapeHtml(booking.createdDateISO)}): <strong>-${booking.depositPaid.toFixed(2)} ج.م</strong></div>
+                        <div style="color:#059669; font-size:1.05rem; border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;">💵 المطلوب تحصيله اليوم: <strong>${booking.remainingAmount.toFixed(2)} ج.م</strong></div>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">💳 طريقة سداد المتبقي اليوم</label>
+                        <select id="layCompleteMethod" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700; background:#fff;">
+                            ${getPaymentMethodOptionsHtml(booking.depositMethod || 'كاش (نقدي)')}
+                        </select>
+                    </div>
+                    <div style="font-size:0.76rem; color:#475569; margin-top:10px; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:8px;">
+                        📌 سيدخل <b>${booking.remainingAmount.toFixed(2)} ج.م فقط</b> في خزينة وتقرير حركة اليوم (${getTodayISO()}) دون تكرار العربون السابق، ودون خصم المخزون مرة أخرى.
+                    </div>
+                    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+                        <button type="button" onclick="document.getElementById('layawayActionModal').remove()" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;border-radius:9px;padding:8px 14px;font-weight:800;cursor:pointer;">إلغاء</button>
+                        <button type="button" onclick="window.BayanLayaway.confirmCompleteBooking('${escapeHtml(booking.id)}')" style="background:#059669;color:#fff;border:none;border-radius:9px;padding:8px 18px;font-weight:900;cursor:pointer;">✅ تأكيد الاستلام وإصدار الفاتورة</button>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+
+        document.body.insertAdjacentHTML('beforeend', modalHtml);
+    }
+
+    async function confirmCompleteBooking(bookingId) {
+        const list = await hydrateFromDb();
+        const booking = list.find(b => b.id === bookingId);
+        if (!booking || booking.status !== 'active') return;
+
+        const remainingMethod = String(document.getElementById('layCompleteMethod')?.value || 'كاش (نقدي)').trim();
+        const now = new Date();
+        const todayISO = getTodayISO();
+        const nowTime = now.toTimeString().slice(0, 5);
+        const nowFull = now.toLocaleString('ar-EG');
+        const cashier = getCurrentUserName();
+        const invId = 'INV-' + booking.id.replace('LAY-', '');
+
+        // تسجيل فاتورة البيع الرسمية بتاريخ يوم الاستكمال وبقيمة paidAmount = المتبقي فقط!
+        const saleRows = (booking.items || []).map((it, idx) => ({
+            id: 'LAY_SALE_' + Date.now() + '_' + idx,
+            invoiceId: invId,
+            isInvoiceHead: idx === 0,
+            date: nowFull,
+            dateISO: todayISO,
+            time: nowTime,
+            timeISO: nowTime,
+            type: 'بيع 🛍️',
+            productId: it.productId || it.id || null,
+            product: it.name,
+            barcode: it.barcode || '',
+            code: it.barcode || '',
+            size: it.size || '',
+            color: it.color || '',
+            selectedSize: it.size || '',
+            selectedColor: it.color || '',
+            qty: parseFloat(it.qty) || 1,
+            unit: it.unit || 'قطعة',
+            unitFactor: parseFloat(it.unitFactor) || 1,
+            price: parseFloat(it.price) || 0,
+            cost: parseFloat(it.cost) || 0,
+            total: parseFloat(it.total) || ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)),
+            paidAmount: idx === 0 ? booking.remainingAmount : 0,
+            remaining: 0,
+            depositAlreadyPaid: idx === 0 ? booking.depositPaid : 0,
+            isLayawayCompletion: true,
+            bookingId: booking.id,
+            method: remainingMethod,
+            partner: booking.customerName,
+            phone: booking.customerPhone || '',
+            warehouse: booking.warehouse || getCurrentWarehouse(),
+            treasury: booking.treasury || getCurrentTreasury(),
+            user: cashier,
+            notes: `استكمال حجز #${booking.id} (عربون سابق: ${booking.depositPaid.toFixed(2)} ج.م بتاريخ ${booking.createdDateISO} | مسدد اليوم: ${booking.remainingAmount.toFixed(2)} ج.م)`
+        }));
+
+        await saveTransactionsToStorage(saleRows, []);
+
+        booking.status = 'completed';
+        booking.completedAt = nowFull;
+        booking.completedDateISO = todayISO;
+        booking.completedInvoiceId = invId;
+        booking.remainingMethod = remainingMethod;
+        booking.completedBy = cashier;
+        persistBookings();
+
+        document.getElementById('layawayActionModal')?.remove();
+        refreshAllRelatedViews();
+        renderModal();
+
+        if (typeof showToast === 'function') {
+            showToast(`🎉 تم استكمال الحجز #${booking.id} وإصدار الفاتورة #${invId} بنجاح!`, 'success');
+        }
+        printBookingReceipt(booking, 'completed');
+    }
+
+    // =========================================================================
+    // 3️⃣ إلغاء الحجز وفك المخزون (مع خيار رد العربون من خزينة يوم الإلغاء)
+    // =========================================================================
+    function openCancelModal(bookingId) {
+        const booking = loadSync().find(b => b.id === bookingId);
+        if (!booking || booking.status !== 'active') return;
+
+        const old = document.getElementById('layawayActionModal');
+        if (old) old.remove();
+
+        const modalHtml = `
+        <div id="layawayActionModal" class="modal" style="display:flex; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:99996; align-items:center; justify-content:center; padding:16px;">
+            <div style="background:#fff; width:min(450px, 95vw); border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,0.35); direction:rtl;">
+                <div style="background:linear-gradient(135deg, #dc2626, #ef4444); color:#fff; padding:14px 18px; font-weight:900; display:flex; justify-content:space-between; align-items:center;">
+                    <span>❌ إلغاء الحجز وفك القطع #${escapeHtml(booking.id)}</span>
+                    <button type="button" onclick="document.getElementById('layawayActionModal').remove()" style="background:rgba(255,255,255,0.2);color:#fff;border:none;border-radius:7px;padding:4px 9px;font-weight:900;cursor:pointer;">✕</button>
+                </div>
+                <div style="padding:16px 18px; font-size:0.85rem;">
+                    <div style="margin-bottom:10px;">سيتم فك الحجز وإعادة كافة القطع تلقائياً إلى رصيد <b>${escapeHtml(booking.warehouse)}</b>.</div>
+                    <label style="display:flex; align-items:center; gap:8px; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:10px 12px; cursor:pointer; font-weight:800; color:#991b1b;">
+                        <input type="checkbox" id="layRefundDepositChk" checked>
+                        <span>رد مبلغ العربون (${booking.depositPaid.toFixed(2)} ج.م) للعميل من خزينة اليوم</span>
+                    </label>
+                    <div style="margin-top:10px;">
+                        <label style="display:block; font-size:0.78rem; font-weight:800; color:#334155; margin-bottom:4px;">💳 طريقة رد العربون (في حال الرد)</label>
+                        <select id="layRefundMethod" style="width:100%; padding:8px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700; background:#fff;">
+                            ${getPaymentMethodOptionsHtml(booking.depositMethod || 'كاش (نقدي)')}
+                        </select>
+                    </div>
+                    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+                        <button type="button" onclick="document.getElementById('layawayActionModal').remove()" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;border-radius:9px;padding:8px 14px;font-weight:800;cursor:pointer;">تراجع</button>
+                        <button type="button" onclick="window.BayanLayaway.confirmCancelBooking('${escapeHtml(booking.id)}')" style="background:#dc2626;color:#fff;border:none;border-radius:9px;padding:8px 18px;font-weight:900;cursor:pointer;">❌ تأكيد الإلغاء وفك المخزون</button>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+
+        document.body.insertAdjacentHTML('beforeend', modalHtml);
+    }
+
+    async function confirmCancelBooking(bookingId) {
+        const list = await hydrateFromDb();
+        const booking = list.find(b => b.id === bookingId);
+        if (!booking || booking.status !== 'active') return;
+
+        const doRefund = !!document.getElementById('layRefundDepositChk')?.checked;
+        const refundMethod = String(document.getElementById('layRefundMethod')?.value || 'كاش (نقدي)').trim();
+        const now = new Date();
+        const todayISO = getTodayISO();
+        const nowTime = now.toTimeString().slice(0, 5);
+        const nowFull = now.toLocaleString('ar-EG');
+        const cashier = getCurrentUserName();
+
+        // 1. إعادة القطع المحجوزة لرصيد المخزن
+        const affectedProducts = await adjustStockForBookingItems(booking.items, +1, booking.warehouse);
+
+        // 2. تسجيل سند صرف رد العربون إذا اختار الرد
+        if (doRefund && booking.depositPaid > 0) {
+            const refundTx = {
+                id: 'LAY_REF_' + Date.now(),
+                invoiceId: 'REF-' + booking.id,
+                isInvoiceHead: true,
+                date: nowFull,
+                dateISO: todayISO,
+                time: nowTime,
+                timeISO: nowTime,
+                type: 'سند صرف - رد عربون حجز 🔖',
+                voucherCategory: 'رد عربون حجز',
+                category: 'رد عربون حجز',
+                product: `رد عربون إلغاء حجز #${booking.id}`,
+                partner: booking.customerName,
+                qty: 1,
+                price: booking.depositPaid,
+                total: booking.depositPaid,
+                paidAmount: booking.depositPaid,
+                method: refundMethod,
+                treasury: booking.treasury || getCurrentTreasury(),
+                warehouse: booking.warehouse || getCurrentWarehouse(),
+                user: cashier,
+                notes: `رد عربون إلغاء حجز #${booking.id} للعميل ${booking.customerName}`,
+                bookingId: booking.id
+            };
+            await saveTransactionsToStorage([refundTx], affectedProducts);
+        }
+
+        booking.status = 'cancelled';
+        booking.cancelledAt = nowFull;
+        booking.cancelledDateISO = todayISO;
+        booking.depositRefunded = doRefund;
+        booking.cancelledBy = cashier;
+        persistBookings();
+
+        document.getElementById('layawayActionModal')?.remove();
+        refreshAllRelatedViews();
+        renderModal();
+
+        if (typeof showToast === 'function') {
+            showToast(`✅ تم إلغاء الحجز #${booking.id} وإعادة القطع للمخزون${doRefund ? ' ورد العربون من خزينة اليوم' : ''}.`, 'info');
+        }
+    }
+
+    // =========================================================================
+    // 🖨️ طباعة إيصال الحجز والعربون / الاستكمال
+    // =========================================================================
+    function printBookingReceipt(booking, mode) {
+        if (!booking) return;
+        const shopName = (window.appSettings && window.appSettings.shopName) || 'بَيَان POS';
+        const title = mode === 'completed' ? 'فاتورة استكمال حجز' : 'إيصال حجز بضاعة وعربون';
+        const rowsHtml = (booking.items || []).map(it => {
+            const vTxt = [it.size, it.color].filter(Boolean).join('/');
+            return `<tr><td style="text-align:right;">${escapeHtml(it.name)}${vTxt ? ' (' + escapeHtml(vTxt) + ')' : ''}</td><td>${it.qty}</td><td>${(it.total || 0).toFixed(2)}</td></tr>`;
+        }).join('');
+
+        const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>${title}</title>
+        <style>body{font-family:Cairo,Tahoma,sans-serif;width:76mm;margin:0 auto;padding:8px;font-size:12px;color:#000}h3{text-align:center;margin:2px 0}hr{border:none;border-top:1px dashed #333;margin:6px 0}table{width:100%;border-collapse:collapse;font-size:11px}th,td{padding:3px 2px;text-align:center;border-bottom:1px dotted #ccc}.sum{display:flex;justify-content:space-between;font-weight:700;margin:3px 0}</style></head>
+        <body>
+        <h3>${escapeHtml(shopName)}</h3>
+        <div style="text-align:center;font-weight:800;">🔖 ${title}</div>
+        <div style="text-align:center;font-size:11px;">رقم الحجز: ${escapeHtml(booking.id)}</div>
+        <hr>
+        <div>العميل: <b>${escapeHtml(booking.customerName)}</b> ${booking.customerPhone ? '| ' + escapeHtml(booking.customerPhone) : ''}</div>
+        <div>التاريخ: ${escapeHtml(booking.createdAt)}</div>
+        ${mode !== 'completed' ? `<div>تاريخ انتهاء الحجز: <b>${escapeHtml(booking.expiresDateISO)}</b></div>` : `<div>تاريخ الاستكمال: <b>${escapeHtml(booking.completedAt || '')}</b></div>`}
+        <hr>
+        <table><thead><tr><th style="text-align:right;">الصنف</th><th>الكمية</th><th>الإجمالي</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+        <hr>
+        <div class="sum"><span>إجمالي البضاعة:</span><span>${booking.totalAmount.toFixed(2)} ج.م</span></div>
+        <div class="sum"><span>العربون المدفوع:</span><span>${booking.depositPaid.toFixed(2)} ج.م</span></div>
+        ${mode === 'completed'
+                ? `<div class="sum"><span>المسدد عند الاستلام:</span><span>${booking.remainingAmount.toFixed(2)} ج.م</span></div><div style="text-align:center;font-weight:900;margin-top:6px;">✅ خالص بالكامل</div>`
+                : `<div class="sum" style="font-size:13px;"><span>المتبقي عند الاستلام:</span><span>${booking.remainingAmount.toFixed(2)} ج.م</span></div>`}
+        <hr>
+        <div style="text-align:center;font-size:10px;">شكراً لتعاملكم معنا — يرجى إحضار الإيصال عند الاستلام</div>
+        </body></html>`;
+
+        const w = window.open('', '_blank', 'width=360,height=600');
+        if (w) {
+            w.document.write(html);
+            w.document.close();
+            setTimeout(() => { try { w.print(); } catch (_) { } }, 250);
+        }
+    }
+
+    // =========================================================================
+    // 📋 لوحة إدارة الحجوزات والعربون (Modal)
+    // =========================================================================
+    function ensureManagerModal() {
+        if (document.getElementById('layawayManagerModal')) return;
+
+        const html = `
+        <div id="layawayManagerModal" class="modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); backdrop-filter:blur(4px); z-index:99990; align-items:center; justify-content:center; padding:16px;">
+            <div style="background:#fff; width:min(1120px, 96vw); max-height:92vh; border-radius:20px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 25px 60px rgba(0,0,0,0.35); border:1.5px solid #cbd5e1; direction:rtl;">
+                <div style="background:linear-gradient(135deg, #134e4a 0%, #0f766e 60%, #0d9488 100%); color:#fff; padding:16px 22px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <div style="width:44px; height:44px; border-radius:14px; background:rgba(255,255,255,0.18); display:flex; align-items:center; justify-content:center; font-size:1.5rem;">🔖</div>
+                        <div>
+                            <div style="font-size:1.15rem; font-weight:900;">إدارة الحجوزات والعربون المقدم</div>
+                            <div style="font-size:0.78rem; color:#ccfbf1;">متابعة القطع المحجوزة، استكمال البيع، أو فك الحجز وإعادة المخزون</div>
+                        </div>
+                    </div>
+                    <button type="button" onclick="window.BayanLayaway.closeModal()" style="background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.3); border-radius:10px; padding:8px 14px; font-weight:900; cursor:pointer;">✕ إغلاق</button>
+                </div>
+
+                <div style="background:#f8fafc; padding:12px 20px; border-bottom:1px solid #e2e8f0; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" id="layTabActive" onclick="window.BayanLayaway.switchTab('active')" style="padding:7px 14px; border-radius:10px; border:1.5px solid #0f766e; background:#0f766e; color:#fff; font-weight:800; font-size:0.82rem; cursor:pointer;">🟢 النشطة</button>
+                        <button type="button" id="layTabExpired" onclick="window.BayanLayaway.switchTab('expired')" style="padding:7px 14px; border-radius:10px; border:1.5px solid #cbd5e1; background:#fff; color:#334155; font-weight:800; font-size:0.82rem; cursor:pointer;">⏰ منتهية الموعد</button>
+                        <button type="button" id="layTabCompleted" onclick="window.BayanLayaway.switchTab('completed')" style="padding:7px 14px; border-radius:10px; border:1.5px solid #cbd5e1; background:#fff; color:#334155; font-weight:800; font-size:0.82rem; cursor:pointer;">✅ المكتملة</button>
+                        <button type="button" id="layTabCancelled" onclick="window.BayanLayaway.switchTab('cancelled')" style="padding:7px 14px; border-radius:10px; border:1.5px solid #cbd5e1; background:#fff; color:#334155; font-weight:800; font-size:0.82rem; cursor:pointer;">❌ الملغاة</button>
+                    </div>
+                    <input type="text" id="laySearchInput" oninput="window.BayanLayaway.renderModal()" placeholder="بحث باسم العميل أو الموبايل أو رقم الحجز..." style="padding:7px 12px; border-radius:9px; border:1px solid #cbd5e1; font-size:0.82rem; width:250px;">
+                </div>
+
+                <div id="layKpiStrip" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px; padding:12px 20px; background:#fff; border-bottom:1px solid #e2e8f0;"></div>
+                <div id="layListContent" style="padding:16px 20px; overflow-y:auto; flex:1; background:#f8fafc;"></div>
+            </div>
+        </div>`;
+
+        document.body.insertAdjacentHTML('beforeend', html);
+    }
+
+    function switchTab(tab) {
+        _activeTab = tab || 'active';
+        const map = { active: 'layTabActive', expired: 'layTabExpired', completed: 'layTabCompleted', cancelled: 'layTabCancelled' };
+        Object.entries(map).forEach(([k, id]) => {
+            const btn = document.getElementById(id);
+            if (!btn) return;
+            const on = (k === _activeTab);
+            btn.style.background = on ? '#0f766e' : '#fff';
+            btn.style.color = on ? '#fff' : '#334155';
+            btn.style.borderColor = on ? '#0f766e' : '#cbd5e1';
+        });
+        renderModal();
+    }
+
+    function renderModal() {
+        const list = loadSync();
+        const today = getTodayISO();
+        const q = String(document.getElementById('laySearchInput')?.value || '').trim().toLowerCase();
+
+        const activeList = list.filter(b => b.status === 'active');
+        const expiredList = activeList.filter(b => b.expiresDateISO && b.expiresDateISO < today);
+        const completedList = list.filter(b => b.status === 'completed');
+
+        const activeDepositSum = activeList.reduce((s, b) => s + (parseFloat(b.depositPaid) || 0), 0);
+        const activeRemSum = activeList.reduce((s, b) => s + (parseFloat(b.remainingAmount) || 0), 0);
+
+        const kpi = document.getElementById('layKpiStrip');
+        if (kpi) {
+            kpi.innerHTML = `
+                <div style="background:#f0fdfa; border:1px solid #99f6e4; border-radius:12px; padding:10px 14px;">
+                    <div style="font-size:0.75rem; color:#115e59; font-weight:800;">🟢 حجوزات نشطة</div>
+                    <div style="font-size:1.25rem; font-weight:900; color:#0f766e;">${activeList.length} حجز</div>
+                </div>
+                <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:10px 14px;">
+                    <div style="font-size:0.75rem; color:#065f46; font-weight:800;">💵 إجمالي العربون المقبوض (النشط)</div>
+                    <div style="font-size:1.2rem; font-weight:900; color:#059669;">${activeDepositSum.toFixed(2)} ج.م</div>
+                </div>
+                <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:12px; padding:10px 14px;">
+                    <div style="font-size:0.75rem; color:#92400e; font-weight:800;">⏳ متبقي للتحصيل عند الاستلام</div>
+                    <div style="font-size:1.2rem; font-weight:900; color:#d97706;">${activeRemSum.toFixed(2)} ج.م</div>
+                </div>
+                <div style="background:${expiredList.length > 0 ? '#fef2f2' : '#f8fafc'}; border:1px solid ${expiredList.length > 0 ? '#fecaca' : '#e2e8f0'}; border-radius:12px; padding:10px 14px;">
+                    <div style="font-size:0.75rem; color:${expiredList.length > 0 ? '#991b1b' : '#475569'}; font-weight:800;">⏰ منتهية الموعد / مكتملة</div>
+                    <div style="font-size:1.15rem; font-weight:900; color:${expiredList.length > 0 ? '#dc2626' : '#0f172a'};">${expiredList.length} منتهي <span style="font-size:0.8rem; color:#059669;">(${completedList.length} مكتمل)</span></div>
+                </div>
+            `;
+        }
+
+        let filtered = list.filter(b => {
+            if (_activeTab === 'active') return b.status === 'active';
+            if (_activeTab === 'expired') return b.status === 'active' && b.expiresDateISO && b.expiresDateISO < today;
+            if (_activeTab === 'completed') return b.status === 'completed';
+            if (_activeTab === 'cancelled') return b.status === 'cancelled';
+            return true;
+        });
+
+        if (q) {
+            filtered = filtered.filter(b => {
+                const hay = `${b.id} ${b.customerName} ${b.customerPhone} ${(b.items || []).map(i => i.name).join(' ')}`.toLowerCase();
+                return hay.includes(q);
+            });
+        }
+
+        const content = document.getElementById('layListContent');
+        if (!content) return;
+
+        if (filtered.length === 0) {
+            content.innerHTML = `
+                <div style="background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:36px; text-align:center; color:#64748b;">
+                    <div style="font-size:2.2rem; margin-bottom:6px;">🔖</div>
+                    <div style="font-weight:900; color:#0f172a;">لا توجد حجوزات في هذا القسم</div>
+                    <div style="font-size:0.8rem; margin-top:4px;">لإنشاء حجز جديد: أضف الأصناف في شاشة البيع واضغط زر «🔖 حجز بعربون».</div>
+                </div>`;
+            return;
+        }
+
+        content.innerHTML = filtered.map(b => {
+            const isExp = b.status === 'active' && b.expiresDateISO && b.expiresDateISO < today;
+            const itemsTxt = (b.items || []).map(it => {
+                const v = [it.size, it.color].filter(Boolean).join('/');
+                return `${escapeHtml(it.name)}${v ? ' (' + escapeHtml(v) + ')' : ''} × ${it.qty}`;
+            }).join(' ، ');
+
+            const statusBadge = b.status === 'completed'
+                ? '<span style="background:#ecfdf5;color:#059669;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">✅ مكتمل</span>'
+                : (b.status === 'cancelled'
+                    ? `<span style="background:#fef2f2;color:#dc2626;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">❌ ملغي ${b.depositRefunded ? '(تم رد العربون)' : '(بدون رد)'}</span>`
+                    : (isExp
+                        ? '<span style="background:#fef2f2;color:#dc2626;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">⏰ منتهي الموعد</span>'
+                        : '<span style="background:#f0fdfa;color:#0f766e;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">🟢 نشط</span>'));
+
+            return `
+            <div style="background:#fff; border:1.5px solid ${isExp ? '#fca5a5' : '#e2e8f0'}; border-radius:14px; padding:14px 16px; margin-bottom:10px; box-shadow:0 2px 6px rgba(0,0,0,0.03);">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <span style="font-weight:900; color:#0f172a; font-size:0.95rem;">👤 ${escapeHtml(b.customerName)}</span>
+                        ${b.customerPhone ? `<span style="font-size:0.8rem; color:#475569; font-weight:700;">📱 ${escapeHtml(b.customerPhone)}</span>` : ''}
+                        <span style="font-size:0.75rem; background:#f1f5f9; color:#334155; padding:2px 8px; border-radius:6px; font-weight:800; font-family:monospace;">#${escapeHtml(b.id)}</span>
+                        ${statusBadge}
+                    </div>
+                    <div style="font-size:0.78rem; color:#64748b; font-weight:700;">
+                        تاريخ الحجز: ${escapeHtml(b.createdDateISO)} | ينتهي: <b style="color:${isExp ? '#dc2626' : '#0f766e'};">${escapeHtml(b.expiresDateISO)}</b>
+                    </div>
+                </div>
+                <div style="margin-top:8px; font-size:0.83rem; color:#334155; font-weight:700;">📦 ${itemsTxt}</div>
+                <div style="margin-top:10px; padding-top:10px; border-top:1px dashed #e2e8f0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                    <div style="display:flex; gap:16px; flex-wrap:wrap; font-size:0.84rem; font-weight:800;">
+                        <span>الإجمالي: <b>${b.totalAmount.toFixed(2)} ج.م</b></span>
+                        <span style="color:#0f766e;">العربون: <b>${b.depositPaid.toFixed(2)} ج.م</b> (${escapeHtml(b.depositMethod)})</span>
+                        <span style="color:#d97706;">المتبقي: <b>${b.remainingAmount.toFixed(2)} ج.م</b></span>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" onclick="window.BayanLayaway.printById('${escapeHtml(b.id)}')" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; border-radius:8px; padding:6px 11px; font-weight:800; font-size:0.78rem; cursor:pointer;">🖨️ إيصال</button>
+                        ${b.status === 'active' ? `
+                            <button type="button" onclick="window.BayanLayaway.openCompleteModal('${escapeHtml(b.id)}')" style="background:#059669; color:#fff; border:none; border-radius:8px; padding:6px 12px; font-weight:900; font-size:0.78rem; cursor:pointer;">✅ استكمال البيع</button>
+                            <button type="button" onclick="window.BayanLayaway.openCancelModal('${escapeHtml(b.id)}')" style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca; border-radius:8px; padding:6px 11px; font-weight:800; font-size:0.78rem; cursor:pointer;">❌ إلغاء وفك</button>
+                        ` : ''}
+                    </div>
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    function updateDashboardBadge() {
+        try {
+            const list = loadSync();
+            const activeCount = list.filter(b => b.status === 'active').length;
+            const badge = document.getElementById('dmLayawayCountBadge');
+            if (badge) {
+                if (activeCount > 0) {
+                    badge.textContent = activeCount;
+                    badge.style.display = 'inline-flex';
+                } else {
+                    badge.style.display = 'none';
+                }
+            }
+        } catch (_) { }
+    }
+
+    async function openModal() {
+        await hydrateFromDb();
+        ensureManagerModal();
+        const modal = document.getElementById('layawayManagerModal');
+        if (modal) modal.style.display = 'flex';
+        switchTab(_activeTab || 'active');
+    }
+
+    function closeModal() {
+        const modal = document.getElementById('layawayManagerModal');
+        if (modal) modal.style.display = 'none';
+    }
+
+    function printById(bookingId) {
+        const b = loadSync().find(x => x.id === bookingId);
+        if (b) printBookingReceipt(b, b.status === 'completed' ? 'completed' : 'deposit');
+    }
+
+    window.BayanLayaway = {
+        openCreateBookingModal,
+        updateCreateRemainingPreview,
+        confirmCreateBooking,
+        openCompleteModal,
+        confirmCompleteBooking,
+        openCancelModal,
+        confirmCancelBooking,
+        openModal,
+        closeModal,
+        switchTab,
+        renderModal,
+        printById,
+        updateDashboardBadge,
+        getBookings: () => loadSync()
+    };
+    window.openLayawayBookingsModal = openModal;
+    window.openCreateLayawayModal = openCreateBookingModal;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        setTimeout(() => {
+            hydrateFromDb().then(updateDashboardBadge);
+        }, 1200);
+    });
+})();

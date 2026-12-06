@@ -807,6 +807,38 @@
                         style="color: #e9d5ff; font-weight: 900; font-size: 0.85rem; text-shadow: 0 2px 4px rgba(0,0,0,0.4); text-align: center;">طباعة
                         الباركود</span>
                 </div>
+
+                <!-- زر الحجوزات والعربون (نظام الحجز المقدم) -->
+                <div id="dmTileLayawayBookings" class="dm-action-tile"
+                    style="position: relative; background: linear-gradient(135deg, #134e4a, #0f766e); border: 1.5px solid #14b8a6; grid-column: span 1; border-radius: 20px; box-shadow: 0 10px 20px rgba(20, 184, 166, 0.25); cursor: pointer; transition: all 0.3s ease;"
+                    onclick="if(typeof openLayawayBookingsModal==='function') openLayawayBookingsModal();"
+                    onmouseover="this.style.transform='scale(1.04)'; this.style.boxShadow='0 12px 25px rgba(20, 184, 166, 0.45)';"
+                    onmouseout="this.style.transform='none'; this.style.boxShadow='0 10px 20px rgba(20, 184, 166, 0.25)';">
+                    <span id="dmLayawayCountBadge"
+                        style="display: none; position: absolute; top: 8px; left: 8px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: #f59e0b; color: #ffffff; font-size: 0.72rem; font-weight: 900; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,0.3);">0</span>
+                    <div class="icon"
+                        style="font-size: 2.2rem; margin-bottom: 3px; filter: drop-shadow(0 0 8px rgba(45, 212, 191, 0.7));">
+                        🔖</div>
+                    <span class="label"
+                        style="color: #ccfbf1; font-weight: 900; font-size: 0.85rem; text-shadow: 0 2px 4px rgba(0,0,0,0.4); text-align: center;">الحجوزات
+                        والعربون</span>
+                </div>
+
+                <!-- زر رادار رقابة الكاشير (مخفي تماماً عن الكاشير - يظهر للمدير فقط) -->
+                <div id="dmTileFraudRadar" class="dm-action-tile"
+                    style="display: none; position: relative; background: linear-gradient(135deg, #450a0a, #7f1d1d); border: 1.5px solid #ef4444; grid-column: span 1; border-radius: 20px; box-shadow: 0 10px 20px rgba(239, 68, 68, 0.25); cursor: pointer; transition: all 0.3s ease;"
+                    onclick="if(typeof openFraudRadarModal==='function') openFraudRadarModal();"
+                    onmouseover="this.style.transform='scale(1.04)'; this.style.boxShadow='0 12px 25px rgba(239, 68, 68, 0.45)';"
+                    onmouseout="this.style.transform='none'; this.style.boxShadow='0 10px 20px rgba(239, 68, 68, 0.25)';">
+                    <span id="dmFraudRadarBadge"
+                        style="display: none; position: absolute; top: 8px; left: 8px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: #ef4444; color: #ffffff; font-size: 0.72rem; font-weight: 900; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,0.35);">0</span>
+                    <div class="icon"
+                        style="font-size: 2.2rem; margin-bottom: 3px; filter: drop-shadow(0 0 8px rgba(248, 113, 113, 0.7));">
+                        🛡️</div>
+                    <span class="label"
+                        style="color: #fecaca; font-weight: 900; font-size: 0.85rem; text-shadow: 0 2px 4px rgba(0,0,0,0.4); text-align: center;">رادار
+                        الرقابة</span>
+                </div>
             </div>
 
             <!-- شريط الروابط الاجتماعية بتصميم كبسولة أنيق (في أسفل يسار الشاشة) -->
@@ -1384,6 +1416,11 @@
                     <button class="action-btn btn-save" onclick="saveBill()">
                         <span>✅ حفظ الفاتورة</span>
                         <span class="shortcut">F9</span>
+                    </button>
+                    <button class="action-btn" onclick="if(typeof openCreateLayawayModal==='function') openCreateLayawayModal();"
+                        title="حجز أصناف السلة بعربون مقدم"
+                        style="background: linear-gradient(135deg, #0f766e, #0d9488); color: #ffffff; border: 1px solid #14b8a6;">
+                        <span>🔖 حجز بعربون</span>
                     </button>
                     <button class="action-btn btn-new" onclick="resetBill()">
                         <span>🔄 جديد</span>
@@ -20515,6 +20552,8 @@
     </div>
     <script src="js/salesperson_manager.js?v=5.2.1"></script>
     <script src="js/product_media_gallery.js?v=5.2.1"></script>
+    <script src="js/fraud_radar.js?v=5.2.3"></script>
+    <script src="js/layaway_bookings.js?v=5.2.3"></script>
 </body>
 
 </html>
