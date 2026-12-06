@@ -73,7 +73,41 @@ function _setAuthenticatedSessionUser(user) {
         _isInternalSessionUpdate = false;
     }
 }
-window.setCurrentUserInternal = _setAuthenticatedSessionUser;
+// 🛡️ غلاف محصّن يمنع ترقية الصلاحيات أو تزوير الجلسة من الكونسول مع السماح بتحديث بيانات نفس المستخدم وتسجيل الخروج فقط
+Object.defineProperty(window, 'setCurrentUserInternal', {
+    value: function _guardedSetCurrentUser(nextUser) {
+        // السماح بتسجيل الخروج (null)
+        if (nextUser === null) {
+            return _setAuthenticatedSessionUser(null);
+        }
+        // رفض إنشاء جلسة من العدم خارج مسار التوثيق الرسمي (PIN)
+        if (!_sessionUser || typeof nextUser !== 'object') {
+            console.warn('🛡️ [Security] محاولة إنشاء جلسة مستخدم بدون توثيق مرفوضة أمنياً.');
+            return false;
+        }
+        // رفض تغيير هوية المستخدم أو ترقية الصلاحيات إلى مدير من الكونسول
+        const curIsAdmin = (_sessionUser.role === 'admin' || _sessionUser.isAdmin === true || _sessionUser.id === 'admin');
+        const wantsAdmin = (nextUser.role === 'admin' || nextUser.isAdmin === true || nextUser.id === 'admin');
+        const sameIdentity = String(nextUser.id || '') === String(_sessionUser.id || '');
+        if (!sameIdentity || (!curIsAdmin && wantsAdmin)) {
+            console.warn('🛡️ [Security] محاولة ترقية صلاحيات الجلسة أو انتحال مستخدم آخر مرفوضة أمنياً!');
+            return false;
+        }
+        // تثبيت الصلاحية والدور الأصلي لغير المدير لمنع أي تلاعب جزئي
+        const safeNext = curIsAdmin
+            ? nextUser
+            : Object.assign({}, nextUser, {
+                id: _sessionUser.id,
+                role: _sessionUser.role,
+                isAdmin: false,
+                permissions: _sessionUser.permissions
+            });
+        return _setAuthenticatedSessionUser(safeNext);
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false
+});
 
 // 🎯 دالة ذكية لحل المخزن النشط عند تسجيل الدخول (تدعم "كافة المخازن / وصول شامل" والمخزن الفعلي الوحيد)
 function _resolveLoginWarehouse(foundUser) {
