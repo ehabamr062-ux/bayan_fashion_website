@@ -3732,9 +3732,9 @@
                         COALESCE(SUM(CASE WHEN type LIKE '%مرتجع%' THEN -total ELSE total END), 0) AS netSales,
                         COALESCE(SUM(
                             CASE WHEN type LIKE '%مرتجع%' THEN 
-                                -ABS(COALESCE(json_extract(raw_json, '$.profit'), (COALESCE(json_extract(raw_json, '$.price'), 0) - COALESCE(json_extract(raw_json, '$.cost'), 0)) * COALESCE(json_extract(raw_json, '$.qty'), 1)))
+                                -ABS(COALESCE(profit, 0))
                             ELSE 
-                                COALESCE(json_extract(raw_json, '$.profit'), (COALESCE(json_extract(raw_json, '$.price'), 0) - COALESCE(json_extract(raw_json, '$.cost'), 0)) * COALESCE(json_extract(raw_json, '$.qty'), 1))
+                                COALESCE(profit, 0)
                             END
                         ), 0) AS netProfit,
                         COALESCE(SUM(CASE WHEN type NOT LIKE '%مرتجع%' THEN total ELSE 0 END), 0) AS grossSales,
@@ -4031,9 +4031,9 @@
                         ), 0) AS totalQty,
                         COALESCE(SUM(
                             CASE WHEN type LIKE '%مرتجع%' THEN 
-                                -ABS(COALESCE(json_extract(raw_json, '$.profit'), (COALESCE(json_extract(raw_json, '$.price'), 0) - COALESCE(json_extract(raw_json, '$.cost'), 0)) * COALESCE(json_extract(raw_json, '$.qty'), 1)))
+                                -ABS(COALESCE(profit, 0))
                             ELSE 
-                                COALESCE(json_extract(raw_json, '$.profit'), (COALESCE(json_extract(raw_json, '$.price'), 0) - COALESCE(json_extract(raw_json, '$.cost'), 0)) * COALESCE(json_extract(raw_json, '$.qty'), 1))
+                                COALESCE(profit, 0)
                             END
                         ), 0) AS profit,
                         COUNT(DISTINCT invoiceId) AS invoiceCount,
@@ -4434,26 +4434,23 @@
                         COALESCE(SUM(total), 0) AS sumTotal,
                         COALESCE(SUM(
                             CASE 
-                                WHEN isInvoiceHead = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 'true' THEN paidAmount 
-                                WHEN (isInvoiceHead = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 'false') THEN 0
+                                WHEN isInvoiceHead = 1 THEN paidAmount 
+                                WHEN isInvoiceHead = 0 THEN 0
                                 WHEN (invoiceId IS NULL OR invoiceId = '' OR invoiceId = '---') THEN COALESCE(paidAmount, total)
-                                WHEN isInvoiceHead IS NULL AND json_extract(raw_json, '$.isInvoiceHead') IS NULL THEN 
-                                    CASE WHEN paidAmount > 0 THEN paidAmount ELSE 0 END
-                                ELSE 0 
+                                ELSE CASE WHEN paidAmount > 0 THEN paidAmount ELSE 0 END
                             END
                         ), 0) AS sumPaid,
                         COALESCE(SUM(
                             CASE 
-                                WHEN isInvoiceHead = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 1 OR json_extract(raw_json, '$.isInvoiceHead') = 'true' THEN remaining 
-                                WHEN (isInvoiceHead = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 0 OR json_extract(raw_json, '$.isInvoiceHead') = 'false') THEN 0
+                                WHEN isInvoiceHead = 1 THEN remaining 
+                                WHEN isInvoiceHead = 0 THEN 0
                                 WHEN (invoiceId IS NULL OR invoiceId = '' OR invoiceId = '---') THEN remaining
-                                WHEN isInvoiceHead IS NULL AND json_extract(raw_json, '$.isInvoiceHead') IS NULL THEN remaining
-                                ELSE 0 
+                                ELSE remaining
                             END
                         ), 0) AS sumRemaining,
                         COALESCE(SUM(
-                            CASE WHEN type LIKE '%مرتجع%' THEN -ABS(COALESCE(json_extract(raw_json, '$.profit'), 0))
-                            ELSE COALESCE(json_extract(raw_json, '$.profit'), 0) END
+                            CASE WHEN type LIKE '%مرتجع%' THEN -ABS(COALESCE(profit, 0))
+                            ELSE COALESCE(profit, 0) END
                         ), 0) AS sumProfit
                     FROM transactions 
                     WHERE (status IS NULL OR status != 'void')
@@ -6542,47 +6539,38 @@
 
                 if (ref) {
                     const r = String(ref).trim();
-                    sql += ` AND (invoiceId = ? OR originalInvoiceId = ? OR invoiceId LIKE ? OR id IN (SELECT tx_id FROM transaction_items WHERE barcode = ? OR barcode LIKE ? OR productName LIKE ?) OR raw_json LIKE ?)`;
-                    params.push(r, r, `%${r}%`, r, `%${r}%`, `%${r}%`, `%${r}%`);
+                    sql += ` AND (invoiceId = ? OR originalInvoiceId = ? OR invoiceId LIKE ? OR id IN (SELECT tx_id FROM transaction_items WHERE barcode = ? OR barcode LIKE ? OR productName LIKE ?))`;
+                    params.push(r, r, `${r}%`, r, `${r}%`, `%${r}%`);
                 }
 
                 const queryProduct = String(product || '').trim();
                 const queryModel = String(model || '').trim();
                 const targetProd = queryProduct || queryModel;
                 if (targetProd) {
-                    sql += ` AND (
-                        id IN (
-                            SELECT tx_id FROM transaction_items 
-                            WHERE barcode = ? OR barcode LIKE ? OR productName LIKE ? OR raw_json LIKE ?
-                            OR barcode IN (SELECT barcode FROM products WHERE code = ? OR code LIKE ? OR name LIKE ? OR barcode = ?)
-                        )
-                        OR raw_json LIKE ?
+                    sql += ` AND id IN (
+                        SELECT tx_id FROM transaction_items 
+                        WHERE barcode = ? OR barcode LIKE ? OR productName LIKE ?
+                        OR barcode IN (SELECT barcode FROM products WHERE code = ? OR code LIKE ? OR name LIKE ? OR barcode = ?)
                     )`;
-                    params.push(targetProd, `%${targetProd}%`, `%${targetProd}%`, `%${targetProd}%`, targetProd, `%${targetProd}%`, `%${targetProd}%`, targetProd, `%${targetProd}%`);
+                    params.push(targetProd, `${targetProd}%`, `%${targetProd}%`, targetProd, `${targetProd}%`, `%${targetProd}%`, targetProd);
                 }
 
                 if (size) {
                     const s = String(size).trim();
-                    sql += ` AND (
-                        id IN (SELECT tx_id FROM transaction_items WHERE size = ? OR size LIKE ? OR raw_json LIKE ?)
-                        OR raw_json LIKE ?
-                    )`;
-                    params.push(s, `%${s}%`, `%"size":"${s}"%`, `%"size":"${s}"%`);
+                    sql += ` AND id IN (SELECT tx_id FROM transaction_items WHERE size = ? OR size LIKE ?)`;
+                    params.push(s, `${s}%`);
                 }
 
                 if (color) {
                     const c = String(color).trim();
-                    sql += ` AND (
-                        id IN (SELECT tx_id FROM transaction_items WHERE color = ? OR color LIKE ? OR raw_json LIKE ?)
-                        OR raw_json LIKE ?
-                    )`;
-                    params.push(c, `%${c}%`, `%"color":"${c}"%`, `%"color":"${c}"%`);
+                    sql += ` AND id IN (SELECT tx_id FROM transaction_items WHERE color = ? OR color LIKE ?)`;
+                    params.push(c, `${c}%`);
                 }
 
                 if (account) {
                     const a = String(account).trim();
-                    sql += ` AND partner LIKE ?`;
-                    params.push(`%${a}%`);
+                    sql += ` AND (partner = ? OR partner LIKE ?)`;
+                    params.push(a, `%${a}%`);
                 }
 
                 if (dateFrom) {
