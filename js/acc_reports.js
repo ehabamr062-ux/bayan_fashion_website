@@ -7201,26 +7201,20 @@
                 }
             }
 
-            if (window.BayanSQLite && typeof window.BayanSQLite.getSalesAnalysisTransactions === 'function' && (fromDate || toDate)) {
+            let sqliteQueried = false;
+            if (window.BayanSQLite && typeof window.BayanSQLite.getSalesAnalysisTransactions === 'function') {
                 basePool = window.BayanSQLite.getSalesAnalysisTransactions(fromDate, toDate, whFilter, userFilter, null, {
                     partner: accFilter,
                     method: methodFilter,
                     searchQuery: searchQuery
                 });
+                sqliteQueried = true;
             } else if (window.BayanSQLite && typeof window.BayanSQLite.getTransactionsForPeriod === 'function' && (fromDate || toDate)) {
                 basePool = window.BayanSQLite.getTransactionsForPeriod(fromDate, toDate, 50000, whFilter, userFilter);
+                sqliteQueried = true;
             }
-            if (!basePool || basePool.length === 0) {
-                if (window.BayanSQLite && typeof window.BayanSQLite.getSalesAnalysisTransactions === 'function') {
-                    basePool = window.BayanSQLite.getSalesAnalysisTransactions(fromDate, toDate, whFilter, userFilter, null, {
-                        partner: accFilter,
-                        method: methodFilter,
-                        searchQuery: searchQuery
-                    });
-                }
-                if (!basePool || basePool.length === 0) {
-                    basePool = window.transactions || [];
-                }
+            if (!sqliteQueried && (!basePool || basePool.length === 0)) {
+                basePool = window.transactions || [];
             }
             let data = basePool.filter(t => {
                 if (!t || !t.type) return false;
