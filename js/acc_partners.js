@@ -32,27 +32,50 @@ window.closeNewAccountModal = function () {
 };
 
 window.previewAccImage = function (event) {
+    const file = event && event.target && event.target.files ? event.target.files[0] : null;
+    if (!file) return;
 
-    const file = event.target.files[0];
+    const reader = new FileReader();
+    reader.onload = function (e) {
+        const rawDataUrl = e.target.result;
+        const imgPreview = document.getElementById('accImagePreview');
+        if (!imgPreview) return;
 
-    if (file) {
-
-        const reader = new FileReader();
-
-        reader.onload = function (e) {
-
-            const imgPreview = document.getElementById('accImagePreview');
-
-            imgPreview.src = e.target.result;
-
-            imgPreview.dataset.base64 = e.target.result;
-
+        // ضغط وتصغير صورة العميل/المورد تلقائياً إلى WebP/JPEG (300×300، جودة 0.78) لمنع تضخم القرص أو القاعدة
+        const img = new Image();
+        img.onload = function () {
+            try {
+                const maxDim = 300;
+                let w = img.width || maxDim;
+                let h = img.height || maxDim;
+                if (w > maxDim || h > maxDim) {
+                    const ratio = Math.min(maxDim / w, maxDim / h);
+                    w = Math.max(1, Math.round(w * ratio));
+                    h = Math.max(1, Math.round(h * ratio));
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, w, h);
+                let compressed = canvas.toDataURL('image/webp', 0.78);
+                if (!compressed || !compressed.startsWith('data:image/webp')) {
+                    compressed = canvas.toDataURL('image/jpeg', 0.78);
+                }
+                imgPreview.src = compressed;
+                imgPreview.dataset.base64 = compressed;
+            } catch (_) {
+                imgPreview.src = rawDataUrl;
+                imgPreview.dataset.base64 = rawDataUrl;
+            }
         };
-
-        reader.readAsDataURL(file);
-
-    }
-
+        img.onerror = function () {
+            imgPreview.src = rawDataUrl;
+            imgPreview.dataset.base64 = rawDataUrl;
+        };
+        img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
 };
 
 async function saveAccount(isNew) {

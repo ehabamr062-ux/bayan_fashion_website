@@ -635,6 +635,7 @@ function getGroupedTransactions(txList) {
         }
 
         // تتبع بيانات رأس الفاتورة وإجماليها الرسمي
+        if (t.isLayawayCompletion) groups[key].isLayawayCompletion = true;
         if (t.isInvoiceHead || !groups[key].hasHead) {
             if (t.isInvoiceHead) groups[key].hasHead = true;
             if (t.invoiceGrandTotal && parseFloat(t.invoiceGrandTotal) > 0) {
@@ -684,6 +685,9 @@ function getGroupedTransactions(txList) {
             } else {
                 g.remaining = Math.max(0, g.total - (parseFloat(g.paid) || 0));
             }
+        } else if (g.isLayawayCompletion) {
+            // فاتورة استكمال حجز بعربون: المدفوع اليوم هو المتبقي الفعلي فقط (دون تكرار العربون السابق) والمتبقي 0
+            g.remaining = 0;
         } else {
             // في المعاملات النقدية وغير الآجلة (كاش / فيزا / تحويل / محفظة / ...):
             // الفاتورة مدفوعة بالكامل دائماً ومسددة بالكامل ولا تتحول لـ جزئي نهائياً
@@ -3270,6 +3274,17 @@ async function deleteTransaction(idx) {
                 if (typeof renderInventoryTable === 'function') renderInventoryTable();
 
                 if (typeof updateCashBoxDisplay === 'function') updateCashBoxDisplay();
+
+                if (window.BayanFraudRadar && typeof window.BayanFraudRadar.recordEvent === 'function' && t) {
+                    const delTotal = (typeof invItems !== 'undefined' && Array.isArray(invItems) && invItems.length > 0)
+                        ? invItems.reduce((s, it) => s + (parseFloat(it.total) || parseFloat(it.price) || 0), 0)
+                        : (parseFloat(t.total) || parseFloat(t.price) || 0);
+                    window.BayanFraudRadar.recordEvent('invoice_delete', {
+                        invoiceId: String(t.invoiceId || t.id || ''),
+                        amount: delTotal,
+                        details: `حذف مستند (${t.type || 'فاتورة'}) رقم #${t.invoiceId || t.id || ''} — العميل/الجهة: ${t.partner || '-'}`
+                    });
+                }
 
                 showToast("✅ تم النقل للسلة وتصحيح الأرصدة بنجاح.");
 

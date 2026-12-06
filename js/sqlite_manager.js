@@ -1619,6 +1619,32 @@
                 console.warn("[SQLite] Index tuning v5.2.1 notice:", idxTune521Err.message);
             }
 
+            // ⚡ ترقية وضبط الفهارس الجزئية لكشف الحساب وحركة الصنف (v5.2.8):
+            try {
+                let idxTuned528 = false;
+                if (this.isNative && this.nativeDb) {
+                    const rt528 = this.nativeDb.prepare("SELECT value FROM settings WHERE id = 'indexes_tuned_v528_done'").get();
+                    if (rt528 && String(rt528.value) === '1') idxTuned528 = true;
+                } else {
+                    const resT528 = this.db.exec("SELECT value FROM settings WHERE id = 'indexes_tuned_v528_done'");
+                    if (resT528 && resT528[0] && resT528[0].values && resT528[0].values.length > 0 && String(resT528[0].values[0][0]) === '1') {
+                        idxTuned528 = true;
+                    }
+                }
+                if (!idxTuned528) {
+                    this.runInTransaction(() => {
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_active_date_asc ON transactions(partner, dateISO ASC, time ASC, id ASC) WHERE status IS NULL OR status != 'void';");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_prod_date_v2 ON transaction_items(productName, dateISO DESC) WHERE status IS NULL OR status != 'void';");
+                        this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_barcode_date_v2 ON transaction_items(barcode, dateISO DESC) WHERE status IS NULL OR status != 'void';");
+                        this.db.run("INSERT OR REPLACE INTO settings (id, value) VALUES ('indexes_tuned_v528_done', '1');");
+                    });
+                    try { this.db.run("ANALYZE;"); } catch (_) { }
+                    try { this.db.run("PRAGMA optimize;"); } catch (_) { }
+                }
+            } catch (idxTune528Err) {
+                console.warn("[SQLite] Index tuning v5.2.8 notice:", idxTune528Err.message);
+            }
+
             // ⚡ هجرة سريعة لمرة واحدة لتعبئة originalInvoiceId الصريح لأي مرتجع قديم (لتفعيل فهرس idx_tx_orig_inv بنسبة 100%)
             try {
                 let origInvBackfilled = false;
@@ -2191,8 +2217,8 @@
                 if (!insStmt) {
                     insStmt = this.db.prepare(`
                     INSERT INTO transaction_items 
-                    (tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, status, raw_json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    (tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, productId, size, color, qty, price, cost, discount, addition, total, profit, warehouse, status, raw_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 `);
                 }
 
@@ -2239,7 +2265,7 @@
 
                         insStmt.run(this._safeBind([
                             sTxId, sInvoiceId, dateISO, time, type, partner,
-                            barcode, pName, size, color, qty, price, cost,
+                            barcode, pName, String(pId || ''), size, color, qty, price, cost,
                             discount, addition, total, profit, warehouse, String(line.status || txStatus || ''),
                             lineRawJson
                         ]));
@@ -2270,7 +2296,7 @@
 
                     insStmt.run(this._safeBind([
                         sTxId, sInvoiceId, dateISO, time, type, partner,
-                        barcode, pName, size, color, qty, price, cost,
+                        barcode, pName, String(pId || ''), size, color, qty, price, cost,
                         discount, addition, total, profit, warehouse, txStatus,
                         singleRawJson
                     ]));
@@ -2746,8 +2772,8 @@
                             delTiStmt = this.db.prepare("DELETE FROM transaction_items WHERE tx_id = ?;");
                             insTiStmt = this.db.prepare(`
                                 INSERT INTO transaction_items 
-                                (tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, status, raw_json)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                                (tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, productId, size, color, qty, price, cost, discount, addition, total, profit, warehouse, status, raw_json)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                             `);
                             const cachedStmts = { delTiStmt, insTiStmt };
 
@@ -2989,6 +3015,13 @@
                                 }
                                 mainStmt.run(this._safeBind([String(key), val]));
                             }
+                        } else if (tableName === 'wallpapers') {
+                            mainStmt = this.db.prepare(`INSERT OR REPLACE INTO wallpapers (id, name, raw_json) VALUES (?, ?, ?);`);
+                            for (const item of items) {
+                                if (!item) continue;
+                                const wpCopy = this._offloadGenericMedia(item, 'wp', false) || item;
+                                mainStmt.run(this._safeBind([wpCopy.id, wpCopy.name || '', JSON.stringify(wpCopy)]));
+                            }
                         } else {
                             mainStmt = this.db.prepare(`INSERT OR REPLACE INTO "${safeTable}" (id, raw_json) VALUES (?, ?);`);
                             for (const item of items) {
@@ -3024,6 +3057,10 @@
             try {
                 if (safeTable === 'products') {
                     this._deleteProductImage(id);
+                } else if (safeTable === 'accounts') {
+                    this._deleteProductImage('acc_' + id);
+                } else if (safeTable === 'wallpapers') {
+                    this._deleteProductImage('wp_' + id);
                 }
                 const stmt = this.db.prepare(`DELETE FROM "${safeTable}" WHERE id = ?;`);
                 stmt.run([id != null ? id : null]);
@@ -3056,6 +3093,14 @@
                 if (safeTable === 'products') {
                     for (const id of ids) {
                         this._deleteProductImage(id);
+                    }
+                } else if (safeTable === 'accounts') {
+                    for (const id of ids) {
+                        this._deleteProductImage('acc_' + id);
+                    }
+                } else if (safeTable === 'wallpapers') {
+                    for (const id of ids) {
+                        this._deleteProductImage('wp_' + id);
                     }
                 }
                 const res = this.runInTransaction(() => {
@@ -5358,7 +5403,8 @@
                                 WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN (
                                     CASE 
                                         WHEN ((method IS NULL OR (method NOT LIKE '%اجل%' AND method NOT LIKE '%آجل%' AND method NOT LIKE '%ذمم%' AND method NOT LIKE '%تقسيط%' AND method NOT LIKE '%حساب%')) 
-                                              AND (COALESCE(remaining, 0) = 0 OR COALESCE(paidAmount, 0) >= total)) THEN 0 
+                                              AND (COALESCE(remaining, 0) = 0 OR COALESCE(paidAmount, 0) >= total)
+                                              AND COALESCE(json_extract(raw_json, '$.isLayawayCompletion'), 0) != 1) THEN 0 
                                         ELSE (total - COALESCE(paidAmount, 0)) 
                                     END
                                 )
@@ -5673,7 +5719,7 @@
                         CASE 
                             WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN (
                                 CASE 
-                                    WHEN ((method IS NULL OR (method NOT LIKE '%اجل%' AND method NOT LIKE '%آجل%' AND method NOT LIKE '%ذمم%' AND method NOT LIKE '%تقسيط%' AND method NOT LIKE '%حساب%')) AND COALESCE(remaining, 0) = 0) THEN 0 
+                                    WHEN ((method IS NULL OR (method NOT LIKE '%اجل%' AND method NOT LIKE '%آجل%' AND method NOT LIKE '%ذمم%' AND method NOT LIKE '%تقسيط%' AND method NOT LIKE '%حساب%')) AND COALESCE(remaining, 0) = 0 AND COALESCE(json_extract(raw_json, '$.isLayawayCompletion'), 0) != 1) THEN 0 
                                     ELSE (total - COALESCE(paidAmount, 0)) 
                                 END
                             )
@@ -5790,7 +5836,7 @@
                         CASE 
                             WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN (
                                 CASE 
-                                    WHEN ((method IS NULL OR (method NOT LIKE '%اجل%' AND method NOT LIKE '%آجل%' AND method NOT LIKE '%ذمم%' AND method NOT LIKE '%تقسيط%' AND method NOT LIKE '%حساب%')) AND COALESCE(remaining, 0) = 0) THEN 0 
+                                    WHEN ((method IS NULL OR (method NOT LIKE '%اجل%' AND method NOT LIKE '%آجل%' AND method NOT LIKE '%ذمم%' AND method NOT LIKE '%تقسيط%' AND method NOT LIKE '%حساب%')) AND COALESCE(remaining, 0) = 0 AND COALESCE(json_extract(raw_json, '$.isLayawayCompletion'), 0) != 1) THEN 0 
                                     ELSE (total - COALESCE(paidAmount, 0)) 
                                 END
                             )
