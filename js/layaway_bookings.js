@@ -234,14 +234,111 @@
         return existing;
     }
 
-    function onCustomerNameInputChange(val) {
-        const clean = normalizeArabicName(val);
-        if (!clean) return;
-        const matched = getAllCustomerAccounts().find(a => normalizeArabicName(a.name) === clean);
-        const phoneEl = document.getElementById('layCustPhone');
-        if (matched && matched.mobile && phoneEl && !phoneEl.value.trim()) {
-            phoneEl.value = matched.mobile;
+    const PHONE_REQ_KEY = 'bayan_layaway_phone_required_v1';
+
+    function isPhoneRequiredPref() {
+        try {
+            return localStorage.getItem(PHONE_REQ_KEY) === '1';
+        } catch (_) {
+            return false;
         }
+    }
+
+    function setPhoneRequiredPref(req) {
+        const isReq = !!req;
+        try { localStorage.setItem(PHONE_REQ_KEY, isReq ? '1' : '0'); } catch (_) { }
+        try {
+            if (typeof db !== 'undefined' && db && db.settings && typeof db.settings.put === 'function') {
+                db.settings.put({ id: PHONE_REQ_KEY, value: isReq ? '1' : '0' }).catch(() => { });
+            }
+            if (window.BayanSQLite && typeof window.BayanSQLite.schedulePersist === 'function') {
+                window.BayanSQLite.schedulePersist(50);
+            }
+        } catch (_) { }
+        const optBtn = document.getElementById('layPhoneOptBtn');
+        const reqBtn = document.getElementById('layPhoneReqBtn');
+        const phoneInp = document.getElementById('layCustPhone');
+        if (optBtn && reqBtn) {
+            optBtn.style.background = !isReq ? '#0f766e' : '#f1f5f9';
+            optBtn.style.color = !isReq ? '#ffffff' : '#475569';
+            optBtn.style.borderColor = !isReq ? '#0f766e' : '#cbd5e1';
+            reqBtn.style.background = isReq ? '#dc2626' : '#f1f5f9';
+            reqBtn.style.color = isReq ? '#ffffff' : '#475569';
+            reqBtn.style.borderColor = isReq ? '#dc2626' : '#cbd5e1';
+        }
+        if (phoneInp) {
+            phoneInp.placeholder = isReq ? '01xxxxxxxxx (مطلوب *)' : '01xxxxxxxxx (اختياري)';
+            phoneInp.style.borderColor = isReq ? '#fca5a5' : '#cbd5e1';
+        }
+    }
+
+    function selectCustomerFromDropdown(name, mobile) {
+        const nameEl = document.getElementById('layCustName');
+        const phoneEl = document.getElementById('layCustPhone');
+        const dd = document.getElementById('layCustDropdown');
+        if (nameEl) nameEl.value = name || '';
+        if (phoneEl && mobile) phoneEl.value = mobile;
+        if (dd) dd.style.display = 'none';
+        onCustomerNameInputChange(name || '', false);
+    }
+
+    function onCustomerNameInputChange(val, showDropdown = true) {
+        const raw = String(val || '').trim();
+        const clean = normalizeArabicName(raw);
+        const allAccs = getAllCustomerAccounts();
+        const exactMatch = clean ? allAccs.find(a => normalizeArabicName(a.name) === clean) : null;
+
+        const phoneEl = document.getElementById('layCustPhone');
+        if (exactMatch && exactMatch.mobile && phoneEl && !phoneEl.value.trim()) {
+            phoneEl.value = exactMatch.mobile;
+        }
+
+        const badge = document.getElementById('layCustStatusBadge');
+        if (badge) {
+            if (!raw) {
+                badge.style.display = 'none';
+                badge.textContent = '';
+            } else if (exactMatch) {
+                badge.style.display = 'inline-block';
+                badge.style.background = '#ecfdf5';
+                badge.style.color = '#047857';
+                badge.style.border = '1px solid #a7f3d0';
+                badge.textContent = '✅ عميل مسجل في الحسابات';
+            } else {
+                badge.style.display = 'inline-block';
+                badge.style.background = '#eff6ff';
+                badge.style.color = '#1d4ed8';
+                badge.style.border = '1px solid #bfdbfe';
+                badge.textContent = '🆕 هذا الحساب جديد — سيتم إضافته لقسم الحسابات';
+            }
+        }
+
+        const dd = document.getElementById('layCustDropdown');
+        if (!dd) return;
+        if (!showDropdown) {
+            dd.style.display = 'none';
+            return;
+        }
+
+        const matches = allAccs.filter(a => {
+            if (!clean) return true;
+            return normalizeArabicName(a.name).includes(clean) || String(a.mobile || '').includes(raw);
+        }).slice(0, 8);
+
+        if (matches.length === 0) {
+            dd.style.display = 'none';
+            return;
+        }
+
+        dd.innerHTML = matches.map(a => `
+            <div onmousedown="window.BayanLayaway.selectCustomerFromDropdown('${escapeHtml(a.name).replace(/'/g, "\\'")}', '${escapeHtml(a.mobile || '').replace(/'/g, "\\'")}')"
+                style="padding:8px 12px; cursor:pointer; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:0.82rem;"
+                onmouseover="this.style.background='#f0fdfa'" onmouseout="this.style.background='#ffffff'">
+                <span style="font-weight:800; color:#0f172a;">👤 ${escapeHtml(a.name)}</span>
+                <span style="font-size:0.75rem; color:#64748b; font-weight:700;">${a.mobile ? '📱 ' + escapeHtml(a.mobile) : (a.category ? escapeHtml(a.category) : '')}</span>
+            </div>
+        `).join('');
+        dd.style.display = 'block';
     }
 
     function getCurrentUserName() {
@@ -386,72 +483,83 @@
         const old = document.getElementById('layawayCreateModal');
         if (old) old.remove();
 
-        const custOptionsHtml = getAllCustomerAccounts()
-            .map(a => `<option value="${escapeHtml(a.name)}">${a.mobile ? escapeHtml(a.mobile) : ''}</option>`)
-            .join('');
+        const phoneReq = isPhoneRequiredPref();
 
         const modalHtml = `
         <div id="layawayCreateModal" class="modal" style="display:flex; position:fixed; inset:0; background:rgba(15,23,42,0.7); backdrop-filter:blur(4px); z-index:99995; align-items:center; justify-content:center; padding:16px;">
-            <div style="background:#fff; width:min(540px, 95vw); border-radius:20px; overflow:hidden; box-shadow:0 25px 60px rgba(0,0,0,0.35); border:1.5px solid #cbd5e1; direction:rtl;">
-                <div style="background:linear-gradient(135deg, #0f766e, #0d9488); color:#fff; padding:16px 20px; display:flex; align-items:center; justify-content:space-between;">
-                    <div style="font-size:1.05rem; font-weight:900;">🔖 حجز بضاعة بعربون مقدم (مربوط بقسم الحسابات)</div>
+            <div style="background:#fff; width:min(680px, 95vw); border-radius:20px; overflow:visible; box-shadow:0 25px 60px rgba(0,0,0,0.35); border:1.5px solid #cbd5e1; direction:rtl;">
+                <div style="background:linear-gradient(135deg, #0f766e, #0d9488); color:#fff; padding:16px 22px; border-radius:18px 18px 0 0; display:flex; align-items:center; justify-content:space-between;">
+                    <div style="font-size:1.08rem; font-weight:900;">🔖 حجز بضاعة بعربون مقدم (مربوط بقسم الحسابات)</div>
                     <button type="button" onclick="document.getElementById('layawayCreateModal').remove()" style="background:rgba(255,255,255,0.2); color:#fff; border:none; border-radius:8px; padding:5px 10px; font-weight:900; cursor:pointer;">✕</button>
                 </div>
-                <div style="padding:18px 20px;">
-                    <div style="background:#f0fdfa; border:1px solid #99f6e4; border-radius:12px; padding:10px 14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center;">
-                        <span style="font-weight:800; color:#115e59; font-size:0.86rem;">عدد الأصناف بالسلة: <strong>${currentCart.length}</strong></span>
-                        <span style="font-weight:900; color:#0f766e; font-size:1.05rem;">الإجمالي: ${totalAmt.toFixed(2)} ج.م</span>
+                <div style="padding:20px 24px;">
+                    <div style="background:#f0fdfa; border:1px solid #99f6e4; border-radius:12px; padding:11px 16px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center;">
+                        <span style="font-weight:800; color:#115e59; font-size:0.88rem;">عدد الأصناف بالسلة: <strong>${currentCart.length}</strong></span>
+                        <span style="font-weight:900; color:#0f766e; font-size:1.08rem;">الإجمالي: ${totalAmt.toFixed(2)} ج.م</span>
                     </div>
 
-                    <datalist id="layAccountsDatalist">${custOptionsHtml}</datalist>
-
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                        <div>
-                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">👤 اسم العميل (اختر أو اكتب جديد) *</label>
-                            <input type="text" id="layCustName" list="layAccountsDatalist" value="${escapeHtml(existingCustName)}" oninput="window.BayanLayaway.onCustomerNameInputChange(this.value)" placeholder="مثال: أ. محمد علي" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+                        <div style="position:relative;">
+                            <label style="display:block; font-size:0.82rem; font-weight:800; color:#334155; margin-bottom:5px;">👤 اسم العميل (بحث من الحسابات أو جديد) *</label>
+                            <input type="text" id="layCustName" autocomplete="off" value="${escapeHtml(existingCustName)}"
+                                onfocus="window.BayanLayaway.onCustomerNameInputChange(this.value, true)"
+                                oninput="window.BayanLayaway.onCustomerNameInputChange(this.value, true)"
+                                onblur="setTimeout(()=>{ const d=document.getElementById('layCustDropdown'); if(d) d.style.display='none'; }, 180)"
+                                placeholder="اكتب للبحث في الحسابات أو عميل جديد..." style="width:100%; padding:10px 12px; border:1.5px solid #cbd5e1; border-radius:10px; font-weight:700; box-sizing:border-box;">
+                            <div id="layCustDropdown" style="display:none; position:absolute; top:100%; right:0; left:0; background:#ffffff; border:1.5px solid #14b8a6; border-radius:10px; box-shadow:0 12px 28px rgba(15,23,42,0.18); max-height:190px; overflow-y:auto; z-index:99999; margin-top:4px;"></div>
+                            <div id="layCustStatusBadge" style="display:none; margin-top:5px; padding:3px 9px; border-radius:7px; font-size:0.74rem; font-weight:800;"></div>
                         </div>
                         <div>
-                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">📱 رقم الموبايل</label>
-                            <input type="text" id="layCustPhone" value="${escapeHtml(existingCustPhone)}" placeholder="01xxxxxxxxx" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:5px;">
+                                <label style="font-size:0.82rem; font-weight:800; color:#334155; margin:0;">📱 رقم التليفون</label>
+                                <div style="display:inline-flex; gap:4px;">
+                                    <button type="button" id="layPhoneOptBtn" onclick="window.BayanLayaway.setPhoneRequiredPref(false)"
+                                        style="padding:2px 9px; border-radius:999px; font-size:0.7rem; font-weight:800; cursor:pointer; border:1px solid ${!phoneReq ? '#0f766e' : '#cbd5e1'}; background:${!phoneReq ? '#0f766e' : '#f1f5f9'}; color:${!phoneReq ? '#ffffff' : '#475569'};">اختياري</button>
+                                    <button type="button" id="layPhoneReqBtn" onclick="window.BayanLayaway.setPhoneRequiredPref(true)"
+                                        style="padding:2px 9px; border-radius:999px; font-size:0.7rem; font-weight:800; cursor:pointer; border:1px solid ${phoneReq ? '#dc2626' : '#cbd5e1'}; background:${phoneReq ? '#dc2626' : '#f1f5f9'}; color:${phoneReq ? '#ffffff' : '#475569'};">إجباري</button>
+                                </div>
+                            </div>
+                            <input type="text" id="layCustPhone" value="${escapeHtml(existingCustPhone)}" placeholder="${phoneReq ? '01xxxxxxxxx (مطلوب *)' : '01xxxxxxxxx (اختياري)'}" style="width:100%; padding:10px 12px; border:1.5px solid ${phoneReq ? '#fca5a5' : '#cbd5e1'}; border-radius:10px; font-weight:700; box-sizing:border-box;">
                         </div>
                         <div>
-                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#0f766e; margin-bottom:4px;">💵 مبلغ العربون / الدفعة المدفوعة اليوم *</label>
-                            <input type="number" id="layDepositAmt" step="0.01" min="1" placeholder="أدخل المبلغ المدفوع..." oninput="window.BayanLayaway.updateCreateRemainingPreview(${totalAmt})" style="width:100%; padding:9px; border:2px solid #14b8a6; border-radius:9px; font-weight:900; font-size:0.95rem; color:#0f766e;">
+                            <label style="display:block; font-size:0.82rem; font-weight:800; color:#0f766e; margin-bottom:5px;">💵 مبلغ العربون / الدفعة المدفوعة اليوم *</label>
+                            <input type="number" id="layDepositAmt" step="0.01" min="1" placeholder="أدخل المبلغ المدفوع..." oninput="window.BayanLayaway.updateCreateRemainingPreview(${totalAmt})" style="width:100%; padding:10px 12px; border:2px solid #14b8a6; border-radius:10px; font-weight:900; font-size:0.98rem; color:#0f766e; box-sizing:border-box;">
                         </div>
                         <div>
-                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">💳 طريقة دفع العربون</label>
-                            <select id="layDepositMethod" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700; background:#fff;">
+                            <label style="display:block; font-size:0.82rem; font-weight:800; color:#334155; margin-bottom:5px;">💳 طريقة دفع العربون</label>
+                            <select id="layDepositMethod" style="width:100%; padding:10px 12px; border:1.5px solid #cbd5e1; border-radius:10px; font-weight:700; background:#fff; box-sizing:border-box;">
                                 ${getPaymentMethodOptionsHtml('كاش (نقدي)')}
                             </select>
                         </div>
                         <div>
-                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">📅 تاريخ انتهاء الحجز</label>
-                            <input type="date" id="layExpireDate" value="${getFutureDateISO(3)}" min="${getTodayISO()}" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
+                            <label style="display:block; font-size:0.82rem; font-weight:800; color:#334155; margin-bottom:5px;">📅 تاريخ انتهاء الحجز</label>
+                            <input type="date" id="layExpireDate" value="${getFutureDateISO(3)}" min="${getTodayISO()}" style="width:100%; padding:10px 12px; border:1.5px solid #cbd5e1; border-radius:10px; font-weight:700; box-sizing:border-box;">
                         </div>
-                        <div id="layRemainingBox" style="display:flex; flex-direction:column; justify-content:center; background:#fffbeb; border:1px solid #fde68a; border-radius:9px; padding:8px 12px;">
-                            <span id="layRemainingLabel" style="font-size:0.74rem; color:#92400e; font-weight:800;">المتبقي عند الاستلام:</span>
-                            <span id="layRemainingPreview" style="font-size:1.05rem; font-weight:900; color:#b45309;">${totalAmt.toFixed(2)} ج.م</span>
+                        <div id="layRemainingBox" style="display:flex; flex-direction:column; justify-content:center; background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:9px 14px;">
+                            <span id="layRemainingLabel" style="font-size:0.76rem; color:#92400e; font-weight:800;">المتبقي عند الاستلام:</span>
+                            <span id="layRemainingPreview" style="font-size:1.08rem; font-weight:900; color:#b45309;">${totalAmt.toFixed(2)} ج.م</span>
                         </div>
                     </div>
 
-                    <div style="margin-top:10px;">
-                        <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">📝 ملاحظات (اختياري)</label>
-                        <input type="text" id="layNotes" placeholder="مثال: سيستلم يوم الخميس مساءً..." style="width:100%; padding:8px 10px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:600;">
+                    <div style="margin-top:12px;">
+                        <label style="display:block; font-size:0.82rem; font-weight:800; color:#334155; margin-bottom:5px;">📝 ملاحظات (اختياري)</label>
+                        <input type="text" id="layNotes" placeholder="مثال: سيستلم يوم الخميس مساءً..." style="width:100%; padding:9px 12px; border:1.5px solid #cbd5e1; border-radius:10px; font-weight:600; box-sizing:border-box;">
                     </div>
 
-                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:8px 12px; margin-top:12px; font-size:0.77rem; color:#475569; line-height:1.6;">
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:9px 14px; margin-top:12px; font-size:0.79rem; color:#475569; line-height:1.65;">
                         ✅ سيتم <b>ربط العميل تلقائياً بقسم الحسابات (تصنيف: عميل حجز / عربون)</b> وحجز القطع من المخزون وإدراج المبلغ في خزينة اليوم. ولو دفع العميل مبلغاً أكبر من قيمة البضاعة يُرحّل الفائض تلقائياً كـ <b>رصيد دائن (له عندنا)</b> في حسابه!
                     </div>
 
-                    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
-                        <button type="button" onclick="document.getElementById('layawayCreateModal').remove()" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:10px; padding:9px 16px; font-weight:800; cursor:pointer;">إلغاء</button>
-                        <button type="button" onclick="window.BayanLayaway.confirmCreateBooking()" style="background:#0d9488; color:#fff; border:none; border-radius:10px; padding:9px 20px; font-weight:900; cursor:pointer;">🔖 تأكيد الحجز وطباعة إيصال العربون</button>
+                    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+                        <button type="button" onclick="document.getElementById('layawayCreateModal').remove()" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:10px; padding:10px 18px; font-weight:800; cursor:pointer;">إلغاء</button>
+                        <button type="button" onclick="window.BayanLayaway.confirmCreateBooking()" style="background:#0d9488; color:#fff; border:none; border-radius:10px; padding:10px 22px; font-weight:900; cursor:pointer;">🔖 تأكيد الحجز وطباعة إيصال العربون</button>
                     </div>
                 </div>
             </div>
         </div>`;
 
         document.body.insertAdjacentHTML('beforeend', modalHtml);
+        if (existingCustName) onCustomerNameInputChange(existingCustName, false);
         setTimeout(() => { document.getElementById('layCustName')?.focus(); }, 60);
     }
 
@@ -497,6 +605,12 @@
 
         if (!custName) {
             if (typeof showToast === 'function') showToast('⚠️ يرجى إدخال اسم العميل', 'warning');
+            document.getElementById('layCustName')?.focus();
+            return;
+        }
+        if (isPhoneRequiredPref() && !custPhone) {
+            if (typeof showToast === 'function') showToast('⚠️ رقم التليفون إجباري — يرجى إدخال رقم تليفون العميل أو التبديل إلى «اختياري»', 'warning');
+            document.getElementById('layCustPhone')?.focus();
             return;
         }
         if (depositAmt <= 0) {
@@ -1086,6 +1200,8 @@
         openCreateBookingModal,
         updateCreateRemainingPreview,
         onCustomerNameInputChange,
+        selectCustomerFromDropdown,
+        setPhoneRequiredPref,
         confirmCreateBooking,
         openCompleteModal,
         confirmCompleteBooking,
