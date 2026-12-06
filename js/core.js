@@ -73,11 +73,11 @@ window.BayanNetworkHub = {
 // 🔢 المزامنة التلقائية لرقم الإصدار الموحد (Single Source of Truth Unification)
 // المصدر الرسمي الوحيد هو package.json عبر app.getVersion()
 // =========================================================================
-window.appVersion = '5.2.5';
-window.APP_VERSION = '5.2.5';
+window.appVersion = '5.2.6';
+window.APP_VERSION = '5.2.6';
 
 async function fetchAppVersion() {
-    let version = '5.2.5';
+    let version = '5.2.6';
     try {
         if (typeof window !== 'undefined' && window.require) {
             const electron = window.require('electron');
@@ -97,7 +97,7 @@ async function fetchAppVersion() {
 }
 
 function syncAppVersionUI(version) {
-    if (!version) version = window.appVersion || '5.2.5';
+    if (!version) version = window.appVersion || '5.2.6';
     window.appVersion = version;
     window.APP_VERSION = version;
 
@@ -2552,5 +2552,17 @@ window.gracefulCleanShutdown = function() {
                 });
             }
         });
+
+        // 3. فحص تلقائي صامت ودوري كل 5 دقائق للتحديثات الفورية (Hot Patch) أثناء بقاء البرنامج مفتوحاً
+        if (!window._bayanHotPatchPollerStarted) {
+            window._bayanHotPatchPollerStarted = true;
+            setInterval(() => {
+                try {
+                    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+                    if (document.getElementById('bayanHotPatchBanner')) return;
+                    ipcRenderer.invoke('check-hot-patch', { manual: false }).catch(() => { });
+                } catch (_) { }
+            }, 5 * 60 * 1000);
+        }
     } catch (_) { }
 })();
