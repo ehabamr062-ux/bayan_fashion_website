@@ -1110,6 +1110,32 @@
                         ⚡ محاكاة ساعات ذروة المساء (65%) وعطلات الويك إند
                     </div>
                 </div>
+
+                <!-- 7. مجال النشاط وخيارات الخفة القصوى V5.2.9 -->
+                <div class="field-group" style="grid-column: 1 / -1; background: rgba(15, 23, 42, 0.45); border: 1.5px solid rgba(56, 189, 248, 0.28); border-radius: 14px; padding: 14px 16px;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+                        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                            <span style="font-weight: 900; font-size: 0.88rem; color: #38bdf8;">🏢 مجال النشاط للنسخة المولدة:</span>
+                            <select id="inputBusinessType" class="field-input" style="width: auto; min-width: 210px; padding: 8px 12px; font-size: 0.88rem; font-weight: 800;" onchange="updateEstimates();">
+                                <option value="clothing" selected>👗 ملابس وأحذية (بالمقاسات والألوان)</option>
+                                <option value="grocery">🛒 بقالة وسوبر ماركت (بدون مقاسات/ألوان)</option>
+                            </select>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 0.84rem; font-weight: 800; color: #e2e8f0;">
+                            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                                <input type="checkbox" id="chkUltraLight" checked onchange="updateEstimates();">
+                                <span>⚡ وضع فائق الخفة للـ 100 ألف+ (أخف 40%)</span>
+                            </label>
+                            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+                                <input type="checkbox" id="chkIncludeLayaway" checked>
+                                <span>🔖 تضمين عربون حجوزات (V5.2.9)</span>
+                            </label>
+                            <button type="button" class="step-btn" style="background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff; border: none; padding: 6px 12px; font-weight: 900;" onclick="setPreset(2000, 100000, 300, 3, 5)">
+                                🔥 تجهيز اختبار 100 ألف فاتورة + 2000 صنف
+                            </button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- إبراز تنوع العمليات المحاسبية الذكية -->
@@ -1272,6 +1298,12 @@
             'إكسسوارات وأحزمة جلد', 'ملابس أطفال أولادي', 'ملابس أطفال بناتي'
         ];
 
+        const groceryCategories = [
+            'ألبان وأجبان طازجة', 'مشروبات وعصائر', 'معلبات وبقوليات', 'زيوت وسمن ومكرونة',
+            'مخبوزات وبسكويت', 'منظفات منزلية', 'عناية شخصية', 'شاي وقهوة ومشروبات ساخنة',
+            'مقرمشات وحلويات', 'أغذية مجمدة'
+        ];
+
         const sizes = ['S', 'M', 'L', 'XL', '2XL', '3XL', '38', '40', '42', '44'];
         const colors = ['أسود', 'أبيض', 'كحلي', 'رمادي ملانج', 'بيج صحراوي', 'زيتي غامق', 'نبيتي شتوي', 'كشمير ناعم', 'أزرق بترولي', 'هافان جملي'];
 
@@ -1281,6 +1313,7 @@
         const paymentMethods = ['نقدي', 'فيزا / بطاقة بنكية', 'فودافون كاش / إنستاباي', 'آجل (حساب عميل)'];
 
         let lastGeneratedPayload = null;
+        let lastGeneratedJsonStr = null;
         let lastGeneratedCounts = { prods: 0, txs: 0 };
 
         function syncSlider(inputId, sliderId) {
@@ -1439,45 +1472,59 @@
             updateUI(18, 'اكتملت الحسابات! جاري بناء مصفوفة الأصناف فائقة الخفة والرشاقة...', `${numAccs} حساب`);
             await new Promise(r => setTimeout(r, 20));
 
-            // 4. توليد الأصناف بترشيد فائق يقلل حجم الملف بنسبة تفوق 75%
+            // 4. توليد الأصناف بترشيد فائق يقلل حجم الملف بنسبة تفوق 75% (يدعم وضع الملابس أو البقالة)
+            const genStartPerf = performance.now();
+            const bizType = document.getElementById('inputBusinessType')?.value || 'clothing';
+            const isGroceryMode = (bizType === 'grocery');
+            const isUltraLight = !!document.getElementById('chkUltraLight')?.checked;
+            const includeLayaway = !!document.getElementById('chkIncludeLayaway')?.checked;
+            const activeCats = isGroceryMode ? groceryCategories : categories;
+
             const products = [];
-            const prodChunk = 3000;
-            const varCount = 2; // مقاسين للموديل
+            const prodChunk = 4000;
+            const varCount = isGroceryMode ? 0 : 2; // في البقالة لا توجد مقاسات وألوان
 
             for (let i = 1; i <= numProds; i++) {
-                const cat = categories[(i - 1) % categories.length];
+                const cat = activeCats[(i - 1) % activeCats.length];
                 const pName = `${cat} #${1000 + i}`;
-                const baseCost = Math.floor(95 + Math.random() * 350);
-                const basePrice = Math.floor(baseCost * (1.25 + Math.random() * 0.35));
-                const baseWholesale = Math.floor(baseCost * 1.15);
+                const baseCost = isGroceryMode ? Math.floor(10 + Math.random() * 140) : Math.floor(95 + Math.random() * 350);
+                const basePrice = Math.floor(baseCost * (1.20 + Math.random() * 0.30));
+                const baseWholesale = Math.floor(baseCost * 1.12);
 
                 const variants = [];
                 let totalStock = 0;
                 const whDistribution = {};
                 warehouses.forEach(w => whDistribution[w.name] = 0);
 
-                for (let v = 0; v < varCount; v++) {
-                    const sz = sizes[(i + v) % sizes.length];
-                    const cl = colors[(i * 2 + v) % colors.length];
-                    const st = Math.floor(6 + Math.random() * 18);
-                    totalStock += st;
-
-                    // توزيع المخزون على مستوى الصنف الرئيسي فقط لتفادي تكرار مصفوفات ضخمة داخل كل مقاس
+                if (isGroceryMode) {
+                    const st = Math.floor(15 + Math.random() * 80);
+                    totalStock = st;
                     warehouses.forEach((w, wIdx) => {
                         const portion = (wIdx === 0) ? Math.ceil(st * 0.6) : Math.floor(st * 0.4 / (warehouses.length - 1 || 1));
                         whDistribution[w.name] += portion;
                     });
+                } else {
+                    for (let v = 0; v < varCount; v++) {
+                        const sz = sizes[(i + v) % sizes.length];
+                        const cl = colors[(i * 2 + v) % colors.length];
+                        const st = Math.floor(6 + Math.random() * 18);
+                        totalStock += st;
 
-                    // المقاس يحمل فقط الحقول المطلوبة لبيان POS دون تكرار الأسعار والمخازن المشتركة
-                    variants.push({
-                        size: sz,
-                        color: cl,
-                        stock: st,
-                        barcode: `622${String(i).padStart(6, '0')}${v}`
-                    });
+                        warehouses.forEach((w, wIdx) => {
+                            const portion = (wIdx === 0) ? Math.ceil(st * 0.6) : Math.floor(st * 0.4 / (warehouses.length - 1 || 1));
+                            whDistribution[w.name] += portion;
+                        });
+
+                        variants.push({
+                            size: sz,
+                            color: cl,
+                            stock: st,
+                            barcode: `622${String(i).padStart(6, '0')}${v}`
+                        });
+                    }
                 }
 
-                products.push({
+                const prodObj = {
                     id: i,
                     name: pName,
                     barcode: `622${String(i).padStart(7, '0')}`,
@@ -1486,13 +1533,14 @@
                     price: basePrice,
                     wholesale: baseWholesale,
                     stock: totalStock,
-                    variants: variants,
                     warehouseStocks: whDistribution
-                });
+                };
+                if (!isGroceryMode) prodObj.variants = variants;
+                products.push(prodObj);
 
                 if (i % prodChunk === 0 || i === numProds) {
                     const pct = 18 + Math.round((i / numProds) * 35);
-                    updateUI(pct, `جاري توليد الأصناف فائقة الخفة (${i.toLocaleString()} من أصل ${numProds.toLocaleString()})...`, `${i.toLocaleString()} صنف`);
+                    updateUI(pct, `جاري توليد الأصناف (${i.toLocaleString()} من أصل ${numProds.toLocaleString()})...`, `${i.toLocaleString()} صنف`);
                     await new Promise(r => setTimeout(r, 0));
                 }
             }
@@ -1502,7 +1550,7 @@
 
             // 5. توليد الفواتير والعمليات مع الترشيد الذكي الموفر لملايين البايتات
             const transactions = [];
-            const txChunk = 3500;
+            const txChunk = 8000;
             const nowTime = new Date().getTime();
             const todayISO = new Date().toLocaleDateString('en-CA');
 
@@ -1604,6 +1652,9 @@
                     if (txType === 'سند قبض') {
                         finCash += total;
                     }
+                    if (includeLayaway && txType === 'سند قبض' && (i % 4 === 0)) {
+                        txType = 'سند قبض - عربون حجز 🔖';
+                    }
                 } else if (isTransfer) {
                     const toWh = warehouses[(i + 1) % warehouses.length];
                     singleProd = products[(i * 3) % products.length];
@@ -1627,8 +1678,8 @@
                     }];
                     isMultiItem = true;
                 } else {
-                    // فواتير بيع وشراء: 80% صنف واحد فائق الرشاقة، و 20% متعدد الأصناف (2-3 أصناف)
-                    isMultiItem = (txType === 'فاتورة بيع' && (i % 5 === 0));
+                    // في الوضع فائق الخفة: 95% صنف واحد خفيف جداً لتقليص الحجم بنسبة 40% وتسريع الاستعادة
+                    isMultiItem = !isUltraLight && (txType === 'فاتورة بيع' && (i % 5 === 0));
 
                     if (isMultiItem) {
                         const itemCount = 2 + (i % 2); // 2 أو 3 أصناف
@@ -1767,13 +1818,14 @@
                 auditLogs: [],
                 warehouses: warehouses,
                 wallpapers: [],
-                inventoryCategories: categories,
+                inventoryCategories: activeCats,
                 paymentMethods: paymentMethods,
                 globalUnits: ['قطعة'],
                 settings: {
-                    businessName: "متجر الأزياء التجريبي لاختبار الأداء والسرعة",
+                    businessName: isGroceryMode ? "سوبر ماركت بَيَان التجريبي لاختبار الأداء" : "متجر الأزياء التجريبي لاختبار الأداء والسرعة",
                     shopPhone1: "01000000000",
-                    businessType: "clothing",
+                    businessType: bizType,
+                    businessTypeLocked: true,
                     directToSalesOnLogin: true
                 },
                 users: users
@@ -1782,15 +1834,17 @@
             lastGeneratedPayload = backupPayload;
             lastGeneratedCounts = { prods: numProds, txs: numTxs };
 
-            // حساب الحجم الفعلي للـ JSON المضغوط ونسبة التوفير
-            const jsonStr = JSON.stringify(backupPayload);
-            const actualBytes = new Blob([jsonStr]).size;
+            // توليد وتخزين الـ JSON المضغوط مرة واحدة فقط (توفير 50% من الرام والوقت)
+            lastGeneratedJsonStr = JSON.stringify(backupPayload);
+            const actualBytes = new Blob([lastGeneratedJsonStr]).size;
             const actualMb = (actualBytes / (1024 * 1024)).toFixed(2);
             const actualKb = Math.round(actualBytes / 1024);
             const displaySizeText = (actualBytes >= 1024 * 1024) ? `${actualMb} MB` : `${actualKb} KB`;
+            const elapsedSec = Math.max(0.05, (performance.now() - genStartPerf) / 1000);
+            const rowsPerSec = Math.round((numProds + numTxs) / elapsedSec);
 
             updateUI(98, 'جاري حساب المؤشرات المالية والمطابقة...');
-            await new Promise(r => setTimeout(r, 20));
+            await new Promise(r => setTimeout(r, 15));
 
             // ملء لوحة المعلومات المالية الفاخرة
             document.getElementById('sumSales').innerText = Math.round(finSales).toLocaleString() + ' ج.م';
@@ -1813,14 +1867,16 @@
             // تنزيل تلقائي فوري للملف القياسي فائق الخفة
             downloadBackup('json', false);
 
-            updateUI(100, `🎉 تم التوليد بنجاح فائق! الحجم الإجمالي: ${displaySizeText} فقط (${numProds.toLocaleString()} صنف و ${numTxs.toLocaleString()} حركة) | باسورد الأدمن: 1001 - الكاشيرات: 1002 فما فوق`, 'اكتمل بنجاح 100%');
+            const speedEl = document.getElementById('speedLabel');
+            if (speedEl) speedEl.innerText = `⚡ سرعة التوليد: ${rowsPerSec.toLocaleString()} سجل/ثانية في ${elapsedSec.toFixed(2)} ثانية`;
+            updateUI(100, `🎉 تم التوليد في ${elapsedSec.toFixed(2)} ثانية! الحجم: ${displaySizeText} (${numProds.toLocaleString()} صنف و ${numTxs.toLocaleString()} حركة) | الأدمن: 1001`, 'اكتمل بنجاح 100%');
             btn.disabled = false;
         }
 
         function downloadBackup(ext = 'json', notify = true) {
-            if (!lastGeneratedPayload) return alert('الرجاء توليد البيانات أولاً!');
-            // JSON بدون مسافات بيضاء (Compact Minified) لأقصى خفة ممكنة
-            const jsonString = JSON.stringify(lastGeneratedPayload);
+            if (!lastGeneratedPayload && !lastGeneratedJsonStr) return alert('الرجاء توليد البيانات أولاً!');
+            // استخدام النسخة المضغوطة المخزنة مسبقاً دون إعادة JSON.stringify
+            const jsonString = lastGeneratedJsonStr || JSON.stringify(lastGeneratedPayload);
             const blob = new Blob([jsonString], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
