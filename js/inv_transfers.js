@@ -2410,9 +2410,9 @@ window.acceptTransferFromNotify = async function (invId) {
                 dateISO: cachedTr.dateISO || nowIso,
                 timeISO: cachedTr.timeISO || nowTime,
                 type: 'تحويل مخزني 🚚',
-                transferStatus: 'received',
-                receivedBy: receiverUser,
-                receivedAt: nowFull,
+                transferStatus: cachedTr.transferStatus || 'pending',
+                receivedBy: cachedTr.receivedBy || '',
+                receivedAt: cachedTr.receivedAt || '',
                 productId: it.productId || it.id || null,
                 product: it.product || it.name,
                 barcode: it.barcode || it.code || '',
@@ -2437,10 +2437,6 @@ window.acceptTransferFromNotify = async function (invId) {
                 notes: cachedTr.notes || '',
                 user: cachedTr.user || '-'
             }));
-
-            if (typeof transactions !== 'undefined' && Array.isArray(transactions)) {
-                transactions.push(...transItems);
-            }
         }
     }
 
@@ -2457,6 +2453,10 @@ window.acceptTransferFromNotify = async function (invId) {
     if (currentStatus === 'rejected') {
         if (typeof showToast === 'function') showToast('⚠️ هذا الإذن تم رفضه مسبقاً ولا يمكن استلامه الآن.', 'warning');
         return;
+    }
+
+    if (isFromCache && typeof transactions !== 'undefined' && Array.isArray(transactions)) {
+        transactions.push(...transItems);
     }
 
     const cleanAttr = (typeof window.cleanAttr === 'function') ? window.cleanAttr : (val) => {
@@ -2703,6 +2703,9 @@ window.acceptTransferFromNotify = async function (invId) {
         }
 
         // تنظيف كاش الأرصدة وتأكيد تحديث الجداول فورياً
+        if (Array.isArray(window.inTransitTransfersCache)) {
+            window.inTransitTransfersCache = window.inTransitTransfersCache.filter(t => String(t.id) !== String(invId) && String(t.invoiceId) !== String(invId));
+        }
         window._inventoryNeedsRefresh = true;
         window._bayanLastDataChangeTime = Date.now();
         if (typeof invalidateStockCache === 'function') invalidateStockCache();
@@ -2766,7 +2769,12 @@ window.acceptTransferFromNotify = async function (invId) {
                 }
             });
         }
-        if (Array.isArray(backupTransItems) && backupTransItems.length > 0) {
+        if (isFromCache && typeof transactions !== 'undefined' && Array.isArray(transactions)) {
+            transItems.forEach(it => {
+                const idx = transactions.indexOf(it);
+                if (idx !== -1) transactions.splice(idx, 1);
+            });
+        } else if (Array.isArray(backupTransItems) && backupTransItems.length > 0) {
             transItems.forEach((it, itIdx) => {
                 if (backupTransItems[itIdx]) {
                     Object.assign(it, backupTransItems[itIdx]);
@@ -2806,9 +2814,9 @@ window.rejectTransferFromNotify = async function (invId) {
                 dateISO: cachedTr.dateISO || nowIso,
                 timeISO: cachedTr.timeISO || nowTime,
                 type: 'تحويل مخزني 🚚',
-                transferStatus: 'rejected',
-                rejectedBy: rejectorUser,
-                rejectedAt: nowFull,
+                transferStatus: cachedTr.transferStatus || 'pending',
+                rejectedBy: cachedTr.rejectedBy || '',
+                rejectedAt: cachedTr.rejectedAt || '',
                 productId: it.productId || it.id || null,
                 product: it.product || it.name,
                 barcode: it.barcode || it.code || '',
@@ -2833,10 +2841,6 @@ window.rejectTransferFromNotify = async function (invId) {
                 notes: cachedTr.notes || '',
                 user: cachedTr.user || '-'
             }));
-
-            if (typeof transactions !== 'undefined' && Array.isArray(transactions)) {
-                transactions.push(...transItems);
-            }
         }
     }
 
@@ -2853,6 +2857,10 @@ window.rejectTransferFromNotify = async function (invId) {
     if (currentStatus === 'rejected') {
         if (typeof showToast === 'function') showToast('ℹ️ تم رفض هذا الإذن مسبقاً!', 'info');
         return;
+    }
+
+    if (isFromCache && typeof transactions !== 'undefined' && Array.isArray(transactions)) {
+        transactions.push(...transItems);
     }
 
     // تسجيل حالة الرفض - لا يتم تعديل أي أرصدة لأن البضاعة لم تخصم من المخزن المصدر في حالة الانتظار
@@ -2883,6 +2891,9 @@ window.rejectTransferFromNotify = async function (invId) {
         } catch (e) { }
     }
 
+    if (Array.isArray(window.inTransitTransfersCache)) {
+        window.inTransitTransfersCache = window.inTransitTransfersCache.filter(t => String(t.id) !== String(invId) && String(t.invoiceId) !== String(invId));
+    }
     if (typeof invalidateStockCache === 'function') invalidateStockCache();
 
     const sUrl = (window.BayanNetworkHub && window.BayanNetworkHub.serverUrl) ? window.BayanNetworkHub.serverUrl : '';
