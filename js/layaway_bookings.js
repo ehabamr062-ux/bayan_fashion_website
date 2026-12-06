@@ -153,6 +153,97 @@
         return fallbackNum || 1;
     }
 
+    function normalizeArabicName(str) {
+        if (typeof window.cleanAr === 'function') return window.cleanAr(str || '');
+        return String(str || '').trim().toLowerCase()
+            .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىي]/g, 'ي').replace(/\s+/g, ' ');
+    }
+
+    function getAllCustomerAccounts() {
+        const list = (typeof accounts !== 'undefined' && Array.isArray(accounts))
+            ? accounts
+            : (Array.isArray(window.accounts) ? window.accounts : []);
+        return list.filter(a => a && a.name && (!a.type || a.type === 'عميل' || a.type === 'عميل ومورد'));
+    }
+
+    // 📒 ربط أو إنشاء حساب العميل تلقائياً في قسم الحسابات وتصنيفه (عميل حجز / عربون)
+    async function ensureLayawayCustomerAccount(custName, custPhone) {
+        const cleanTarget = normalizeArabicName(custName);
+        if (!cleanTarget) return null;
+
+        const accArr = (typeof accounts !== 'undefined' && Array.isArray(accounts))
+            ? accounts
+            : (Array.isArray(window.accounts) ? window.accounts : null);
+        if (!accArr) return null;
+
+        let existing = accArr.find(a => a && normalizeArabicName(a.name) === cleanTarget);
+        let modified = false;
+
+        if (existing) {
+            if (custPhone && !existing.mobile) {
+                existing.mobile = custPhone;
+                modified = true;
+            }
+            if (!existing.category || existing.category === 'عام') {
+                existing.category = 'عميل حجز / عربون';
+                modified = true;
+            }
+        } else {
+            existing = {
+                id: Date.now() + Math.floor(Math.random() * 1000),
+                name: custName,
+                type: 'عميل',
+                image: '',
+                debit: 0,
+                credit: 0,
+                balance: 0,
+                balanceDate: getTodayISO(),
+                mobile: custPhone || '',
+                landline: '',
+                email: '',
+                address: '',
+                code: '',
+                tax: '',
+                category: 'عميل حجز / عربون',
+                discount: 0,
+                maxDebt: 0,
+                priceLevel: 'retail',
+                remind: false,
+                inactive: false,
+                notes: '🔖 تم تسجيله تلقائياً عبر نظام الحجز والعربون',
+                createdAt: Date.now()
+            };
+            accArr.push(existing);
+            modified = true;
+        }
+
+        if (modified) {
+            try {
+                if (typeof db !== 'undefined' && db && db.accounts && typeof db.accounts.put === 'function') {
+                    await db.accounts.put(existing).catch(() => { });
+                } else if (window.BayanSQLite && window.BayanSQLite.db && typeof window.BayanSQLite.put === 'function') {
+                    window.BayanSQLite.put('accounts', existing);
+                }
+                if (window.BayanSQLite && typeof window.BayanSQLite.schedulePersist === 'function') {
+                    window.BayanSQLite.schedulePersist(50);
+                }
+            } catch (_) { }
+            try { if (typeof renderAccountsTable === 'function') renderAccountsTable(); } catch (_) { }
+            try { if (typeof updateDatalists === 'function') updateDatalists(); } catch (_) { }
+        }
+        return existing;
+    }
+
+    function onCustomerNameInputChange(val) {
+        const clean = normalizeArabicName(val);
+        if (!clean) return;
+        const matched = getAllCustomerAccounts().find(a => normalizeArabicName(a.name) === clean);
+        const phoneEl = document.getElementById('layCustPhone');
+        if (matched && matched.mobile && phoneEl && !phoneEl.value.trim()) {
+            phoneEl.value = matched.mobile;
+        }
+    }
+
     function getCurrentUserName() {
         try {
             if (window.currentUser && (window.currentUser.name || window.currentUser.username)) {
@@ -267,6 +358,7 @@
         try { updateDashboardBadge(); } catch (_) { }
         try { if (typeof renderInventoryTable === 'function') renderInventoryTable(); } catch (_) { }
         try { if (typeof renderInvoicesTable === 'function') renderInvoicesTable(); } catch (_) { }
+        try { if (typeof renderAccountsTable === 'function') renderAccountsTable(); } catch (_) { }
         try { if (typeof generateDailyReport === 'function' && document.getElementById('opsSummaryBody')) generateDailyReport(); } catch (_) { }
         try { if (typeof updateTreasuryAuditStats === 'function' && document.getElementById('trSalesTotal')) updateTreasuryAuditStats(); } catch (_) { }
     }
@@ -294,11 +386,15 @@
         const old = document.getElementById('layawayCreateModal');
         if (old) old.remove();
 
+        const custOptionsHtml = getAllCustomerAccounts()
+            .map(a => `<option value="${escapeHtml(a.name)}">${a.mobile ? escapeHtml(a.mobile) : ''}</option>`)
+            .join('');
+
         const modalHtml = `
         <div id="layawayCreateModal" class="modal" style="display:flex; position:fixed; inset:0; background:rgba(15,23,42,0.7); backdrop-filter:blur(4px); z-index:99995; align-items:center; justify-content:center; padding:16px;">
             <div style="background:#fff; width:min(540px, 95vw); border-radius:20px; overflow:hidden; box-shadow:0 25px 60px rgba(0,0,0,0.35); border:1.5px solid #cbd5e1; direction:rtl;">
                 <div style="background:linear-gradient(135deg, #0f766e, #0d9488); color:#fff; padding:16px 20px; display:flex; align-items:center; justify-content:space-between;">
-                    <div style="font-size:1.05rem; font-weight:900;">🔖 حجز بضاعة بعربون مقدم</div>
+                    <div style="font-size:1.05rem; font-weight:900;">🔖 حجز بضاعة بعربون مقدم (مربوط بقسم الحسابات)</div>
                     <button type="button" onclick="document.getElementById('layawayCreateModal').remove()" style="background:rgba(255,255,255,0.2); color:#fff; border:none; border-radius:8px; padding:5px 10px; font-weight:900; cursor:pointer;">✕</button>
                 </div>
                 <div style="padding:18px 20px;">
@@ -307,18 +403,20 @@
                         <span style="font-weight:900; color:#0f766e; font-size:1.05rem;">الإجمالي: ${totalAmt.toFixed(2)} ج.م</span>
                     </div>
 
+                    <datalist id="layAccountsDatalist">${custOptionsHtml}</datalist>
+
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                         <div>
-                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">👤 اسم العميل *</label>
-                            <input type="text" id="layCustName" value="${escapeHtml(existingCustName)}" placeholder="مثال: أ. محمد علي" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
+                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">👤 اسم العميل (اختر أو اكتب جديد) *</label>
+                            <input type="text" id="layCustName" list="layAccountsDatalist" value="${escapeHtml(existingCustName)}" oninput="window.BayanLayaway.onCustomerNameInputChange(this.value)" placeholder="مثال: أ. محمد علي" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
                         </div>
                         <div>
                             <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">📱 رقم الموبايل</label>
                             <input type="text" id="layCustPhone" value="${escapeHtml(existingCustPhone)}" placeholder="01xxxxxxxxx" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
                         </div>
                         <div>
-                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#0f766e; margin-bottom:4px;">💵 مبلغ العربون المدفوع اليوم *</label>
-                            <input type="number" id="layDepositAmt" step="0.01" min="1" max="${(totalAmt - 0.01).toFixed(2)}" placeholder="أدخل العربون..." oninput="window.BayanLayaway.updateCreateRemainingPreview(${totalAmt})" style="width:100%; padding:9px; border:2px solid #14b8a6; border-radius:9px; font-weight:900; font-size:0.95rem; color:#0f766e;">
+                            <label style="display:block; font-size:0.8rem; font-weight:800; color:#0f766e; margin-bottom:4px;">💵 مبلغ العربون / الدفعة المدفوعة اليوم *</label>
+                            <input type="number" id="layDepositAmt" step="0.01" min="1" placeholder="أدخل المبلغ المدفوع..." oninput="window.BayanLayaway.updateCreateRemainingPreview(${totalAmt})" style="width:100%; padding:9px; border:2px solid #14b8a6; border-radius:9px; font-weight:900; font-size:0.95rem; color:#0f766e;">
                         </div>
                         <div>
                             <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">💳 طريقة دفع العربون</label>
@@ -330,8 +428,8 @@
                             <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">📅 تاريخ انتهاء الحجز</label>
                             <input type="date" id="layExpireDate" value="${getFutureDateISO(3)}" min="${getTodayISO()}" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700;">
                         </div>
-                        <div style="display:flex; flex-direction:column; justify-content:center; background:#fffbeb; border:1px solid #fde68a; border-radius:9px; padding:8px 12px;">
-                            <span style="font-size:0.74rem; color:#92400e; font-weight:800;">المتبقي عند الاستلام:</span>
+                        <div id="layRemainingBox" style="display:flex; flex-direction:column; justify-content:center; background:#fffbeb; border:1px solid #fde68a; border-radius:9px; padding:8px 12px;">
+                            <span id="layRemainingLabel" style="font-size:0.74rem; color:#92400e; font-weight:800;">المتبقي عند الاستلام:</span>
                             <span id="layRemainingPreview" style="font-size:1.05rem; font-weight:900; color:#b45309;">${totalAmt.toFixed(2)} ج.م</span>
                         </div>
                     </div>
@@ -342,7 +440,7 @@
                     </div>
 
                     <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:8px 12px; margin-top:12px; font-size:0.77rem; color:#475569; line-height:1.6;">
-                        ✅ سيتم <b>حجز القطع من المخزون فوراً</b> وإدراج العربون في <b>تقرير الحركة اليومية وخزينة اليوم</b>، وعند الاستكمال يُدرج المبلغ المتبقي فقط في خزينة يوم الاستكمال.
+                        ✅ سيتم <b>ربط العميل تلقائياً بقسم الحسابات (تصنيف: عميل حجز / عربون)</b> وحجز القطع من المخزون وإدراج المبلغ في خزينة اليوم. ولو دفع العميل مبلغاً أكبر من قيمة البضاعة يُرحّل الفائض تلقائياً كـ <b>رصيد دائن (له عندنا)</b> في حسابه!
                     </div>
 
                     <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
@@ -359,9 +457,29 @@
 
     function updateCreateRemainingPreview(totalAmt) {
         const dep = parseFloat(document.getElementById('layDepositAmt')?.value) || 0;
-        const rem = Math.max(0, totalAmt - dep);
+        const box = document.getElementById('layRemainingBox');
+        const lbl = document.getElementById('layRemainingLabel');
         const el = document.getElementById('layRemainingPreview');
-        if (el) el.textContent = `${rem.toFixed(2)} ج.م`;
+        if (!el) return;
+
+        if (dep > totalAmt) {
+            const excess = dep - totalAmt;
+            if (box) { box.style.background = '#ecfdf5'; box.style.borderColor = '#6ee7b7'; }
+            if (lbl) { lbl.textContent = '💎 فائض رصيد دائن للعميل (له عندنا):'; lbl.style.color = '#065f46'; }
+            el.textContent = `+${excess.toFixed(2)} ج.م`;
+            el.style.color = '#059669';
+        } else if (Math.abs(dep - totalAmt) < 0.005 && dep > 0) {
+            if (box) { box.style.background = '#ecfdf5'; box.style.borderColor = '#a7f3d0'; }
+            if (lbl) { lbl.textContent = '✅ مغطى بالكامل (المتبقي):'; lbl.style.color = '#065f46'; }
+            el.textContent = '0.00 ج.م';
+            el.style.color = '#059669';
+        } else {
+            const rem = Math.max(0, totalAmt - dep);
+            if (box) { box.style.background = '#fffbeb'; box.style.borderColor = '#fde68a'; }
+            if (lbl) { lbl.textContent = 'المتبقي عند الاستلام:'; lbl.style.color = '#92400e'; }
+            el.textContent = `${rem.toFixed(2)} ج.م`;
+            el.style.color = '#b45309';
+        }
     }
 
     async function confirmCreateBooking() {
@@ -385,10 +503,13 @@
             if (typeof showToast === 'function') showToast('⚠️ يرجى إدخال مبلغ عربون صحيح أكبر من الصفر', 'warning');
             return;
         }
-        if (depositAmt >= totalAmt) {
-            if (typeof showToast === 'function') showToast('ℹ️ العميل دفع كامل المبلغ — استخدم زر «حفظ الفاتورة» العادي بدلاً من الحجز بعربون.', 'info');
-            return;
-        }
+
+        const remainingAmt = Math.max(0, totalAmt - depositAmt);
+        const overpaymentCredit = Math.max(0, depositAmt - totalAmt);
+
+        // 0. ربط أو تسجيل العميل تلقائياً في قسم الحسابات بتصنيف (عميل حجز / عربون)
+        const linkedAcc = await ensureLayawayCustomerAccount(custName, custPhone);
+        const finalCustName = (linkedAcc && linkedAcc.name) ? linkedAcc.name : custName;
 
         await hydrateFromDb();
         const now = new Date();
@@ -433,7 +554,8 @@
             voucherCategory: 'عربون حجز',
             category: 'عربون حجز',
             product: `عربون حجز #${bookingId} (${itemsPreview})`,
-            partner: custName,
+            partner: finalCustName,
+            accountId: linkedAcc ? linkedAcc.id : null,
             phone: custPhone,
             qty: 1,
             price: depositAmt,
@@ -443,7 +565,7 @@
             treasury: treasury,
             warehouse: warehouse,
             user: cashier,
-            notes: `عربون حجز #${bookingId} | إجمالي البضاعة: ${totalAmt.toFixed(2)} | متبقي: ${(totalAmt - depositAmt).toFixed(2)} | ينتهي: ${expireDate}${notes ? ' | ' + notes : ''}`,
+            notes: `عربون حجز #${bookingId} | إجمالي البضاعة: ${totalAmt.toFixed(2)} | ${overpaymentCredit > 0 ? 'فائض رصيد دائن للعميل: +' + overpaymentCredit.toFixed(2) : 'متبقي: ' + remainingAmt.toFixed(2)} | ينتهي: ${expireDate}${notes ? ' | ' + notes : ''}`,
             bookingId: bookingId
         };
 
@@ -457,7 +579,8 @@
             createdAt: nowFull,
             createdDateISO: todayISO,
             expiresDateISO: expireDate,
-            customerName: custName,
+            customerName: finalCustName,
+            accountId: linkedAcc ? linkedAcc.id : null,
             customerPhone: custPhone,
             warehouse: warehouse,
             treasury: treasury,
@@ -466,7 +589,8 @@
             totalAmount: totalAmt,
             depositPaid: depositAmt,
             depositMethod: depositMethod,
-            remainingAmount: Math.max(0, totalAmt - depositAmt),
+            remainingAmount: remainingAmt,
+            overpaymentCredit: overpaymentCredit,
             notes: notes,
             depositTxId: depositTx.id,
             depositVoucherNo: depositVoucherNo
@@ -501,6 +625,9 @@
         const old = document.getElementById('layawayActionModal');
         if (old) old.remove();
 
+        const remainingAmt = Math.max(0, parseFloat(booking.remainingAmount) || 0);
+        const excessAmt = Math.max(0, (parseFloat(booking.depositPaid) || 0) - (parseFloat(booking.totalAmount) || 0));
+
         const modalHtml = `
         <div id="layawayActionModal" class="modal" style="display:flex; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:99996; align-items:center; justify-content:center; padding:16px;">
             <div style="background:#fff; width:min(460px, 95vw); border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,0.35); direction:rtl;">
@@ -512,17 +639,21 @@
                     <div style="margin-bottom:8px;"><b>👤 العميل:</b> ${escapeHtml(booking.customerName)} ${booking.customerPhone ? '(' + escapeHtml(booking.customerPhone) + ')' : ''}</div>
                     <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:12px; line-height:1.8;">
                         <div>💰 إجمالي الفاتورة: <strong>${booking.totalAmount.toFixed(2)} ج.م</strong></div>
-                        <div style="color:#0f766e;">🔖 العربون المسدد سابقاً (${escapeHtml(booking.createdDateISO)}): <strong>-${booking.depositPaid.toFixed(2)} ج.م</strong></div>
-                        <div style="color:#059669; font-size:1.05rem; border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;">💵 المطلوب تحصيله اليوم: <strong>${booking.remainingAmount.toFixed(2)} ج.م</strong></div>
+                        <div style="color:#0f766e;">🔖 الدفعة/العربون المسدد سابقاً (${escapeHtml(booking.createdDateISO)}): <strong>-${booking.depositPaid.toFixed(2)} ج.م</strong></div>
+                        ${excessAmt > 0
+                            ? `<div style="color:#059669; font-size:1rem; border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;">✅ مغطى بالكامل — المطلوب اليوم: <strong>0.00 ج.م</strong></div>
+                               <div style="color:#0284c7; font-size:0.84rem; font-weight:800;">💎 يتبقى للعميل رصيد دائن في قسم الحسابات: <strong>+${excessAmt.toFixed(2)} ج.م</strong></div>`
+                            : `<div style="color:#059669; font-size:1.05rem; border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;">💵 المطلوب تحصيله اليوم: <strong>${remainingAmt.toFixed(2)} ج.م</strong></div>`}
                     </div>
+                    ${remainingAmt > 0 ? `
                     <div>
                         <label style="display:block; font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:4px;">💳 طريقة سداد المتبقي اليوم</label>
                         <select id="layCompleteMethod" style="width:100%; padding:9px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700; background:#fff;">
                             ${getPaymentMethodOptionsHtml(booking.depositMethod || 'كاش (نقدي)')}
                         </select>
-                    </div>
+                    </div>` : `<input type="hidden" id="layCompleteMethod" value="مسدد من رصيد العربون (حساب)">`}
                     <div style="font-size:0.76rem; color:#475569; margin-top:10px; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:8px;">
-                        📌 سيدخل <b>${booking.remainingAmount.toFixed(2)} ج.م فقط</b> في خزينة وتقرير حركة اليوم (${getTodayISO()}) دون تكرار العربون السابق، ودون خصم المخزون مرة أخرى.
+                        📌 سيدخل <b>${remainingAmt.toFixed(2)} ج.م فقط</b> في خزينة وتقرير حركة اليوم (${getTodayISO()}) دون تكرار العربون السابق، ويُسوّى رصيد العميل تلقائياً في <b>قسم الحسابات</b>.
                     </div>
                     <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
                         <button type="button" onclick="document.getElementById('layawayActionModal').remove()" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;border-radius:9px;padding:8px 14px;font-weight:800;cursor:pointer;">إلغاء</button>
@@ -540,7 +671,10 @@
         const booking = list.find(b => b.id === bookingId);
         if (!booking || booking.status !== 'active') return;
 
-        const remainingMethod = String(document.getElementById('layCompleteMethod')?.value || 'كاش (نقدي)').trim();
+        const remainingAmt = Math.max(0, parseFloat(booking.remainingAmount) || 0);
+        const remainingMethod = remainingAmt > 0
+            ? String(document.getElementById('layCompleteMethod')?.value || 'كاش (نقدي)').trim()
+            : 'مسدد من رصيد العربون (حساب)';
         const now = new Date();
         const todayISO = getTodayISO();
         const nowTime = now.toTimeString().slice(0, 5);
@@ -572,18 +706,19 @@
             price: parseFloat(it.price) || 0,
             cost: parseFloat(it.cost) || 0,
             total: parseFloat(it.total) || ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)),
-            paidAmount: idx === 0 ? booking.remainingAmount : 0,
+            paidAmount: idx === 0 ? remainingAmt : 0,
             remaining: 0,
             depositAlreadyPaid: idx === 0 ? booking.depositPaid : 0,
             isLayawayCompletion: true,
             bookingId: booking.id,
             method: remainingMethod,
             partner: booking.customerName,
+            accountId: booking.accountId || null,
             phone: booking.customerPhone || '',
             warehouse: booking.warehouse || getCurrentWarehouse(),
             treasury: booking.treasury || getCurrentTreasury(),
             user: cashier,
-            notes: `استكمال حجز #${booking.id} (عربون سابق: ${booking.depositPaid.toFixed(2)} ج.م بتاريخ ${booking.createdDateISO} | مسدد اليوم: ${booking.remainingAmount.toFixed(2)} ج.م)`
+            notes: `استكمال حجز #${booking.id} (عربون سابق: ${booking.depositPaid.toFixed(2)} ج.م بتاريخ ${booking.createdDateISO} | مسدد اليوم: ${remainingAmt.toFixed(2)} ج.م)`
         }));
 
         await saveTransactionsToStorage(saleRows, []);
@@ -896,8 +1031,10 @@
                 <div style="margin-top:10px; padding-top:10px; border-top:1px dashed #e2e8f0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                     <div style="display:flex; gap:16px; flex-wrap:wrap; font-size:0.84rem; font-weight:800;">
                         <span>الإجمالي: <b>${b.totalAmount.toFixed(2)} ج.م</b></span>
-                        <span style="color:#0f766e;">العربون: <b>${b.depositPaid.toFixed(2)} ج.م</b> (${escapeHtml(b.depositMethod)})</span>
-                        <span style="color:#d97706;">المتبقي: <b>${b.remainingAmount.toFixed(2)} ج.م</b></span>
+                        <span style="color:#0f766e;">المدفوع/العربون: <b>${b.depositPaid.toFixed(2)} ج.م</b> (${escapeHtml(b.depositMethod)})</span>
+                        ${(b.depositPaid > b.totalAmount)
+                            ? `<span style="color:#0284c7;">💎 فائض له بالحساب: <b>+${(b.depositPaid - b.totalAmount).toFixed(2)} ج.م</b></span>`
+                            : `<span style="color:#d97706;">المتبقي: <b>${b.remainingAmount.toFixed(2)} ج.م</b></span>`}
                     </div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
                         <button type="button" onclick="window.BayanLayaway.printById('${escapeHtml(b.id)}')" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; border-radius:8px; padding:6px 11px; font-weight:800; font-size:0.78rem; cursor:pointer;">🖨️ إيصال</button>
@@ -948,6 +1085,7 @@
     window.BayanLayaway = {
         openCreateBookingModal,
         updateCreateRemainingPreview,
+        onCustomerNameInputChange,
         confirmCreateBooking,
         openCompleteModal,
         confirmCompleteBooking,
