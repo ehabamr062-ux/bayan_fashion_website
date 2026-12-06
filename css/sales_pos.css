@@ -570,10 +570,23 @@
             box-sizing: border-box !important;
         }
 
-        .action-bar:not(.simplified-pos-actions) .btn-cancel-sales {
+        .action-bar:not(.simplified-pos-actions) .btn-layaway-sales {
             order: 6 !important;
-            flex: 1 1 calc(30% - 6px) !important;
-            min-width: 0 !important;
+            flex: 1 1 calc(45% - 6px) !important;
+            min-width: 115px !important;
+            height: 48px !important;
+            box-sizing: border-box !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            gap: 6px !important;
+            white-space: nowrap !important;
+        }
+
+        .action-bar:not(.simplified-pos-actions) .btn-cancel-sales {
+            order: 7 !important;
+            flex: 1 1 calc(45% - 6px) !important;
+            min-width: 115px !important;
             height: 48px !important;
             box-sizing: border-box !important;
         }
@@ -634,6 +647,20 @@
             min-height: 48px !important;
             max-height: 52px !important;
             font-size: 0.92rem !important;
+        }
+
+        .action-bar.simplified-pos-actions .btn-layaway-sales {
+            grid-column: 1 / -1 !important;
+            order: 4 !important;
+            flex: unset !important;
+            width: 100% !important;
+            min-height: 44px !important;
+            max-height: 48px !important;
+            font-size: 0.92rem !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            gap: 6px !important;
         }
 
         /* في الشاشات التي لا تحتوي زر إلغاء (مثل المرتجع)، يأخذ زر الطباعة العرض كاملاً */
