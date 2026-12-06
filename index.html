@@ -177,7 +177,7 @@
     <script src="js/db_adapter.js?v=5.2.1" defer></script>
     <script src="js/store.js?v=5.2.1" defer></script>
     <script src="js/security.js?v=5.2.1" defer></script>
-    <script src="js/core.js?v=5.2.2" defer></script>
+    <script src="js/core.js?v=5.2.3" defer></script>
     <script src="lib/JsBarcode.all.min.js" defer></script>
     <script src="lib/qrcode.min.js" defer></script>
     <script src="js/utils_helpers.js?v=5.2.1" defer></script>
@@ -196,15 +196,15 @@
     <script src="js/trash.js?v=5.2.1" defer></script>
     <script src="js/engine_invoices.js?v=5.2.1" defer></script>
     <script src="js/sales_purchases.js?v=5.2.1" defer></script>
-    <script src="js/sales_pos.js?v=5.2.1" defer></script>
+    <script src="js/sales_pos.js?v=5.2.3" defer></script>
     <script src="js/sales_fashion_picker.js?v=5.2.1" defer></script>
     <script src="js/sales_inquiry_modal.js?v=5.2.1" defer></script>
     <script src="js/sales_returns.js?v=5.2.1" defer></script>
     <script src="js/sales_history_view.js?v=5.2.1" defer></script>
-    <script src="js/inv_transfers.js?v=5.2.1" defer></script>
+    <script src="js/inv_transfers.js?v=5.2.3" defer></script>
     <script src="js/acc_invoices.js?v=5.2.2" defer></script>
     <script src="js/acc_vouchers.js?v=5.2.1" defer></script>
-    <script src="js/acc_reports.js?v=5.2.1" defer></script>
+    <script src="js/acc_reports.js?v=5.2.3" defer></script>
     <script src="js/acc_partners.js?v=5.2.1" defer></script>
     <script src="js/app_backup.js?v=5.2.1" defer></script>
     <script src="js/app_export_share.js?v=5.2.1" defer></script>
@@ -9814,7 +9814,7 @@
                                     <div>
                                         <span id="aboutAppVersionBadge" class="dynamic-app-version-badge"
                                             style="display: inline-block; background: #059669; color: #ffffff; padding: 6px 16px; border-radius: 10px; font-weight: 900; font-size: 0.95rem; border: 2px solid #047857;">
-                                            الإصدار الرسمي V5.2.2 ⚡
+                                            الإصدار الرسمي V5.2.3 ⚡
                                         </span>
                                     </div>
                                 </div>
@@ -9945,7 +9945,7 @@
                                         🔄 المزامنة والفحص المباشر:
                                     </div>
                                     <button class="settings-save-btn"
-                                        onclick="if(typeof checkUpdates==='function'){checkUpdates(true);}else if(typeof checkGitHubReleases==='function'){checkGitHubReleases(true);}else{if(typeof showToast==='function')showToast('✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.2)','success');else if(typeof showCustomAlert==='function')showCustomAlert({ title:'فحص التحديثات', message:'✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.2)' });else alert('✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.2)');}"
+                                        onclick="if(typeof checkUpdates==='function'){checkUpdates(true);}else if(typeof checkGitHubReleases==='function'){checkGitHubReleases(true);}else{if(typeof showToast==='function')showToast('✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.3)','success');else if(typeof showCustomAlert==='function')showCustomAlert({ title:'فحص التحديثات', message:'✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.3)' });else alert('✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.3)');}"
                                         style="height: 36px; font-size: 0.82rem; width: 100%; justify-content: center;">
                                         <span>🔍</span> فحص التحديثات الآن
                                     </button>
@@ -9966,12 +9966,12 @@
                                             <span>إدارة وتجميد التحديثات التلقائية</span>
                                             <span id="updatePolicyBadge"
                                                 style="font-size: 0.74rem; padding: 3px 10px; border-radius: 8px; font-weight: 900; background: #ecfdf5; color: #059669; border: 1.5px solid #a7f3d0; transition: all 0.3s ease;">تلقائي
-                                                نشط ⚡ (V5.2.2)</span>
+                                                نشط ⚡ (V5.2.3)</span>
                                         </div>
                                         <div
                                             style="font-size: 0.82rem; color: #64748b; font-weight: 700; margin-top: 4px;">
                                             يمكنك إيقاف البحث التلقائي عن التحديثات وتثبيت نسختك الحالية (<span
-                                                style="color: #2563eb; font-weight: 900; font-family: monospace;">V5.2.2</span>)
+                                                style="color: #2563eb; font-weight: 900; font-family: monospace;">V5.2.3</span>)
                                             لمنع أي إشعارات أو ترقيات مستقبلاً.
                                         </div>
                                     </div>
@@ -9992,7 +9992,7 @@
                                     <span id="toggleAutoUpdatesText"
                                         onclick="document.getElementById('toggleAutoUpdatesSwitch').click()"
                                         style="font-weight: 900; font-size: 0.9rem; color: #059669; min-width: 145px; cursor: pointer; user-select: none; transition: color 0.3s ease;">التحديثات
-                                        مفعلة (V5.2.2)</span>
+                                        مفعلة (V5.2.3)</span>
                                 </div>
                             </div>
 
@@ -10004,23 +10004,49 @@
                                     </h3>
                                     <span
                                         style="font-size: 0.75rem; background: #ecfdf5; color: #047857; padding: 3px 10px; border-radius: 8px; font-weight: 800; border: 1px solid #a7f3d0;">
-                                        V5.2.2 ⚡ أحدث إصدار
+                                        V5.2.3 ⚡ أحدث إصدار
                                     </span>
                                 </div>
 
                                 <div id="updateReleaseNotesBox"
                                     style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; font-size: 0.85rem; color: #334155; line-height: 1.6; display: flex; flex-direction: column; gap: 10px;">
 
-                                    <!-- التحديث الأحدث V5.2.2 -->
+                                    <!-- التحديث الأحدث V5.2.3 -->
                                     <details open
                                         style="background: white; border: 1.5px solid #10b981; border-radius: 12px; padding: 12px 16px; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.1);">
                                         <summary
                                             style="font-weight: 900; color: #065f46; font-size: 0.94rem; cursor: pointer; display: flex; align-items: center; justify-content: space-between; user-select: none;">
-                                            <span>⚡ التحديث الفوري V5.2.2 (06/12/2026) - تصحيح معادلة المصروفات بتدقيق
-                                                الخزينة وحماية أرصدة المخزون في مرتجع الشراء</span>
+                                            <span>⚡ التحديث الفوري V5.2.3 (06/12/2026) - نظام الحجز والعربون، رادار
+                                                رقابة الكاشير للمدير، وإصلاح استلام التحويلات عبر الشبكة</span>
                                             <span
                                                 style="font-size: 0.72rem; background: #ecfdf5; color: #047857; padding: 3px 9px; border-radius: 6px; border: 1px solid #a7f3d0; font-weight: 900;">الإصدار
                                                 الحالي المثبت ⭐</span>
+                                        </summary>
+                                        <ul
+                                            style="margin: 12px 0 0; padding-right: 22px; color: #064e3b; font-weight: 700; font-size: 0.83rem; line-height: 1.85;">
+                                            <li><strong>🔖 نظام الحجز والعربون المتكامل:</strong> حجز القطع من المخزون
+                                                فوراً بعربون مقدم من شاشة البيع، ترحيل العربون لخزينة وتقرير حركة يوم
+                                                الحجز، وترحيل المتبقي فقط لخزينة يوم الاستكمال مع بند «إجمالي مدفوعات
+                                                الحجوزات (عربون مقدم)» في تقرير الحركة اليومية وحفظ كامل في SQLite.</li>
+                                            <li><strong>🛡️ رادار رقابة الكاشير ومنع التلاعب (للمدير فقط):</strong> رصد
+                                                صامت في الخلفية لحذف أصناف السلة وتفريغ السلات والخصومات اليدوية
+                                                المرتفعة مع تقييم أمان لكل كاشير وخط زمني وتقرير قابل للطباعة.</li>
+                                            <li><strong>🚚 إصلاح قبول ورفض التحويلات المخزنية عبر الشبكة:</strong> منع
+                                                الوسم المبكر لحالة الإذن عند السحب من كاش الشبكة لضمان نقل الأرصدة
+                                                وتوثيقها في SQLite بدقة 100%.</li>
+                                        </ul>
+                                    </details>
+
+                                    <!-- التحديث السابق V5.2.2 -->
+                                    <details
+                                        style="background: white; border: 1px solid #cbd5e1; border-radius: 12px; padding: 12px 16px;">
+                                        <summary
+                                            style="font-weight: 900; color: #334155; font-size: 0.94rem; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; user-select: none;">
+                                            <span>⚡ التحديث السابق V5.2.2 (06/12/2026) - تصحيح معادلة المصروفات بتدقيق
+                                                الخزينة وحماية أرصدة المخزون في مرتجع الشراء</span>
+                                            <span
+                                                style="font-size: 0.72rem; background: #f1f5f9; color: #475569; padding: 3px 9px; border-radius: 6px; border: 1px solid #cbd5e1; font-weight: 800;">تحديث
+                                                سابق</span>
                                         </summary>
                                         <ul
                                             style="margin: 12px 0 0; padding-right: 22px; color: #064e3b; font-weight: 700; font-size: 0.83rem; line-height: 1.85;">
@@ -13691,7 +13717,7 @@
                         <span style="color: #ffffff; font-size: 1.15rem; font-weight: 900;">مركز طباعة الباركود وملصقات
                             الملابس</span>
                         <span class="dynamic-app-version-badge"
-                            style="font-size: 0.72rem; background: #0284c7; color: #ffffff; padding: 2px 8px; border-radius: 6px; font-weight: 800; letter-spacing: 0.5px;">V5.2.2
+                            style="font-size: 0.72rem; background: #0284c7; color: #ffffff; padding: 2px 8px; border-radius: 6px; font-weight: 800; letter-spacing: 0.5px;">V5.2.3
                             ⚡</span>
                     </h2>
                     <p style="margin: 2px 0 0 0; color: #94a3b8; font-size: 0.74rem; font-weight: 600;">طباعة ليزرية
