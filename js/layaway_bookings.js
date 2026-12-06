@@ -45,32 +45,51 @@
         return _bookingsCache;
     }
 
+    function parseStoredValue(raw) {
+        if (raw == null) return null;
+        if (typeof raw === 'string') {
+            try { return JSON.parse(raw); } catch (_) { return null; }
+        }
+        return raw;
+    }
+
     async function hydrateFromDb() {
         loadSync();
+        const dbReady = (typeof db !== 'undefined' && db && db.settings && typeof db.settings.get === 'function');
+        const sqliteReady = (window.BayanSQLite && window.BayanSQLite.db);
         if (_loadedFromDb) return _bookingsCache;
+        if (!dbReady && !sqliteReady) return _bookingsCache; // سنعيد المحاولة فور جاهزية قاعدة البيانات
         _loadedFromDb = true;
         try {
-            if (typeof db !== 'undefined' && db && db.settings && typeof db.settings.get === 'function') {
-                const row = await db.settings.get(STORAGE_KEY).catch(() => null);
-                if (row && Array.isArray(row.value) && row.value.length > 0) {
-                    const map = new Map();
-                    row.value.forEach(b => { if (b && b.id) map.set(b.id, b); });
-                    (_bookingsCache || []).forEach(b => { if (b && b.id) map.set(b.id, b); });
-                    _bookingsCache = Array.from(map.values()).sort((a, b) => (b.createdTs || 0) - (a.createdTs || 0));
-                    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(_bookingsCache)); } catch (_) { }
-                }
+            let row = null;
+            if (dbReady) {
+                row = await db.settings.get(STORAGE_KEY).catch(() => null);
+            }
+            const parsed = parseStoredValue(row && row.value !== undefined ? row.value : row);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+                const map = new Map();
+                parsed.forEach(b => { if (b && b.id) map.set(b.id, b); });
+                (_bookingsCache || []).forEach(b => { if (b && b.id) map.set(b.id, b); });
+                _bookingsCache = Array.from(map.values()).sort((a, b) => (b.createdTs || 0) - (a.createdTs || 0));
+                try { localStorage.setItem(STORAGE_KEY, JSON.stringify(_bookingsCache)); } catch (_) { }
             }
         } catch (_) { }
         return _bookingsCache;
     }
 
-    function persistBookings() {
+    async function persistBookings() {
+        const data = _bookingsCache || [];
         try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(_bookingsCache || []));
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
         } catch (_) { }
         try {
             if (typeof db !== 'undefined' && db && db.settings && typeof db.settings.put === 'function') {
-                db.settings.put({ id: STORAGE_KEY, value: _bookingsCache || [] }).catch(() => { });
+                await db.settings.put({ id: STORAGE_KEY, value: data }).catch(() => { });
+            } else if (window.BayanSQLite && window.BayanSQLite.db && typeof window.BayanSQLite.put === 'function') {
+                window.BayanSQLite.put('settings', { id: STORAGE_KEY, value: data });
+            }
+            if (window.BayanSQLite && typeof window.BayanSQLite.schedulePersist === 'function') {
+                window.BayanSQLite.schedulePersist(50);
             }
         } catch (_) { }
     }
@@ -428,7 +447,7 @@
 
         await hydrateFromDb();
         _bookingsCache.unshift(bookingObj);
-        persistBookings();
+        await persistBookings();
 
         // 4. إغلاق النافذة وتفريغ السلة بصمت بدون إثارة رادار الرقابة
         document.getElementById('layawayCreateModal')?.remove();
@@ -549,7 +568,7 @@
         booking.completedInvoiceId = invId;
         booking.remainingMethod = remainingMethod;
         booking.completedBy = cashier;
-        persistBookings();
+        await persistBookings();
 
         document.getElementById('layawayActionModal')?.remove();
         refreshAllRelatedViews();
@@ -651,7 +670,7 @@
         booking.cancelledDateISO = todayISO;
         booking.depositRefunded = doRefund;
         booking.cancelledBy = cashier;
-        persistBookings();
+        await persistBookings();
 
         document.getElementById('layawayActionModal')?.remove();
         refreshAllRelatedViews();
