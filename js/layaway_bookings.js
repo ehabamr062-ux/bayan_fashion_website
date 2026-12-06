@@ -129,6 +129,30 @@
         return 'الخزينة الرئيسية';
     }
 
+    function getNextBookingNumber() {
+        const list = loadSync();
+        let maxNum = 0;
+        list.forEach(b => {
+            if (!b) return;
+            const n = parseInt(String(b.id || '').replace(/\D+/g, ''), 10);
+            // نتجاهل الأرقام القديمة الطويلة (مثل 202612064821) حتى يبدأ التسلسل النظيف من 1، 2، 3...
+            if (!isNaN(n) && n > 0 && n < 1000000 && n > maxNum) {
+                maxNum = n;
+            }
+        });
+        return String(maxNum + 1);
+    }
+
+    function getNextSystemSeq(typeName, fallbackNum) {
+        try {
+            if (typeof getNextSequence === 'function') {
+                const seq = getNextSequence(typeName);
+                if (seq != null && String(seq).trim() !== '') return seq;
+            }
+        } catch (_) { }
+        return fallbackNum || 1;
+    }
+
     function getCurrentUserName() {
         try {
             if (window.currentUser && (window.currentUser.name || window.currentUser.username)) {
@@ -366,11 +390,13 @@
             return;
         }
 
+        await hydrateFromDb();
         const now = new Date();
         const todayISO = getTodayISO();
         const nowTime = now.toTimeString().slice(0, 5);
         const nowFull = now.toLocaleString('ar-EG');
-        const bookingId = 'LAY-' + todayISO.replace(/-/g, '') + '-' + String(Date.now()).slice(-4);
+        const bookingId = getNextBookingNumber();
+        const depositVoucherNo = getNextSystemSeq('قبض', bookingId);
         const warehouse = getCurrentWarehouse();
         const treasury = getCurrentTreasury();
         const cashier = getCurrentUserName();
@@ -393,11 +419,11 @@
         // 1. خصم وحجز المخزون فوراً
         const affectedProducts = await adjustStockForBookingItems(clonedItems, -1, warehouse);
 
-        // 2. تسجيل حركة سند قبض العربون في تاريخ اليوم الفعلي
+        // 2. تسجيل حركة سند قبض العربون في تاريخ اليوم الفعلي بتسلسل سندات القبض الرسمي
         const itemsPreview = clonedItems.slice(0, 2).map(x => x.name).join('، ') + (clonedItems.length > 2 ? '...' : '');
         const depositTx = {
             id: 'LAY_DEP_' + Date.now(),
-            invoiceId: bookingId,
+            invoiceId: depositVoucherNo,
             isInvoiceHead: true,
             date: nowFull,
             dateISO: todayISO,
@@ -442,10 +468,10 @@
             depositMethod: depositMethod,
             remainingAmount: Math.max(0, totalAmt - depositAmt),
             notes: notes,
-            depositTxId: depositTx.id
+            depositTxId: depositTx.id,
+            depositVoucherNo: depositVoucherNo
         };
 
-        await hydrateFromDb();
         _bookingsCache.unshift(bookingObj);
         await persistBookings();
 
@@ -520,7 +546,7 @@
         const nowTime = now.toTimeString().slice(0, 5);
         const nowFull = now.toLocaleString('ar-EG');
         const cashier = getCurrentUserName();
-        const invId = 'INV-' + booking.id.replace('LAY-', '');
+        const invId = getNextSystemSeq('بيع', 1);
 
         // تسجيل فاتورة البيع الرسمية بتاريخ يوم الاستكمال وبقيمة paidAmount = المتبقي فقط!
         const saleRows = (booking.items || []).map((it, idx) => ({
@@ -636,11 +662,12 @@
         // 1. إعادة القطع المحجوزة لرصيد المخزن
         const affectedProducts = await adjustStockForBookingItems(booking.items, +1, booking.warehouse);
 
-        // 2. تسجيل سند صرف رد العربون إذا اختار الرد
+        // 2. تسجيل سند صرف رد العربون إذا اختار الرد بتسلسل سندات الصرف الرسمي
         if (doRefund && booking.depositPaid > 0) {
+            const refundVoucherNo = getNextSystemSeq('صرف', 1);
             const refundTx = {
                 id: 'LAY_REF_' + Date.now(),
-                invoiceId: 'REF-' + booking.id,
+                invoiceId: refundVoucherNo,
                 isInvoiceHead: true,
                 date: nowFull,
                 dateISO: todayISO,
