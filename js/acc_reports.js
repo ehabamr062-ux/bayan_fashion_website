@@ -215,6 +215,7 @@
                 totalSales: true,         // إجمالي المبيعات العامة
                 vodafoneSales: true,      // مبيعات فودافون كاش
                 discounts: true,          // إجمالي الخصومات الممنوحة
+                layawayDeposits: true,    // إجمالي مدفوعات الحجوزات (عربون مقدم)
                 additions: true,          // إجمالي الإضافات والضرائب
                 salesReturn: true,        // مرتجع مبيعات
                 purchases: true,          // مشتريات
@@ -301,6 +302,7 @@
                 { key: 'totalSales', icon: '🛒', label: 'إجمالي المبيعات العامة' },
                 { key: 'vodafoneSales', icon: '📱', label: 'مبيعات فودافون كاش' },
                 { key: 'discounts', icon: '🏷️', label: 'إجمالي الخصومات الممنوحة' },
+                { key: 'layawayDeposits', icon: '🔖', label: 'إجمالي مدفوعات الحجوزات (عربون مقدم)' },
                 { key: 'additions', icon: '➕', label: 'إجمالي الإضافات والضرائب' },
                 { key: 'salesReturn', icon: '🔄', label: 'مرتجع مبيعات' },
                 { key: 'purchases', icon: '🧺', label: 'مشتريات' },
@@ -1886,6 +1888,30 @@
                     <td style="color:#dc2626; font-weight:900; text-align:center;">-${totalSalesDiscounts.toFixed(2)}</td>
                     <td style="color:#64748b; font-size:0.85rem; text-align:center;">-</td>
                     <td style="color:#64748b; font-size:0.85rem; text-align:center;">-</td>
+                    <td style="color:#64748b; font-size:0.85rem; text-align:center;">-</td>
+                </tr>`;
+            }
+            if (opsCfg.layawayDeposits !== false) {
+                const layawayDeposits = { count: 0, total: 0, cash: 0, nonCash: 0 };
+                (periodReceiptsList || []).forEach(r => {
+                    const catStr = String(r.voucherCategory || r.category || r.reason || '');
+                    if (catStr.includes('عربون حجز')) {
+                        const amt = parseFloat(r.amount) || 0;
+                        if (amt > 0) {
+                            layawayDeposits.count++;
+                            layawayDeposits.total += amt;
+                            if (r.isCash) layawayDeposits.cash += amt;
+                            else layawayDeposits.nonCash += amt;
+                        }
+                    }
+                });
+                opsHtml += `
+                <tr style="background: rgba(13, 148, 136, 0.07); font-weight: 800; border-top: 1px dotted #5eead4;">
+                    <td style="color:#0f766e;">🔖 إجمالي مدفوعات الحجوزات (عربون مقدم)</td>
+                    <td style="text-align:center;">${layawayDeposits.count}</td>
+                    <td style="color:#0f766e; font-weight:900; text-align:center;">+${layawayDeposits.total.toFixed(2)}</td>
+                    <td style="color:#059669; font-weight:800; text-align:center;">${layawayDeposits.cash.toFixed(2)}</td>
+                    <td style="color:#2563eb; font-weight:800; text-align:center;">${layawayDeposits.nonCash.toFixed(2)}</td>
                     <td style="color:#64748b; font-size:0.85rem; text-align:center;">-</td>
                 </tr>`;
             }
