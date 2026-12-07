@@ -308,6 +308,9 @@ let currentHeaderProductId = null; let currentHeaderUnit = null; // لتتبع �
 // =========================================================================
 
 function parsePosExpiryDateLocal(rawExpiry) {
+    if (typeof window.parseLocalExpiryDate === 'function') {
+        return window.parseLocalExpiryDate(rawExpiry);
+    }
     if (!rawExpiry) return null;
     const str = String(rawExpiry).trim();
     if (!str) return null;
@@ -329,6 +332,9 @@ function parsePosExpiryDateLocal(rawExpiry) {
 }
 
 function getProductExpiryStatus(product) {
+    if (typeof window.isExpiryTrackingEnabled === 'function' && !window.isExpiryTrackingEnabled()) {
+        return { hasExpiry: false, isExpired: false, isExpiringSoon: false, diffDays: null, expiryDate: '' };
+    }
     if (!product || !product.expiry) {
         return { hasExpiry: false, isExpired: false, isExpiringSoon: false, diffDays: null, expiryDate: '' };
     }
