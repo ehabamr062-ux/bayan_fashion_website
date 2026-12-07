@@ -113,7 +113,8 @@ window.showNotificationsModal = function (activeTab = null) {
     // 2. التحديد الذكي للتبويب الافتراضي مع احترام الصلاحيات
     if (!activeTab) {
         if (activeTransfersCount > 0) activeTab = 'transfers';
-        else if (activeProductsTotal > 0) activeTab = 'products';
+        else if (activeLowStock.length > 0) activeTab = 'products';
+        else if (activeExpiring.length > 0) activeTab = 'expiry';
         else if (canViewAccounts && activeAccountsTotal > 0) activeTab = 'accounts';
         else if (activeCloudCount > 0) activeTab = 'cloud';
         else activeTab = 'products';
@@ -183,7 +184,7 @@ window.showNotificationsModal = function (activeTab = null) {
                         <!-- الشريط الجانبي الأيمن للتبويبات (Vertical Sidebar Tabs) -->
                         <div style="width: 240px; min-width: 240px; max-width: 240px; background: #f8fafc; border-left: 1.5px solid #e2e8f0; display: flex; flex-direction: column; gap: 8px; padding: 18px 12px; overflow-y: auto;" class="fast-scrollbar">
 
-                            <!-- 1. تبويب البضاعة والصلاحية -->
+                            <!-- 1. تبويب تنبيهات نواقص البضاعة -->
                             <div onclick="showNotificationsModal('products')"
                                  style="display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 12px; cursor: pointer; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); user-select: none;
                                         background: ${activeTab === 'products' ? '#ecfdf5' : '#ffffff'};
@@ -197,13 +198,37 @@ window.showNotificationsModal = function (activeTab = null) {
                                     <span style="font-size: 1.15rem; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; background: ${activeTab === 'products' ? '#a7f3d0' : '#f8fafc'}; color: ${activeTab === 'products' ? '#047857' : '#64748b'};">
                                         📦
                                     </span>
-                                    <span style="font-weight: 900; font-size: 0.88rem;">البضاعة والصلاحية</span>
+                                    <span style="font-weight: 900; font-size: 0.84rem;">تنبيهات نواقص البضاعة</span>
                                 </div>
-                                <span style="background: ${activeProductsTotal > 0 ? '#ef4444' : (activeTab === 'products' ? '#a7f3d0' : '#f1f5f9')};
-                                             color: ${activeProductsTotal > 0 ? '#ffffff' : (activeTab === 'products' ? '#065f46' : '#64748b')};
+                                <span style="background: ${activeLowStock.length > 0 ? '#ef4444' : (activeTab === 'products' ? '#a7f3d0' : '#f1f5f9')};
+                                             color: ${activeLowStock.length > 0 ? '#ffffff' : (activeTab === 'products' ? '#065f46' : '#64748b')};
                                              font-size: 0.74rem; font-weight: 900; padding: 2px 9px; border-radius: 12px; min-width: 24px; text-align: center;
-                                             ${activeProductsTotal > 0 ? 'box-shadow: 0 2px 6px rgba(239, 68, 68, 0.35);' : ''}">
-                                    ${activeProductsTotal}
+                                             ${activeLowStock.length > 0 ? 'box-shadow: 0 2px 6px rgba(239, 68, 68, 0.35);' : ''}">
+                                    ${activeLowStock.length}
+                                </span>
+                            </div>
+
+                            <!-- 2. تبويب متابعة صلاحيات المنتجات (منفصل تماماً عن النواقص) -->
+                            <div onclick="showNotificationsModal('expiry')"
+                                 style="display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 12px; cursor: pointer; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); user-select: none;
+                                        background: ${activeTab === 'expiry' ? '#fffbeb' : '#ffffff'};
+                                        border: 1.5px solid ${activeTab === 'expiry' ? '#f59e0b' : '#e2e8f0'};
+                                        border-right: ${activeTab === 'expiry' ? '4px solid #f59e0b' : '1.5px solid #e2e8f0'};
+                                        color: ${activeTab === 'expiry' ? '#92400e' : '#475569'};
+                                        box-shadow: ${activeTab === 'expiry' ? '0 3px 10px rgba(245, 158, 11, 0.14)' : '0 1px 2px rgba(0,0,0,0.02)'};"
+                                 onmouseover="if('${activeTab}' !== 'expiry'){ this.style.background='#f1f5f9'; this.style.borderColor='#cbd5e1'; this.style.transform='translateX(-4px)'; }"
+                                 onmouseout="if('${activeTab}' !== 'expiry'){ this.style.background='#ffffff'; this.style.borderColor='#e2e8f0'; this.style.transform='none'; }">
+                                <div style="display: flex; align-items: center; gap: 10px;">
+                                    <span style="font-size: 1.15rem; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; background: ${activeTab === 'expiry' ? '#fde68a' : '#f8fafc'}; color: ${activeTab === 'expiry' ? '#b45309' : '#64748b'};">
+                                        📅
+                                    </span>
+                                    <span style="font-weight: 900; font-size: 0.84rem;">متابعة صلاحيات المنتجات</span>
+                                </div>
+                                <span style="background: ${activeExpiring.length > 0 ? '#d97706' : (activeTab === 'expiry' ? '#fde68a' : '#f1f5f9')};
+                                             color: ${activeExpiring.length > 0 ? '#ffffff' : (activeTab === 'expiry' ? '#92400e' : '#64748b')};
+                                             font-size: 0.74rem; font-weight: 900; padding: 2px 9px; border-radius: 12px; min-width: 24px; text-align: center;
+                                             ${activeExpiring.length > 0 ? 'box-shadow: 0 2px 6px rgba(217, 119, 6, 0.35);' : ''}">
+                                    ${activeExpiring.length}
                                 </span>
                             </div>
 
@@ -490,8 +515,8 @@ window.showNotificationsModal = function (activeTab = null) {
                                 </div>
                             `}
                         ` : activeTab === 'products' ? `
-                            <!-- 2. تبويب البضاعة والصلاحية -->
-                            ${(activeProductsTotal === 0) ? `
+                            <!-- 1. تبويب تنبيهات نواقص البضاعة -->
+                            ${(activeLowStock.length === 0) ? `
                                 <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; min-height: 420px; text-align: center; padding: 30px 20px;">
                                     <div style="margin-bottom: 22px; filter: drop-shadow(0 12px 20px rgba(0,0,0,0.07));">
                                         <svg width="150" height="130" viewBox="0 0 150 130" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -517,19 +542,19 @@ window.showNotificationsModal = function (activeTab = null) {
                                         </svg>
                                     </div>
                                     <h3 style="font-weight: 900; font-size: 1.35rem; color: #0f172a; margin: 0 0 10px 0; letter-spacing: -0.3px;">
-                                        مخزون البضاعة والصلاحيات مستقر ومكتمل!
+                                        مخزون البضاعة مستقر ومكتمل!
                                     </h3>
                                     <p style="font-size: 0.92rem; color: #64748b; font-weight: 700; margin: 0; max-width: 480px; line-height: 1.6;">
-                                        لا توجد أصناف وصلت لحد النواقص الأدنى أو اقتربت تواريخ صلاحيتها.
+                                        لا توجد أصناف أو مقاسات وصلت لحد النواقص الأدنى حالياً.
                                     </p>
                                 </div>
                             ` : `
                                 <div style="margin-bottom: 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                                     <span style="font-size:0.9rem; font-weight:900; color:#334155;">
-                                        الأصناف المطلوب متابعتها (${activeProductsTotal}): <span style="color:#ef4444; font-weight:900;">(${activeLowStock.length} نواقص)</span> • <span style="color:#d97706; font-weight:900;">(${activeExpiring.length} صلاحيات)</span>
+                                        أصناف النواقص المطلوب متابعتها: <span style="color:#ef4444; font-weight:900;">(${activeLowStock.length} صنف / مقاس)</span>
                                     </span>
                                     <button onclick="acknowledgeAllProductsNotifications()" style="padding: 7px 16px; background: linear-gradient(135deg, #10b981, #059669); color: white; border: none; border-radius: 9px; font-weight: 900; font-size: 0.84rem; cursor: pointer; box-shadow:0 2px 8px rgba(16,185,129,0.3);">
-                                        ✔️ استلام وتوثيق كل تنبيهات البضاعة
+                                        ✔️ استلام وتوثيق كل نواقص البضاعة
                                     </button>
                                 </div>
 
@@ -632,8 +657,43 @@ window.showNotificationsModal = function (activeTab = null) {
                                                     </tr>
                                                 ` : '');
             })()}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            `}
+                        ` : activeTab === 'expiry' ? `
+                            <!-- 2. تبويب متابعة صلاحيات المنتجات (مستقل بالكامل) -->
+                            ${(activeExpiring.length === 0) ? `
+                                <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; min-height: 420px; text-align: center; padding: 30px 20px;">
+                                    <div style="font-size: 4rem; margin-bottom: 14px;">📅✅</div>
+                                    <h3 style="font-weight: 900; font-size: 1.35rem; color: #0f172a; margin: 0 0 10px 0; letter-spacing: -0.3px;">
+                                        صلاحيات كافة المنتجات آمنة ومستقرة!
+                                    </h3>
+                                    <p style="font-size: 0.92rem; color: #64748b; font-weight: 700; margin: 0; max-width: 480px; line-height: 1.6;">
+                                        لا توجد منتجات منتهية الصلاحية أو تقترب من الانتهاء خلال 30 يوماً حالياً.
+                                    </p>
+                                </div>
+                            ` : `
+                                <div style="margin-bottom: 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                                    <span style="font-size:0.9rem; font-weight:900; color:#334155;">
+                                        متابعة صلاحيات المنتجات (${activeExpiring.length}): <span style="color:#dc2626; font-weight:900;">(${activeExpiring.filter(x => { const e = new Date(x.expiry); e.setHours(0,0,0,0); return Math.ceil((e - today) / 86400000) <= 0; }).length} منتهي)</span> • <span style="color:#d97706; font-weight:900;">(${activeExpiring.filter(x => { const e = new Date(x.expiry); e.setHours(0,0,0,0); return Math.ceil((e - today) / 86400000) > 0; }).length} قريب الانتهاء)</span>
+                                    </span>
+                                    <button onclick="acknowledgeAllExpiryNotifications()" style="padding: 7px 16px; background: linear-gradient(135deg, #f59e0b, #d97706); color: white; border: none; border-radius: 9px; font-weight: 900; font-size: 0.84rem; cursor: pointer; box-shadow:0 2px 8px rgba(217,119,6,0.3);">
+                                        ✔️ استلام وتوثيق كل تنبيهات الصلاحية
+                                    </button>
+                                </div>
 
-                                            <!-- أصناف الصلاحية -->
+                                <div style="border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.02);">
+                                    <table style="width:100%; border-collapse:collapse; font-size:0.88rem; text-align:right;">
+                                        <thead>
+                                            <tr style="background: #fffbeb; border-bottom: 2px solid #fde68a; color: #92400e; font-weight: 900;">
+                                                <th style="padding:12px 16px;">المنتج وتاريخ الصلاحية</th>
+                                                <th style="padding:12px 16px; text-align:center;">المدة المتبقية</th>
+                                                <th style="padding:12px 16px; text-align:center;">مستوى التنبيه</th>
+                                                <th style="padding:12px 16px; text-align:center; width:130px;">الإجراء</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
                                             ${activeExpiring.map(p => {
                 const exp = new Date(p.expiry);
                 exp.setHours(0, 0, 0, 0);
@@ -644,20 +704,20 @@ window.showNotificationsModal = function (activeTab = null) {
                                                 <tr style="border-bottom: 1px solid #f1f5f9; transition: 0.15s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='transparent'">
                                                     <td style="padding: 12px 16px;">
                                                         <div style="display:flex; align-items:center; gap:10px;">
-                                                            <div style="width:34px; height:34px; border-radius:10px; background:#fef3c7; color:#d97706; display:flex; align-items:center; justify-content:center; font-size:1.1rem; flex-shrink:0;">
+                                                            <div style="width:36px; height:36px; border-radius:10px; background:${isExpired ? '#fee2e2' : '#fef3c7'}; color:${isExpired ? '#dc2626' : '#d97706'}; display:flex; align-items:center; justify-content:center; font-size:1.15rem; flex-shrink:0; border:1px solid ${isExpired ? '#fecaca' : '#fde68a'};">
                                                                 📅
                                                             </div>
                                                             <div>
-                                                                <div style="font-weight:900; color:#0f172a; font-size:0.92rem;">${escapeStr(p.name)}</div>
-                                                                <div style="font-size:0.75rem; color:#64748b;">تاريخ الصلاحية: <b style="color:#0f172a;">${escapeStr(p.expiry)}</b></div>
+                                                                <div style="font-weight:900; color:#0f172a; font-size:0.93rem;">${escapeStr(p.name)}</div>
+                                                                <div style="font-size:0.77rem; color:#64748b;">تاريخ الصلاحية: <b style="color:#0f172a;">${escapeStr(p.expiry)}</b>${p.barcode ? ` • باركود: <span style="font-family:monospace;">${escapeStr(p.barcode)}</span>` : ''}</div>
                                                             </div>
                                                         </div>
                                                     </td>
                                                     <td style="padding: 12px 16px; text-align:center;">
                                                         ${isExpired ? `
-                                                            <span style="font-size:0.85rem; font-weight:900; color:#dc2626; background:#fee2e2; padding:3px 10px; border-radius:8px; border:1px solid #fca5a5;">❌ منتهي منذ ${Math.abs(diffDays)} يوم</span>
+                                                            <span style="font-size:0.85rem; font-weight:900; color:#dc2626; background:#fee2e2; padding:4px 11px; border-radius:8px; border:1px solid #fca5a5;">❌ منتهي منذ ${Math.abs(diffDays)} يوم</span>
                                                         ` : `
-                                                            <span style="font-size:0.85rem; font-weight:900; color:#d97706; background:#fef3c7; padding:3px 10px; border-radius:8px; border:1px solid #fde68a;">⏳ ينتهي خلال ${diffDays} يوم</span>
+                                                            <span style="font-size:0.85rem; font-weight:900; color:#d97706; background:#fef3c7; padding:4px 11px; border-radius:8px; border:1px solid #fde68a;">⏳ ينتهي خلال ${diffDays} يوم</span>
                                                         `}
                                                     </td>
                                                     <td style="padding: 12px 16px; text-align:center;">
@@ -666,7 +726,7 @@ window.showNotificationsModal = function (activeTab = null) {
                                                         </span>
                                                     </td>
                                                     <td style="padding: 12px 16px; text-align:center;">
-                                                        <button onclick="window.acknowledgeNotification('expiry', '${escapeStr(p.id)}', { name: '${escapeStr(p.name)}', details: '${escapeStr(pDetails)}', typeLabel: 'صلاحية قريبة/منتهية' }, 'products')" 
+                                                        <button onclick="window.acknowledgeNotification('expiry', '${escapeStr(p.id)}', { name: '${escapeStr(p.name)}', details: '${escapeStr(pDetails)}', typeLabel: 'صلاحية قريبة/منتهية' }, 'expiry')" 
                                                             style="background:linear-gradient(135deg, #10b981, #059669); color:white; border:none; border-radius:9px; padding:7px 14px; font-size:0.82rem; font-weight:900; cursor:pointer; display:inline-flex; align-items:center; gap:5px; box-shadow:0 2px 6px rgba(16,185,129,0.3); transition:0.2s;"
                                                             title="تأكيد الاستلام ونقله لسجل الاستلام الموثق">
                                                             <span>✔️</span> استلام
@@ -1028,9 +1088,13 @@ window.showNotificationsModal = function (activeTab = null) {
                     <!-- Footer في أسفل مساحة المحتوى مع أزرار الإجراءات وزر الإغلاق الداكن -->
                             <div style="padding: 14px 28px; background: #ffffff; border-top: 1.5px solid #f1f5f9; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; flex-shrink: 0;">
                                 <div>
-                                    ${(activeTab === 'products' && activeProductsTotal > 0) ? `
+                                    ${(activeTab === 'products' && activeLowStock.length > 0) ? `
                                         <button onclick="acknowledgeAllProductsNotifications()" style="padding: 9px 20px; background: linear-gradient(135deg, #10b981, #059669); color: white; border: none; border-radius: 10px; font-weight: 900; cursor: pointer; font-size:0.86rem; box-shadow:0 2px 8px rgba(16,185,129,0.3);">
-                                            <span>✔️</span> استلام وتوثيق كل تنبيهات البضاعة والصلاحية
+                                            <span>✔️</span> استلام وتوثيق كل نواقص البضاعة
+                                        </button>
+                                    ` : (activeTab === 'expiry' && activeExpiring.length > 0) ? `
+                                        <button onclick="acknowledgeAllExpiryNotifications()" style="padding: 9px 20px; background: linear-gradient(135deg, #f59e0b, #d97706); color: white; border: none; border-radius: 10px; font-weight: 900; cursor: pointer; font-size:0.86rem; box-shadow:0 2px 8px rgba(217,119,6,0.3);">
+                                            <span>✔️</span> استلام وتوثيق كل تنبيهات الصلاحية
                                         </button>
                                     ` : (activeTab === 'accounts' && activeAccountsTotal > 0) ? `
                                         <button onclick="acknowledgeAllAccountsNotifications()" style="padding: 9px 20px; background: linear-gradient(135deg, #3b82f6, #1d4ed8); color: white; border: none; border-radius: 10px; font-weight: 900; cursor: pointer; font-size:0.86rem; box-shadow:0 2px 8px rgba(59,130,246,0.3);">
