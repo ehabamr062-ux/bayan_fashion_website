@@ -2122,7 +2122,7 @@ window.acknowledgeNotification = function (type, id, meta = {}, returnTab = null
     if (!silent) {
         updateNotifications();
         if (typeof showNotificationsModal === 'function') {
-            showNotificationsModal(returnTab || (type === 'low-stock' || type === 'expiry' ? 'products' : (type === 'debt' || type === 'delayed' ? 'accounts' : (type === 'transfer' ? 'transfers' : 'cloud'))));
+            showNotificationsModal(returnTab || (type === 'low-stock' ? 'products' : (type === 'expiry' ? 'expiry' : (type === 'debt' || type === 'delayed' ? 'accounts' : (type === 'transfer' ? 'transfers' : 'cloud')))));
         }
         showToast(`✅ تم استلام [${logEntry.name}] وتوثيقه في سجل الاستلام بنجاح`);
     }
@@ -2173,19 +2173,17 @@ window.unacknowledgeNotification = function (type, id, logId = null) {
     showToast("🔄 تم استعادة التنبيه إلى القائمة النشطة بنجاح!");
 };
 
-// استلام وتأكيد كافة تنبيهات البضاعة والصلاحيات دفعة واحدة فائقة السرعة O(N)
+// استلام وتأكيد كافة تنبيهات نواقص البضاعة دفعة واحدة فائقة السرعة O(N)
 window.acknowledgeAllProductsNotifications = function () {
     const stats = window.getSystemNotificationsStats();
     if (!stats) return;
     const lowStockItems = stats.activeLowStock || [];
-    const expiringItems = stats.activeExpiring || [];
-    if (lowStockItems.length === 0 && expiringItems.length === 0) {
-        return showToast("ℹ️ لا توجد تنبيهات بضاعة بانتظار الاستلام.");
+    if (lowStockItems.length === 0) {
+        return showToast("ℹ️ لا توجد تنبيهات نواقص بضاعة بانتظار الاستلام.");
     }
 
     syncAcknowledgedLookupSets();
     const lowStockSet = new Set((window.acknowledgedLowStock || []).map(String));
-    const expirySet = new Set((window.acknowledgedExpiry || []).map(String));
     const curUser = (typeof currentUser !== 'undefined' && currentUser && currentUser.name) ? currentUser.name : (getStore('bayan_user_name') || 'المدير');
     const curWarehouse = ((typeof currentUser !== 'undefined' && currentUser && currentUser.warehouseName) ? currentUser.warehouseName : (getStore('bayan_user_warehouse') || 'المخزن الرئيسي')).trim();
     const now = new Date();
@@ -2219,6 +2217,41 @@ window.acknowledgeAllProductsNotifications = function () {
         }
     });
 
+    window.acknowledgedLowStock = Array.from(lowStockSet);
+    setStore('acknowledged_low_stock', JSON.stringify(window.acknowledgedLowStock));
+
+    const existingReceiptKeys = new Set((window.bayanReceiptLog || []).map(x => `${x.type}_${x.targetId}`));
+    const filteredNewLogs = newLogs.filter(x => !existingReceiptKeys.has(`${x.type}_${x.targetId}`));
+    window.bayanReceiptLog = [...filteredNewLogs, ...(window.bayanReceiptLog || [])];
+    if (window.bayanReceiptLog.length > 500) window.bayanReceiptLog = window.bayanReceiptLog.slice(0, 500);
+    setStore('bayan_receipt_log', JSON.stringify(window.bayanReceiptLog));
+
+    updateNotifications();
+    if (typeof showNotificationsModal === 'function') {
+        showNotificationsModal('products');
+    }
+    showToast(`✅ تم تأكيد استلام (${newLogs.length}) تنبيه نواقص بضاعة فورياً!`, "success");
+};
+
+// استلام وتأكيد كافة تنبيهات متابعة صلاحيات المنتجات دفعة واحدة O(N)
+window.acknowledgeAllExpiryNotifications = function () {
+    const stats = window.getSystemNotificationsStats();
+    if (!stats) return;
+    const expiringItems = stats.activeExpiring || [];
+    if (expiringItems.length === 0) {
+        return showToast("ℹ️ لا توجد تنبيهات صلاحية منتجات بانتظار الاستلام.");
+    }
+
+    syncAcknowledgedLookupSets();
+    const expirySet = new Set((window.acknowledgedExpiry || []).map(String));
+    const curUser = (typeof currentUser !== 'undefined' && currentUser && currentUser.name) ? currentUser.name : (getStore('bayan_user_name') || 'المدير');
+    const curWarehouse = ((typeof currentUser !== 'undefined' && currentUser && currentUser.warehouseName) ? currentUser.warehouseName : (getStore('bayan_user_warehouse') || 'المخزن الرئيسي')).trim();
+    const now = new Date();
+    const dateStr = now.toLocaleDateString('ar-EG');
+    const timeStr = now.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    const timeStamp = now.getTime();
+
+    const newLogs = [];
     expiringItems.forEach((p, idx) => {
         const targetIdStr = String(p.id);
         if (!expirySet.has(targetIdStr)) {
@@ -2239,14 +2272,9 @@ window.acknowledgeAllProductsNotifications = function () {
         }
     });
 
-    window.acknowledgedLowStock = Array.from(lowStockSet);
     window.acknowledgedExpiry = Array.from(expirySet);
-
-    // كتابة واحدة فقط وسريعة جداً لكل قائمة في SQLite / الذاكرة
-    setStore('acknowledged_low_stock', JSON.stringify(window.acknowledgedLowStock));
     setStore('acknowledged_expiry', JSON.stringify(window.acknowledgedExpiry));
 
-    // دمج في سجل الاستلام مع تجنب التكرار
     const existingReceiptKeys = new Set((window.bayanReceiptLog || []).map(x => `${x.type}_${x.targetId}`));
     const filteredNewLogs = newLogs.filter(x => !existingReceiptKeys.has(`${x.type}_${x.targetId}`));
     window.bayanReceiptLog = [...filteredNewLogs, ...(window.bayanReceiptLog || [])];
@@ -2255,9 +2283,9 @@ window.acknowledgeAllProductsNotifications = function () {
 
     updateNotifications();
     if (typeof showNotificationsModal === 'function') {
-        showNotificationsModal('products');
+        showNotificationsModal('expiry');
     }
-    showToast(`✅ تم تأكيد استلام (${newLogs.length}) تنبيه بضاعة فورياً وبسرعة فائقة!`, "success");
+    showToast(`✅ تم تأكيد استلام (${newLogs.length}) تنبيه صلاحية منتجات فورياً!`, "success");
 };
 
 // استلام وتأكيد كافة تنبيهات الحسابات دفعة واحدة فائقة السرعة O(N)
@@ -2399,10 +2427,12 @@ window.acknowledgeAllCloudNotifications = function () {
 // استلام وتأكيد الكل عبر التبويب المحدد
 window.acknowledgeAllNotifications = function (activeTab = 'all') {
     if (activeTab === 'products') window.acknowledgeAllProductsNotifications();
+    else if (activeTab === 'expiry') window.acknowledgeAllExpiryNotifications();
     else if (activeTab === 'accounts') window.acknowledgeAllAccountsNotifications();
     else if (activeTab === 'cloud') window.acknowledgeAllCloudNotifications();
     else {
         window.acknowledgeAllProductsNotifications();
+        window.acknowledgeAllExpiryNotifications();
         window.acknowledgeAllAccountsNotifications();
         window.acknowledgeAllCloudNotifications();
     }
