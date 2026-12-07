@@ -332,7 +332,9 @@ function buildVariantGroupsHtml(product, context, mode = 'by_color') {
 function showVariantSelectionModal(product, context = 'sales') {
     closeVariantSelectionModal(true); // إغلاق أي نافذة قديمة وتنظيف المستمعات
 
-    if (context === 'sales' && product && typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(product)) {
+    if (context === 'sales' && product && typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(product, {
+        onProceed: () => showVariantSelectionModal(product, context)
+    })) {
         return;
     }
 

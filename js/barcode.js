@@ -458,23 +458,26 @@ const BayanBarcode = (function () {
         const scaleMatch = parseScaleBarcode(cleanCode);
         if (scaleMatch) {
             if (targetScreen === 'sales') {
-                if (typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(scaleMatch.product)) {
+                const proceedScaleSales = () => {
+                    let added = false;
+                    if (typeof completeAddToCart === 'function') {
+                        added = completeAddToCart(scaleMatch.product, null, null, scaleMatch.weight, scaleMatch.unitPrice);
+                    } else if (typeof addToCart === 'function') {
+                        added = (addToCart(scaleMatch.product.id, null, null, scaleMatch.weight) !== false);
+                    }
+                    if (added !== false) {
+                        playBeep(true);
+                        if (typeof showToast === 'function') {
+                            showToast(`⚖️ [ميزان] +${scaleMatch.weight} كجم ${scaleMatch.product.name} (${scaleMatch.totalPrice} ج.م)`, 'success');
+                        }
+                    }
+                    clearAndFocusSearch('productSearch');
+                };
+                if (typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(scaleMatch.product, { onProceed: proceedScaleSales })) {
                     clearAndFocusSearch('productSearch');
                     return;
                 }
-                let added = false;
-                if (typeof completeAddToCart === 'function') {
-                    added = completeAddToCart(scaleMatch.product, null, null, scaleMatch.weight, scaleMatch.unitPrice);
-                } else if (typeof addToCart === 'function') {
-                    added = (addToCart(scaleMatch.product.id, null, null, scaleMatch.weight) !== false);
-                }
-                if (added !== false) {
-                    playBeep(true);
-                    if (typeof showToast === 'function') {
-                        showToast(`⚖️ [ميزان] +${scaleMatch.weight} كجم ${scaleMatch.product.name} (${scaleMatch.totalPrice} ج.م)`, 'success');
-                    }
-                }
-                clearAndFocusSearch('productSearch');
+                proceedScaleSales();
                 return;
             } else if (targetScreen === 'purchase') {
                 if (typeof addToPurchaseCart === 'function') {
@@ -518,66 +521,67 @@ const BayanBarcode = (function () {
         // 1. شاشة المبيعات (Sales POS)
         // ══════════════════════════════════════════════════════════
         if (targetScreen === 'sales') {
-            if (typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(product)) {
-                clearAndFocusSearch('productSearch');
-                return;
-            }
-            if (variant) {
-                let added = false;
-                if (typeof completeAddToCart === 'function') {
-                    added = completeAddToCart(product, null, variant);
-                } else if (typeof addToCart === 'function') {
-                    addToCart(product.id, null, variant);
-                    added = true;
-                }
-                if (added !== false) {
-                    playBeep(true);
-                    const vDetails = (variant.size ? `مقاس: ${variant.size}` : '') + (variant.color ? ` - لون: ${variant.color}` : '');
-                    if (typeof showToast === 'function') {
-                        showToast(`✅ [مسح سريع] +1 ${product.name} (${vDetails})`, 'success');
-                    }
-                }
-                clearAndFocusSearch('productSearch');
-                return;
-            } else if (unit) {
-                let added = false;
-                if (typeof completeAddToCart === 'function') {
-                    added = completeAddToCart(product, unit, null);
-                }
-                if (added !== false) {
-                    playBeep(true);
-                    if (typeof showToast === 'function') {
-                        showToast(`✅ [مسح سريع] +1 ${product.name} (${unit.unitName})`, 'success');
-                    }
-                }
-                clearAndFocusSearch('productSearch');
-                return;
-            } else {
-                // الصنف الأب
-                const isVariantsAllowed = !document.body.classList.contains('bayan-variants-disabled');
-                if (isVariantsAllowed && product.variants && Array.isArray(product.variants) && product.variants.length > 0) {
-                    if (typeof showVariantSelectionModal === 'function') {
-                        showVariantSelectionModal(product, 'sales');
-                    }
-                    playBeep(true);
-                } else {
+            const proceedDirectSales = () => {
+                if (variant) {
                     let added = false;
                     if (typeof completeAddToCart === 'function') {
-                        added = completeAddToCart(product, null, null);
+                        added = completeAddToCart(product, null, variant);
                     } else if (typeof addToCart === 'function') {
-                        addToCart(product.id);
-                        added = true;
+                        added = (addToCart(product.id, null, variant) !== false);
+                    }
+                    if (added !== false) {
+                        playBeep(true);
+                        const vDetails = (variant.size ? `مقاس: ${variant.size}` : '') + (variant.color ? ` - لون: ${variant.color}` : '');
+                        if (typeof showToast === 'function') {
+                            showToast(`✅ [مسح سريع] +1 ${product.name} (${vDetails})`, 'success');
+                        }
+                    }
+                    clearAndFocusSearch('productSearch');
+                    return;
+                } else if (unit) {
+                    let added = false;
+                    if (typeof completeAddToCart === 'function') {
+                        added = completeAddToCart(product, unit, null);
                     }
                     if (added !== false) {
                         playBeep(true);
                         if (typeof showToast === 'function') {
-                            showToast(`✅ [مسح سريع] +1 ${product.name}`, 'success');
+                            showToast(`✅ [مسح سريع] +1 ${product.name} (${unit.unitName})`, 'success');
                         }
                     }
+                    clearAndFocusSearch('productSearch');
+                    return;
+                } else {
+                    const isVariantsAllowed = !document.body.classList.contains('bayan-variants-disabled');
+                    if (isVariantsAllowed && product.variants && Array.isArray(product.variants) && product.variants.length > 0) {
+                        if (typeof showVariantSelectionModal === 'function') {
+                            showVariantSelectionModal(product, 'sales');
+                        }
+                        playBeep(true);
+                    } else {
+                        let added = false;
+                        if (typeof completeAddToCart === 'function') {
+                            added = completeAddToCart(product, null, null);
+                        } else if (typeof addToCart === 'function') {
+                            added = (addToCart(product.id) !== false);
+                        }
+                        if (added !== false) {
+                            playBeep(true);
+                            if (typeof showToast === 'function') {
+                                showToast(`✅ [مسح سريع] +1 ${product.name}`, 'success');
+                            }
+                        }
+                    }
+                    clearAndFocusSearch('productSearch');
+                    return;
                 }
+            };
+            if (typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(product, { onProceed: proceedDirectSales })) {
                 clearAndFocusSearch('productSearch');
                 return;
             }
+            proceedDirectSales();
+            return;
         }
 
         // ══════════════════════════════════════════════════════════
@@ -1265,7 +1269,9 @@ window.dispatchSearchBarcode = function(code, context) {
         }
     };
 
-    if (context === 'sales' && typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(product)) {
+    if (context === 'sales' && typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(product, {
+        onProceed: () => window.dispatchSearchBarcode(clean, context)
+    })) {
         cleanSearchUI('productSearch', 'searchResults');
         return true;
     }

@@ -3899,6 +3899,7 @@ function showCustomAlert(options = {}) {
     confirmBtn.style.color = '#fff';
     cancelBtn.style.color = '#555';
     cancelBtn.style.background = '#edf0f2';
+    cancelBtn.style.borderColor = '#cbd5e1';
 
     const card = modal.querySelector('.alert-card');
     if (card) {
@@ -3921,8 +3922,9 @@ function showCustomAlert(options = {}) {
         confirmBtn.style.setProperty('background', '#c0392b', 'important');
         confirmBtn.style.setProperty('color', '#ffffff', 'important');
         if (showCancel) {
-            cancelBtn.style.setProperty('background', '#2563eb', 'important');
+            cancelBtn.style.setProperty('background', options.cancelBg || '#2563eb', 'important');
             cancelBtn.style.setProperty('color', '#ffffff', 'important');
+            cancelBtn.style.setProperty('border-color', 'transparent', 'important');
         }
     } else if (type === 'success') {
         if (!options.icon) icon.innerText = '✅';
@@ -3990,7 +3992,9 @@ function showCustomAlert(options = {}) {
         } catch (err) {
             console.error("Alert onCancel error:", err);
         }
-        restorePosFocusAfterModal();
+        if (!options.skipCancelFocusRestore) {
+            restorePosFocusAfterModal();
+        }
     };
 
     modal.style.setProperty('z-index', '2147483647', 'important');

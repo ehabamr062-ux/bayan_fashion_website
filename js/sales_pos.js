@@ -355,6 +355,25 @@ function getProductExpiryStatus(product) {
     };
 }
 
+function getExpiryProdKey(product) {
+    if (!product) return '';
+    return String(product.id != null && product.id !== '' ? product.id : (product.name || ''));
+}
+
+function isProductExpiryOverriddenForBill(product) {
+    const key = getExpiryProdKey(product);
+    return Boolean(key && window._posExpiryOverriddenProducts instanceof Set && window._posExpiryOverriddenProducts.has(key));
+}
+
+function allowProductExpiryOverrideForCurrentBill(product) {
+    const key = getExpiryProdKey(product);
+    if (!key) return;
+    if (!(window._posExpiryOverriddenProducts instanceof Set)) {
+        window._posExpiryOverriddenProducts = new Set();
+    }
+    window._posExpiryOverriddenProducts.add(key);
+}
+
 function checkProductExpiryForPOS(product, options = {}) {
     if (!product) return true;
     const status = getProductExpiryStatus(product);
@@ -367,9 +386,12 @@ function checkProductExpiryForPOS(product, options = {}) {
     const safeName = escapeSafe(product.name || 'صنف');
     const safeBarcode = escapeSafe(product.barcode || product.code || '');
     const safeDate = escapeSafe(status.expiryDate);
-    const prodKey = String(product.id || product.name || safeDate);
+    const prodKey = getExpiryProdKey(product) || safeDate;
 
     if (status.isExpired) {
+        if (!options.ignoreOverride && isProductExpiryOverriddenForBill(product)) {
+            return true;
+        }
         const now = Date.now();
         const isDuplicateBurst = window._lastPosExpiryBlock
             && window._lastPosExpiryBlock.key === prodKey
@@ -385,7 +407,7 @@ function checkProductExpiryForPOS(product, options = {}) {
                 : `منتهي منذ ${Math.abs(status.diffDays)} يوم`;
 
             if (typeof showToast === 'function') {
-                showToast(`⛔ ممنوع البيع! الصنف "${product.name}" منتهي الصلاحية (${expiredSinceText} - ${status.expiryDate})`, 'error', 6000);
+                showToast(`⛔ تحذير: الصنف "${product.name}" منتهي الصلاحية (${expiredSinceText} - ${status.expiryDate})`, 'error', 5500);
             }
 
             if (typeof showCustomAlert === 'function') {
@@ -393,8 +415,13 @@ function checkProductExpiryForPOS(product, options = {}) {
                 showCustomAlert({
                     type: 'error',
                     icon: '⛔',
+                    cardWidth: '500px',
                     titleText: '⛔ تحذير: صنف منتهي الصلاحية!',
-                    confirmText: 'فهمت (العودة للبيع)',
+                    confirmText: '⛔ فهمت (العودة للبيع)',
+                    showCancel: true,
+                    cancelText: '✅ الإضافة والاستكمال للبيع',
+                    cancelBg: '#059669',
+                    skipCancelFocusRestore: true,
                     msg: `
                         <div style="text-align:right; line-height:1.8; font-size:0.95rem; color:#1e293b;">
                             <div style="background:#fef2f2; border:1.5px solid #fecaca; border-radius:10px; padding:10px 14px; margin-bottom:10px;">
@@ -402,8 +429,8 @@ function checkProductExpiryForPOS(product, options = {}) {
                                 ${barcodeLine}
                                 <div>📅 تاريخ انتهاء الصلاحية: <b style="color:#dc2626;">${safeDate}</b> (<span style="color:#b91c1c; font-weight:900;">${expiredSinceText}</span>)</div>
                             </div>
-                            <div style="color:#475569; font-weight:700; font-size:0.88rem;">
-                                🛡️ تم إيقاف إضافة أو بيع هذا الصنف تلقائياً حمايةً للعملاء وجودة المخزون. يرجى سحب الكمية من العرض أو مراجعة الإدارة لتسوية الصلاحية.
+                            <div style="color:#475569; font-weight:700; font-size:0.86rem;">
+                                🛡️ لحماية العملاء تم إيقاف الإضافة التلقائية لهذا الصنف. يمكنك العودة للبيع، أو الضغط على <b>«الإضافة والاستكمال للبيع»</b> لإضافته استثنائياً لهذه الفاتورة.
                             </div>
                         </div>
                     `,
@@ -412,6 +439,18 @@ function checkProductExpiryForPOS(product, options = {}) {
                         if (sInput) {
                             sInput.value = '';
                             sInput.focus();
+                        }
+                    },
+                    onCancel: async () => {
+                        allowProductExpiryOverrideForCurrentBill(product);
+                        window._lastPosExpiryBlock = null;
+                        if (typeof showToast === 'function') {
+                            showToast(`✅ تمت الموافقة الاستثنائية: جاري إضافة "${product.name}" واستكمال البيع`, 'warning', 3500);
+                        }
+                        if (typeof options.onProceed === 'function') {
+                            await options.onProceed();
+                        } else if (product && product.id != null && typeof addToCart === 'function') {
+                            addToCart(product.id);
                         }
                     }
                 });
@@ -437,6 +476,7 @@ function checkProductExpiryForPOS(product, options = {}) {
 
 window.getProductExpiryStatus = getProductExpiryStatus;
 window.checkProductExpiryForPOS = checkProductExpiryForPOS;
+window.allowProductExpiryOverrideForCurrentBill = allowProductExpiryOverrideForCurrentBill;
 
 // دالة لاختيار الصنف وتعبئة بياناته في الهيدر (المربعات الملونة) قبل الحفظ
 
@@ -452,7 +492,16 @@ async function selectProductToHeader(productId) {
     if (resultsDiv) resultsDiv.style.display = 'none';
     window._lastAddedByEnterTime = Date.now();
 
-    if (!checkProductExpiryForPOS(product)) {
+    if (!checkProductExpiryForPOS(product, {
+        onProceed: () => {
+            const pSearch = document.getElementById('productSearch');
+            if (pSearch) pSearch.value = '';
+            const ok = addToCart(product.id);
+            if (ok !== false && window.BayanBarcode && typeof window.BayanBarcode.playBeep === 'function') {
+                window.BayanBarcode.playBeep(true);
+            }
+        }
+    })) {
         const pSearch = document.getElementById('productSearch');
         if (pSearch) {
             pSearch.value = '';
@@ -634,14 +683,14 @@ async function handleSearch(query) {
                 ? [...new Set(p.variants.map(v => String(v.size || '').trim()).filter(s => s && s !== '-' && s !== 'موحد' && s !== 'قياسي'))]
                 : [];
             const sizesHtml = sizesList.length > 0
-                ? `<span style="background: #e0f2fe; color: #0369a1; padding: 2px 6px; border-radius: 6px; font-size: 0.72rem; font-weight: 800; border: 1px solid #bae6fd;">📏 مقاسات: ${sizesList.slice(0, 5).join(', ')}${sizesList.length > 5 ? '...' : ''}</span>`
+                ? `<span class="pos-sizes-badge" style="background: #e0f2fe; color: #0369a1; padding: 2px 6px; border-radius: 6px; font-size: 0.72rem; font-weight: 800; border: 1px solid #bae6fd;">📏 مقاسات: ${sizesList.slice(0, 5).join(', ')}${sizesList.length > 5 ? '...' : ''}</span>`
                 : '';
             const expStatus = getProductExpiryStatus(p);
             const safeExpiryDate = (window.escapeHtml ? window.escapeHtml(expStatus.expiryDate) : expStatus.expiryDate);
             const expiryBadgeHtml = expStatus.isExpired
-                ? `<span style="background: #fef2f2; color: #dc2626; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 900; border: 1px solid #fca5a5;">⛔ منتهي الصلاحية (${safeExpiryDate})</span>`
+                ? `<span class="pos-expiry-badge is-expired" style="background: #fef2f2; color: #dc2626; padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 900; border: 1px solid #fca5a5;">⛔ منتهي الصلاحية (${safeExpiryDate})</span>`
                 : (expStatus.isExpiringSoon
-                    ? `<span style="background: #fffbeb; color: #b45309; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 800; border: 1px solid #fde68a;">⏳ ينتهي خلال ${expStatus.diffDays} يوم (${safeExpiryDate})</span>`
+                    ? `<span class="pos-expiry-badge is-soon" style="background: #fffbeb; color: #b45309; padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 800; border: 1px solid #fde68a;">⏳ ينتهي خلال ${expStatus.diffDays} يوم (${safeExpiryDate})</span>`
                     : '');
             const rowExpiryStyle = expStatus.isExpired
                 ? 'background: #fef2f2; border: 1px solid #fecaca;'
@@ -1384,7 +1433,7 @@ async function handleSearchEnter(query, event, forceAdd = false) {
         }
 
         if (pInDB) {
-            if (!checkProductExpiryForPOS(pInDB)) {
+            if (!checkProductExpiryForPOS(pInDB, { onProceed: () => handleSearchEnter(cleanQuery, null, false) })) {
                 if (resultsDiv) resultsDiv.style.display = 'none';
                 const searchInput = document.getElementById('productSearch');
                 if (searchInput) {
@@ -1557,7 +1606,14 @@ function updateUnitModalSelection(cards) {
 function addToCart(productId, preSelectedUnit = null, preSelectedVariant = null) {
     const product = productsDB.find(p => p.id === productId);
     if (!product) return false;
-    if (!checkProductExpiryForPOS(product)) return false;
+    if (!checkProductExpiryForPOS(product, {
+        onProceed: () => {
+            const ok = addToCart(productId, preSelectedUnit, preSelectedVariant);
+            if (ok !== false && window.BayanBarcode && typeof window.BayanBarcode.playBeep === 'function') {
+                window.BayanBarcode.playBeep(true);
+            }
+        }
+    })) return false;
 
     const resolvedHeaderVariant = (!preSelectedVariant && typeof resolvePendingSalesVariantFromHeader === 'function')
         ? resolvePendingSalesVariantFromHeader(product)
@@ -1594,7 +1650,14 @@ function addToCart(productId, preSelectedUnit = null, preSelectedVariant = null)
 }
 
 function completeAddToCart(product, selectedUnit, selectedVariant = null, customQty = null, customPrice = null) {
-    if (!product || !checkProductExpiryForPOS(product)) return false;
+    if (!product || !checkProductExpiryForPOS(product, {
+        onProceed: () => {
+            const ok = completeAddToCart(product, selectedUnit, selectedVariant, customQty, customPrice);
+            if (ok !== false && window.BayanBarcode && typeof window.BayanBarcode.playBeep === 'function') {
+                window.BayanBarcode.playBeep(true);
+            }
+        }
+    })) return false;
     const productId = product.id;
 
     // ميزة إدخال الكمية والسعر من الهيدر أو من باركود الميزان مباشرة
@@ -2398,6 +2461,9 @@ function resetBill() {
     }
     window._activeCartRow = null;
     window._lastSaveBillTimestamp = 0;
+    if (window._posExpiryOverriddenProducts instanceof Set) {
+        window._posExpiryOverriddenProducts.clear();
+    }
     cart = [];
     isEditMode = false;
     window.isEditMode = false;
@@ -3505,8 +3571,8 @@ async function saveBill(force = false, accountChecked = false, event = null) {
                         return (oId != null && String(oId) === String(p.id)) || (oName && oName === p.name);
                     })
                     : false;
-                if (!wasInOriginalInvoice) {
-                    checkProductExpiryForPOS(p);
+                if (!wasInOriginalInvoice && !isProductExpiryOverriddenForBill(p)) {
+                    checkProductExpiryForPOS(p, { onProceed: () => saveBill(true, accountChecked) });
                     window._lastSaveBillTimestamp = 0;
                     return false;
                 }

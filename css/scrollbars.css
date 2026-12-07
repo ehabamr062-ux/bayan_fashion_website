@@ -223,6 +223,29 @@ body.dark-mode ::-webkit-scrollbar-thumb:hover {
     border-color: rgba(255, 255, 255, 0.35) !important;
 }
 
+.pos-search-row:hover .pos-expiry-badge.is-expired,
+.pos-search-row.selected .pos-expiry-badge.is-expired {
+    background: #dc2626 !important;
+    color: #ffffff !important;
+    border-color: #fecaca !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
+}
+
+.pos-search-row:hover .pos-expiry-badge.is-soon,
+.pos-search-row.selected .pos-expiry-badge.is-soon {
+    background: #d97706 !important;
+    color: #ffffff !important;
+    border-color: #fde68a !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
+}
+
+.pos-search-row:hover .pos-sizes-badge,
+.pos-search-row.selected .pos-sizes-badge {
+    background: rgba(255, 255, 255, 0.2) !important;
+    color: #ffffff !important;
+    border-color: rgba(255, 255, 255, 0.45) !important;
+}
+
 .pos-search-close-btn {
     background: #fee2e2;
     color: #ef4444;
