@@ -180,17 +180,17 @@
     <script src="js/core.js?v=5.2.13" defer></script>
     <script src="lib/JsBarcode.all.min.js" defer></script>
     <script src="lib/qrcode.min.js" defer></script>
-    <script src="js/utils_helpers.js?v=5.2.12" defer></script>
-    <script src="js/app_units_payments.js?v=5.2.1" defer></script>
+    <script src="js/utils_helpers.js?v=5.2.13" defer></script>
+    <script src="js/app_units_payments.js?v=5.2.13" defer></script>
     <script src="js/app_license.js?v=5.2.1" defer></script>
     <script src="js/settings.js?v=5.2.1" defer></script>
     <script src="js/ui_theme_custom.js?v=5.2.1" defer></script>
-    <script src="js/ui_tabs.js?v=5.2.1" defer></script>
-    <script src="js/ui_modals_notifications.js?v=5.2.12" defer></script>
+    <script src="js/ui_tabs.js?v=5.2.13" defer></script>
+    <script src="js/ui_modals_notifications.js?v=5.2.13" defer></script>
     <script src="js/ui_auth.js?v=5.2.9" defer></script>
     <script src="js/ui_calculator.js?v=5.2.1" defer></script>
     <script src="js/inv_core.js?v=5.2.1" defer></script>
-    <script src="js/inv_products.js?v=5.2.1" defer></script>
+    <script src="js/inv_products.js?v=5.2.13" defer></script>
     <script src="js/inv_variants.js?v=5.2.1" defer></script>
     <script src="js/inv_adjustments.js?v=5.2.1" defer></script>
     <script src="js/trash.js?v=5.2.1" defer></script>
@@ -4869,6 +4869,31 @@
                 </div>
                 <input type="file" id="excelImportInput" accept=".xlsx, .xls, .csv" style="display:none;"
                     onchange="importProductsFromExcel(event)">
+
+                <hr style="border: 0; border-top: 1px dashed rgba(255,255,255,0.15); width: 100%; margin: 6px 0;">
+
+                <!-- 🆕 مفتاح تفعيل / إيقاف نظام تنبيهات وصلاحيات المنتجات (مفعل افتراضياً) -->
+                <div id="invExpiryToggleCard"
+                    onclick="const cb = document.getElementById('invExpiryAlertsCheckbox'); if(cb && event.target !== cb && !event.target.closest('label.inv-expiry-switch-label')) { cb.checked = !cb.checked; if(typeof setExpiryTrackingEnabled==='function') setExpiryTrackingEnabled(cb.checked); }"
+                    title="تفعيل أو إيقاف تنبيهات انتهاء الصلاحية ومنع بيع المنتهي في الكاشير مؤقتاً دون حذف التواريخ المحفوظة"
+                    style="width: 100%; padding: 10px 11px; background: rgba(16, 185, 129, 0.14); border: 1.5px solid rgba(16, 185, 129, 0.55); border-radius: 12px; cursor: pointer; transition: all 0.2s ease; display: flex; flex-direction: column; gap: 7px; box-sizing: border-box;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%;">
+                        <span style="background: #16a34a; color: #ffffff; font-size: 0.62rem; font-weight: 900; padding: 2px 8px; border-radius: 999px; line-height: 1.25; box-shadow: 0 2px 6px rgba(22,163,74,0.35); flex-shrink: 0;">NEW جديد</span>
+                        <span id="invExpiryStatusPill" style="font-size: 0.7rem; font-weight: 900; color: #34d399; background: rgba(16,185,129,0.16); padding: 1px 7px; border-radius: 6px; border: 1px solid rgba(52,211,153,0.4);">مُفعّل ⚡</span>
+                    </div>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;">
+                        <div style="text-align: right; min-width: 0; flex: 1;">
+                            <div style="font-size: 0.79rem; font-weight: 900; color: #f8fafc; line-height: 1.35;">📅 تنبيهات صلاحية المنتجات</div>
+                            <div id="invExpirySubHint" style="font-size: 0.66rem; color: #cbd5e1; font-weight: 700; margin-top: 2px; line-height: 1.3;">مراقبة الانتهاء والتنبيه بالبيع</div>
+                        </div>
+                        <label class="inv-expiry-switch-label" style="position: relative; display: inline-block; width: 42px; height: 22px; flex-shrink: 0; cursor: pointer; margin: 0;">
+                            <input type="checkbox" id="invExpiryAlertsCheckbox" checked onchange="if(typeof setExpiryTrackingEnabled==='function') setExpiryTrackingEnabled(this.checked)" style="opacity: 0; width: 0; height: 0; position: absolute;">
+                            <span id="invExpirySwitchTrack" style="position: absolute; inset: 0; background: #10b981; border-radius: 999px; transition: 0.25s; border: 1px solid #059669;">
+                                <span id="invExpirySwitchKnob" style="position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; transition: 0.25s; box-shadow: 0 1px 4px rgba(0,0,0,0.35);"></span>
+                            </span>
+                        </label>
+                    </div>
+                </div>
 
             </div>
 
@@ -15251,15 +15276,89 @@
 
                 <!-- تبويب المزيد (الصلاحية والملاحظات) -->
                 <div id="tab-more" class="hidden">
-                    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:18px;">
-                        <div class="bayan-input-card">
-                            <label class="bayan-card-label"><span>📅</span> تاريخ انتهاء الصلاحية</label>
-                            <input type="date" id="newItemExpiry" class="search-input"
-                                style="height: 42px; font-weight: 800; border-radius: 10px; border: 1.5px solid #cbd5e1;">
-                            <div
-                                style="font-size: 0.8rem; color: #64748b; font-weight: 700; margin-top: 8px; display: flex; align-items: center; gap: 6px; line-height: 1.5;">
-                                <span>💡</span> <span>يُستخدم لتنبيهك المبكر قبل انتهاء صلاحية الصنف والتحكم في تواريخ
-                                    الإنتاج.</span>
+                    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap:18px;">
+                        <div class="bayan-input-card" style="display:flex; flex-direction:column; gap:12px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                                <label class="bayan-card-label" style="margin:0;"><span>📅</span> تاريخ الإنتاج ومدة الصلاحية</label>
+                                <span style="background:#dcfce7; color:#15803d; font-size:0.72rem; font-weight:900; padding:2px 9px; border-radius:999px; border:1px solid #86efac;">حساب تلقائي ذكي ⚡</span>
+                            </div>
+
+                            <!-- تاريخ الإنتاج: إدخال رقمي فائق السرعة + تقويم + اختصارات -->
+                            <div style="background:#f8fafc; border:1.5px solid #e2e8f0; border-radius:12px; padding:10px 12px;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px; flex-wrap:wrap;">
+                                    <span style="font-size:0.8rem; font-weight:900; color:#334155;">🏭 تاريخ الإنتاج (يوم / شهر / سنة):</span>
+                                    <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+                                        <button type="button" onclick="if(typeof setProductProdDatePreset==='function') setProductProdDatePreset(0)" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; border-radius:6px; padding:2px 8px; font-size:0.72rem; font-weight:900; cursor:pointer;">اليوم</button>
+                                        <button type="button" onclick="if(typeof setProductProdDatePreset==='function') setProductProdDatePreset(-1)" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:6px; padding:2px 8px; font-size:0.72rem; font-weight:800; cursor:pointer;">أمس</button>
+                                        <button type="button" onclick="if(typeof setProductProdDatePreset==='function') setProductProdDatePreset('monthStart')" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:6px; padding:2px 8px; font-size:0.72rem; font-weight:800; cursor:pointer;">أول الشهر</button>
+                                        <button type="button" onclick="if(typeof clearProductExpiryInputs==='function') clearProductExpiryInputs()" style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; border-radius:6px; padding:2px 8px; font-size:0.72rem; font-weight:800; cursor:pointer;" title="مسح تاريخ الإنتاج والمدة وتاريخ الانتهاء">مسح</button>
+                                    </div>
+                                </div>
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <div dir="ltr" id="newItemProdDateGroup" style="flex:1; min-width:210px; display:flex; align-items:center; justify-content:center; gap:4px; background:#ffffff; border:1.5px solid #cbd5e1; border-radius:10px; padding:4px 10px; height:42px; box-sizing:border-box;">
+                                        <input type="text" id="newItemProdDay" inputmode="numeric" maxlength="2" placeholder="يوم" title="اليوم (DD)"
+                                            oninput="if(typeof handleProdDateSegmentInput==='function') handleProdDateSegmentInput('day', this)"
+                                            onkeydown="if(typeof handleProdDateSegmentKeydown==='function') handleProdDateSegmentKeydown('day', event)"
+                                            onblur="if(typeof finalizeProdDateSegment==='function') finalizeProdDateSegment('day', this)"
+                                            onpaste="if(typeof handleProdDatePaste==='function') handleProdDatePaste(event)"
+                                            style="width:44px; text-align:center; border:none; outline:none; font-weight:900; font-size:1rem; color:#0f172a; background:transparent; font-family:monospace;">
+                                        <span style="font-weight:900; color:#94a3b8; font-size:1.1rem;">/</span>
+                                        <input type="text" id="newItemProdMonth" inputmode="numeric" maxlength="2" placeholder="شهر" title="الشهر (MM)"
+                                            oninput="if(typeof handleProdDateSegmentInput==='function') handleProdDateSegmentInput('month', this)"
+                                            onkeydown="if(typeof handleProdDateSegmentKeydown==='function') handleProdDateSegmentKeydown('month', event)"
+                                            onblur="if(typeof finalizeProdDateSegment==='function') finalizeProdDateSegment('month', this)"
+                                            onpaste="if(typeof handleProdDatePaste==='function') handleProdDatePaste(event)"
+                                            style="width:44px; text-align:center; border:none; outline:none; font-weight:900; font-size:1rem; color:#0f172a; background:transparent; font-family:monospace;">
+                                        <span style="font-weight:900; color:#94a3b8; font-size:1.1rem;">/</span>
+                                        <input type="text" id="newItemProdYear" inputmode="numeric" maxlength="4" placeholder="سنة" title="السنة (YYYY)"
+                                            oninput="if(typeof handleProdDateSegmentInput==='function') handleProdDateSegmentInput('year', this)"
+                                            onkeydown="if(typeof handleProdDateSegmentKeydown==='function') handleProdDateSegmentKeydown('year', event)"
+                                            onblur="if(typeof finalizeProdDateSegment==='function') finalizeProdDateSegment('year', this)"
+                                            onpaste="if(typeof handleProdDatePaste==='function') handleProdDatePaste(event)"
+                                            style="width:64px; text-align:center; border:none; outline:none; font-weight:900; font-size:1rem; color:#0f172a; background:transparent; font-family:monospace;">
+                                    </div>
+                                    <div style="position:relative; width:42px; height:42px; flex-shrink:0;" title="اختيار تاريخ الإنتاج من التقويم">
+                                        <button type="button" onclick="if(typeof openProdDateCalendarPicker==='function') openProdDateCalendarPicker()"
+                                            style="width:42px; height:42px; border-radius:10px; border:1.5px solid #cbd5e1; background:#ffffff; cursor:pointer; font-size:1.2rem; display:flex; align-items:center; justify-content:center;">📅</button>
+                                        <input type="date" id="newItemProdDateCalendar" onchange="if(typeof syncProdDateFromCalendar==='function') syncProdDateFromCalendar(this.value)"
+                                            style="position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer;" tabindex="-1" aria-label="اختيار تاريخ الإنتاج من التقويم">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- مدة الصلاحية + اختصارات سريعة -->
+                            <div style="background:#f8fafc; border:1.5px solid #e2e8f0; border-radius:12px; padding:10px 12px;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px; flex-wrap:wrap;">
+                                    <span style="font-size:0.8rem; font-weight:900; color:#334155;">⏳ مدة الصلاحية (تُحفظ للصنف في قاعدة البيانات):</span>
+                                </div>
+                                <div style="display:flex; gap:8px; align-items:center;">
+                                    <input type="number" id="newItemShelfLifeValue" min="1" step="1" placeholder="المدة (مثلاً: 12)"
+                                        oninput="if(typeof onShelfLifeInputChange==='function') onShelfLifeInputChange()"
+                                        onchange="if(typeof onShelfLifeInputChange==='function') onShelfLifeInputChange()"
+                                        style="flex:1; height:40px; text-align:center; font-weight:900; font-size:1rem; border-radius:10px; border:1.5px solid #cbd5e1; background:#ffffff; color:#0f172a; box-sizing:border-box;">
+                                    <select id="newItemShelfLifeUnit" onchange="if(typeof onShelfLifeInputChange==='function') onShelfLifeInputChange()"
+                                        style="width:125px; height:40px; font-weight:800; font-size:0.88rem; border-radius:10px; border:1.5px solid #cbd5e1; background:#ffffff; color:#0f172a; padding:0 8px; cursor:pointer;">
+                                        <option value="months" selected>شهر / شهور</option>
+                                        <option value="years">سنة / سنوات</option>
+                                        <option value="days">يوم / أيام</option>
+                                    </select>
+                                </div>
+                                <div id="newItemShelfLifePresets" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+                                    <button type="button" class="shelf-preset-chip" data-val="3" data-unit="months" onclick="if(typeof applyShelfLifePreset==='function') applyShelfLifePreset(3, 'months')" style="background:#ffffff; border:1px solid #cbd5e1; color:#334155; border-radius:8px; padding:3px 9px; font-size:0.75rem; font-weight:800; cursor:pointer;">3 شهور</button>
+                                    <button type="button" class="shelf-preset-chip" data-val="6" data-unit="months" onclick="if(typeof applyShelfLifePreset==='function') applyShelfLifePreset(6, 'months')" style="background:#ffffff; border:1px solid #cbd5e1; color:#334155; border-radius:8px; padding:3px 9px; font-size:0.75rem; font-weight:800; cursor:pointer;">6 شهور</button>
+                                    <button type="button" class="shelf-preset-chip" data-val="12" data-unit="months" onclick="if(typeof applyShelfLifePreset==='function') applyShelfLifePreset(12, 'months')" style="background:#ffffff; border:1px solid #cbd5e1; color:#334155; border-radius:8px; padding:3px 9px; font-size:0.75rem; font-weight:800; cursor:pointer;">سنة (12 شهر)</button>
+                                    <button type="button" class="shelf-preset-chip" data-val="18" data-unit="months" onclick="if(typeof applyShelfLifePreset==='function') applyShelfLifePreset(18, 'months')" style="background:#ffffff; border:1px solid #cbd5e1; color:#334155; border-radius:8px; padding:3px 9px; font-size:0.75rem; font-weight:800; cursor:pointer;">18 شهر</button>
+                                    <button type="button" class="shelf-preset-chip" data-val="24" data-unit="months" onclick="if(typeof applyShelfLifePreset==='function') applyShelfLifePreset(24, 'months')" style="background:#ffffff; border:1px solid #cbd5e1; color:#334155; border-radius:8px; padding:3px 9px; font-size:0.75rem; font-weight:800; cursor:pointer;">سنتين (24 شهر)</button>
+                                    <button type="button" class="shelf-preset-chip" data-val="30" data-unit="days" onclick="if(typeof applyShelfLifePreset==='function') applyShelfLifePreset(30, 'days')" style="background:#ffffff; border:1px solid #cbd5e1; color:#334155; border-radius:8px; padding:3px 9px; font-size:0.75rem; font-weight:800; cursor:pointer;">30 يوم</button>
+                                </div>
+                            </div>
+
+                            <!-- الحقل المخفي المتوافق مع المنظومة + بطاقة النتيجة المحسوبة تلقائياً -->
+                            <input type="hidden" id="newItemExpiry" value="">
+                            <div id="newItemExpiryPreviewCard"
+                                style="font-size:0.82rem; color:#475569; font-weight:700; background:#f1f5f9; border:1.5px dashed #cbd5e1; border-radius:10px; padding:9px 12px; display:flex; align-items:center; gap:8px; line-height:1.5;">
+                                <span>💡</span>
+                                <span>أدخل «تاريخ الإنتاج» واختر «مدة الصلاحية» ليتم حساب تاريخ الانتهاء وحفظ المدة للصنف تلقائياً.</span>
                             </div>
                         </div>
                         <div class="bayan-input-card">

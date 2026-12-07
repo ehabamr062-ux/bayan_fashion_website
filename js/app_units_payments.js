@@ -219,6 +219,11 @@
 
             if (tabId === 'variants' && typeof renderSmartMatrixView === 'function') {
                 setTimeout(renderSmartMatrixView, 30);
+            } else if (tabId === 'more') {
+                setTimeout(() => {
+                    const dayEl = document.getElementById('newItemProdDay');
+                    if (dayEl && !dayEl.value) dayEl.focus();
+                }, 30);
             }
         }
 

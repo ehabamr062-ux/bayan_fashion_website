@@ -685,6 +685,7 @@ function switchSection(sectionType, fromTab = false, tabId = null) {
             requestAnimationFrame(() => BayanBarcode.autoFocusActiveInput());
         }
         if (targetTab.type === 'inventory') {
+            if (typeof window.syncInventoryExpiryToggleUI === 'function') window.syncInventoryExpiryToggleUI();
             const invBody = document.getElementById('inventoryTableBody');
             if (!invBody || invBody.children.length === 0 || window._inventoryNeedsRefresh || window._inventoryTableNeedsRender) {
                 renderInventoryTable();

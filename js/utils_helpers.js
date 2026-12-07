@@ -1753,6 +1753,146 @@ function backfillLegacyReceiptLog() {
     }
 }
 
+// ============================================================
+// 📅 محرك الصلاحيات وتواريخ الإنتاج والتحكم في التنبيهات
+// ============================================================
+window.parseLocalExpiryDate = function (rawDateStr) {
+    if (!rawDateStr) return null;
+    const str = String(rawDateStr).trim();
+    if (!str) return null;
+    const ymdMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (ymdMatch) {
+        const y = parseInt(ymdMatch[1], 10);
+        const m = parseInt(ymdMatch[2], 10);
+        const d = parseInt(ymdMatch[3], 10);
+        const parsed = new Date(y, m - 1, d);
+        if (!isNaN(parsed.getTime()) && parsed.getFullYear() === y && parsed.getMonth() === (m - 1) && parsed.getDate() === d) {
+            parsed.setHours(0, 0, 0, 0);
+            return parsed;
+        }
+    }
+    const fallback = new Date(str);
+    if (isNaN(fallback.getTime())) return null;
+    fallback.setHours(0, 0, 0, 0);
+    return fallback;
+};
+
+window.formatDateDDMMYYYY = function (isoStr) {
+    if (!isoStr) return '';
+    const m = String(isoStr).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!m) return String(isoStr);
+    return `${String(m[3]).padStart(2, '0')}/${String(m[2]).padStart(2, '0')}/${m[1]}`;
+};
+
+window.calculateExpiryDateFromProduction = function (prodDateStr, shelfLifeValue, shelfLifeUnit) {
+    const val = parseInt(shelfLifeValue, 10);
+    if (!prodDateStr || isNaN(val) || val <= 0) return '';
+    const match = String(prodDateStr).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!match) return '';
+    const year = parseInt(match[1], 10);
+    const month = parseInt(match[2], 10);
+    const day = parseInt(match[3], 10);
+    const baseDate = new Date(year, month - 1, day);
+    if (isNaN(baseDate.getTime()) || baseDate.getFullYear() !== year || baseDate.getMonth() !== (month - 1) || baseDate.getDate() !== day) {
+        return '';
+    }
+    const unit = String(shelfLifeUnit || 'months').toLowerCase();
+    let resDate;
+    if (unit === 'days') {
+        resDate = new Date(year, month - 1, day + val);
+    } else if (unit === 'years' || unit === 'months') {
+        const totalMonths = unit === 'years' ? val * 12 : val;
+        const targetMonthZero = (month - 1) + totalMonths;
+        const targetYear = year + Math.floor(targetMonthZero / 12);
+        const targetMonthMod = ((targetMonthZero % 12) + 12) % 12;
+        const maxDayInMonth = new Date(targetYear, targetMonthMod + 1, 0).getDate();
+        resDate = new Date(targetYear, targetMonthMod, Math.min(day, maxDayInMonth));
+    } else {
+        return '';
+    }
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${resDate.getFullYear()}-${pad(resDate.getMonth() + 1)}-${pad(resDate.getDate())}`;
+};
+
+window.isExpiryTrackingEnabled = function () {
+    try {
+        const saved = (typeof getStore === 'function') ? getStore('bayan_expiry_alerts_enabled') : null;
+        if (saved === null || saved === undefined || saved === '') return true;
+        return saved !== 'false';
+    } catch (_) {
+        return true;
+    }
+};
+
+window.syncInventoryExpiryToggleUI = function () {
+    const isEnabled = window.isExpiryTrackingEnabled();
+    const cb = document.getElementById('invExpiryAlertsCheckbox');
+    const card = document.getElementById('invExpiryToggleCard');
+    const pill = document.getElementById('invExpiryStatusPill');
+    const subHint = document.getElementById('invExpirySubHint');
+    const track = document.getElementById('invExpirySwitchTrack');
+    const knob = document.getElementById('invExpirySwitchKnob');
+
+    if (cb) cb.checked = isEnabled;
+    if (card) {
+        card.style.background = isEnabled ? 'rgba(16, 185, 129, 0.14)' : 'rgba(255, 255, 255, 0.05)';
+        card.style.borderColor = isEnabled ? 'rgba(16, 185, 129, 0.55)' : 'rgba(148, 163, 184, 0.35)';
+    }
+    if (pill) {
+        pill.textContent = isEnabled ? 'مُفعّل ⚡' : 'مُوقَف مؤقتاً';
+        pill.style.color = isEnabled ? '#34d399' : '#cbd5e1';
+        pill.style.background = isEnabled ? 'rgba(16,185,129,0.16)' : 'rgba(148,163,184,0.16)';
+        pill.style.borderColor = isEnabled ? 'rgba(52,211,153,0.4)' : 'rgba(148,163,184,0.35)';
+    }
+    if (subHint) {
+        subHint.textContent = isEnabled ? 'مراقبة الانتهاء والتنبيه بالبيع' : 'الإشعارات ومنع البيع متوقفة مؤقتاً';
+    }
+    if (track) {
+        track.style.background = isEnabled ? '#10b981' : '#475569';
+        track.style.borderColor = isEnabled ? '#059669' : '#64748b';
+    }
+    if (knob) {
+        knob.style.transform = isEnabled ? 'translateX(0px)' : 'translateX(-20px)';
+    }
+};
+
+window.setExpiryTrackingEnabled = function (enabled, options = {}) {
+    const nextVal = Boolean(enabled);
+    if (typeof setStore === 'function') {
+        setStore('bayan_expiry_alerts_enabled', nextVal ? 'true' : 'false');
+    }
+    if (typeof window.syncInventoryExpiryToggleUI === 'function') {
+        window.syncInventoryExpiryToggleUI();
+    }
+    if (typeof window.updateNotifications === 'function') {
+        window.updateNotifications();
+    }
+    if (typeof renderCart === 'function') {
+        renderCart();
+    }
+    if (!options.silent && typeof showToast === 'function') {
+        showToast(
+            nextVal
+                ? '✅ تم تفعيل نظام تنبيهات وصلاحيات المنتجات وحماية شاشة البيع!'
+                : '🔕 تم إيقاف تنبيهات الصلاحية ومنع البيع مؤقتاً (تبقى التواريخ محفوظة بأمان)',
+            nextVal ? 'success' : 'info',
+            4500
+        );
+    }
+};
+
+if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => {
+            if (typeof window.syncInventoryExpiryToggleUI === 'function') window.syncInventoryExpiryToggleUI();
+        });
+    } else {
+        setTimeout(() => {
+            if (typeof window.syncInventoryExpiryToggleUI === 'function') window.syncInventoryExpiryToggleUI();
+        }, 0);
+    }
+}
+
 // الدالة الموحدة لحساب إحصائيات التنبيهات النشطة والمستلمة (المصدر الوحيد للحقيقة)
 window.getSystemNotificationsStats = function () {
     syncAcknowledgedLookupSets();
@@ -1881,14 +2021,14 @@ window.getSystemNotificationsStats = function () {
         ackLowStockSet.has(String(item.targetId))
     );
 
-    // 2. تواريخ الصلاحية النشطة
-    const allExpiring = (typeof productsDB !== 'undefined' && Array.isArray(productsDB))
+    // 2. تواريخ الصلاحية النشطة (تخضع لمفتاح التفعيل في سايدبار البضاعة)
+    const expiryEnabled = (typeof window.isExpiryTrackingEnabled === 'function') ? window.isExpiryTrackingEnabled() : true;
+    const allExpiring = (expiryEnabled && typeof productsDB !== 'undefined' && Array.isArray(productsDB))
         ? productsDB.filter(p => {
-            if (!p.expiry) return false;
-            const exp = new Date(p.expiry);
-            if (isNaN(exp.getTime())) return false;
-            exp.setHours(0, 0, 0, 0);
-            const diffDays = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
+            if (!p || p.isDeleted || !p.expiry) return false;
+            const exp = window.parseLocalExpiryDate(p.expiry);
+            if (!exp) return false;
+            const diffDays = Math.round((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
             return diffDays <= 30;
         })
         : [];
@@ -2039,6 +2179,7 @@ window.getSystemNotificationsStats = function () {
         cloudHistory, activeCloud, activeCloudCount,
         activeProductsTotal, activeAccountsTotal,
         totalActiveCount, totalReceiptCount,
+        expiryEnabled,
         activeWH, canViewAccounts
     };
 };
@@ -3458,6 +3599,7 @@ function openNewItemModal(product = null) {
         if (el.type === 'number') el.value = "0";
         else el.value = "";
     });
+    if (typeof window.resetProductExpiryTabInputs === 'function') window.resetProductExpiryTabInputs();
     document.getElementById('newItemNotes').value = "";
     document.getElementById('productUnitsTableBody').innerHTML = "";
 

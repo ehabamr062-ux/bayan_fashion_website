@@ -34,7 +34,24 @@ async function saveNewItem(mode = 'save') {
 
     let stock = parseFloat(document.getElementById('newItemStock').value) || 0;
     const minStock = parseFloat(document.getElementById('newItemMinStock').value) || 0;
-    const expiry = document.getElementById('newItemExpiry').value;
+    let productionDate = '';
+    if (typeof window.getProductModalProductionDateValue === 'function') {
+        const pdState = window.getProductModalProductionDateValue(true);
+        if (pdState.invalid) {
+            if (mode === 'silent') {
+                showToast("⚠️ تاريخ الإنتاج المدخل غير صحيح!", "warning");
+                return false;
+            }
+            return alert("⚠️ تاريخ الإنتاج المدخل غير صحيح، يرجى التأكد من اليوم والشهر والسنة.");
+        }
+        productionDate = pdState.iso || '';
+    }
+    if (typeof window.recalcProductExpiryFromInputs === 'function') {
+        window.recalcProductExpiryFromInputs({ expandYear: true, preserveLegacyIfEmpty: true });
+    }
+    const shelfLifeValue = parseInt(document.getElementById('newItemShelfLifeValue')?.value, 10) || 0;
+    const shelfLifeUnit = document.getElementById('newItemShelfLifeUnit')?.value || 'months';
+    const expiry = document.getElementById('newItemExpiry')?.value || '';
     const notes = document.getElementById('newItemNotes').value;
 
     if (!name || price === 0) {
@@ -474,6 +491,7 @@ async function saveNewItem(mode = 'save') {
         supplier: safeSupplier,
         shelf: safeShelf,
         stock, minStock, expiry,
+        productionDate, shelfLifeValue, shelfLifeUnit,
         notes: safeNotes,
         units,
         variants,
@@ -571,7 +589,11 @@ async function saveNewItem(mode = 'save') {
         if (document.getElementById('newItemSupplier')) document.getElementById('newItemSupplier').value = "";
         if (document.getElementById('newItemShelf')) document.getElementById('newItemShelf').value = "";
         if (document.getElementById('newItemNotes')) document.getElementById('newItemNotes').value = "";
-        if (document.getElementById('newItemExpiry')) document.getElementById('newItemExpiry').value = "";
+        if (typeof window.resetProductExpiryTabInputs === 'function') {
+            window.resetProductExpiryTabInputs();
+        } else if (document.getElementById('newItemExpiry')) {
+            document.getElementById('newItemExpiry').value = "";
+        }
         if (document.getElementById('isQuickItem')) document.getElementById('isQuickItem').checked = false;
 
         // 3. تصفير الأرصدة والمخازن
@@ -723,7 +745,9 @@ function _captureProductModalSnapshot() {
         val('newItemName'), val('newItemPrice'), val('newItemWholesale'), val('newItemCost'),
         val('newItemMinPrice'), val('newItemDiscount'), val('newItemCode'), val('newItemBarcode'),
         val('newItemScalePlu'), val('newItemCategory'), val('newItemBrand'), val('newItemSupplier'),
-        val('newItemShelf'), val('newItemStock'), val('newItemMinStock'), val('newItemExpiry'),
+        val('newItemShelf'), val('newItemStock'), val('newItemMinStock'),
+        val('newItemProdDay'), val('newItemProdMonth'), val('newItemProdYear'),
+        val('newItemShelfLifeValue'), val('newItemShelfLifeUnit'), val('newItemExpiry'),
         val('newItemNotes'), val('newItemShowInStore'), val('isQuickItem'),
         varRows, unitRows
     ]);
@@ -932,7 +956,11 @@ function fillProductModal(p) {
     }
     if (document.getElementById('newItemMinStock')) document.getElementById('newItemMinStock').value = p.minStock || 0;
     if (document.getElementById('newItemCostQty')) document.getElementById('newItemCostQty').value = p.cost || 0;
-    if (document.getElementById('newItemExpiry')) document.getElementById('newItemExpiry').value = p.expiry || '';
+    if (typeof window.syncProductExpiryTabFromProduct === 'function') {
+        window.syncProductExpiryTabFromProduct(p);
+    } else if (document.getElementById('newItemExpiry')) {
+        document.getElementById('newItemExpiry').value = p.expiry || '';
+    }
     if (document.getElementById('newItemNotes')) document.getElementById('newItemNotes').value = p.notes || '';
 
     const tbody = document.getElementById('productUnitsTableBody');
@@ -1319,3 +1347,352 @@ window.handleProductImage = function (event) {
         }
     }
 };
+
+// ============================================================
+// 🏭 حاسبة تاريخ الإنتاج ومدة الصلاحية وحساب الانتهاء التلقائي
+// ============================================================
+(function initProductExpiryCalculatorHelpers() {
+    const pad2 = (n) => String(n).padStart(2, '0');
+
+    function getUnitArabicLabel(unit, val) {
+        if (unit === 'days') return val === 1 ? 'يوم' : 'أيام';
+        if (unit === 'years') return val === 1 ? 'سنة' : 'سنوات';
+        return val === 1 ? 'شهر' : (val >= 3 && val <= 10 ? 'أشهر' : 'شهر');
+    }
+
+    function getProdSegmentEl(segment) {
+        if (segment === 'day') return document.getElementById('newItemProdDay');
+        if (segment === 'month') return document.getElementById('newItemProdMonth');
+        if (segment === 'year') return document.getElementById('newItemProdYear');
+        return null;
+    }
+
+    window.getProductModalProductionDateValue = function (expandTwoDigitYear = false) {
+        const dayEl = document.getElementById('newItemProdDay');
+        const monthEl = document.getElementById('newItemProdMonth');
+        const yearEl = document.getElementById('newItemProdYear');
+        const dRaw = dayEl ? dayEl.value.replace(/\D/g, '') : '';
+        const mRaw = monthEl ? monthEl.value.replace(/\D/g, '') : '';
+        let yRaw = yearEl ? yearEl.value.replace(/\D/g, '') : '';
+
+        if (!dRaw && !mRaw && !yRaw) {
+            return { iso: '', partial: false, invalid: false };
+        }
+        if (expandTwoDigitYear && yRaw.length === 2) {
+            yRaw = '20' + yRaw;
+            if (yearEl) yearEl.value = yRaw;
+        }
+        if (!dRaw || !mRaw || yRaw.length !== 4) {
+            return { iso: '', partial: true, invalid: false };
+        }
+
+        const d = parseInt(dRaw, 10);
+        const m = parseInt(mRaw, 10);
+        const y = parseInt(yRaw, 10);
+        if (y < 1990 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) {
+            return { iso: '', partial: false, invalid: true, message: 'القيم خارج النطاق الصحيح' };
+        }
+        const testD = new Date(y, m - 1, d);
+        if (isNaN(testD.getTime()) || testD.getFullYear() !== y || testD.getMonth() !== (m - 1) || testD.getDate() !== d) {
+            return { iso: '', partial: false, invalid: true, message: 'هذا اليوم غير موجود في الشهر المختار' };
+        }
+        return { iso: `${y}-${pad2(m)}-${pad2(d)}`, partial: false, invalid: false };
+    };
+
+    window.setProductProdDateInputs = function (isoStr) {
+        const dayEl = document.getElementById('newItemProdDay');
+        const monthEl = document.getElementById('newItemProdMonth');
+        const yearEl = document.getElementById('newItemProdYear');
+        const calEl = document.getElementById('newItemProdDateCalendar');
+
+        const match = String(isoStr || '').trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+        if (match) {
+            const y = match[1];
+            const m = pad2(parseInt(match[2], 10));
+            const d = pad2(parseInt(match[3], 10));
+            if (dayEl) dayEl.value = d;
+            if (monthEl) monthEl.value = m;
+            if (yearEl) yearEl.value = y;
+            if (calEl) calEl.value = `${y}-${m}-${d}`;
+        } else {
+            if (dayEl) dayEl.value = '';
+            if (monthEl) monthEl.value = '';
+            if (yearEl) yearEl.value = '';
+            if (calEl) calEl.value = '';
+        }
+    };
+
+    function highlightShelfLifePresetChips(slVal, slUnit) {
+        const chips = document.querySelectorAll('#newItemShelfLifePresets .shelf-preset-chip');
+        chips.forEach(btn => {
+            const bVal = parseInt(btn.getAttribute('data-val'), 10);
+            const bUnit = btn.getAttribute('data-unit') || 'months';
+            const isMatch = (slVal > 0 && bVal === slVal && bUnit === slUnit);
+            btn.style.background = isMatch ? '#059669' : '#ffffff';
+            btn.style.color = isMatch ? '#ffffff' : '#334155';
+            btn.style.borderColor = isMatch ? '#047857' : '#cbd5e1';
+            btn.style.boxShadow = isMatch ? '0 2px 6px rgba(5,150,105,0.28)' : 'none';
+        });
+    }
+
+    function updateExpiryPreviewCardUI(state) {
+        const card = document.getElementById('newItemExpiryPreviewCard');
+        const group = document.getElementById('newItemProdDateGroup');
+        if (group) {
+            group.style.borderColor = (state && state.invalid) ? '#ef4444' : '#cbd5e1';
+            group.style.background = (state && state.invalid) ? '#fef2f2' : '#ffffff';
+        }
+        if (!card) return;
+
+        const fmtDate = (iso) => (typeof window.formatDateDDMMYYYY === 'function') ? window.formatDateDDMMYYYY(iso) : iso;
+
+        if (state && state.invalid) {
+            card.style.background = '#fef2f2';
+            card.style.border = '1.5px solid #fca5a5';
+            card.style.color = '#b91c1c';
+            card.innerHTML = `<span>⚠️</span><span>تاريخ الإنتاج غير صحيح (${state.invalidMessage || 'تأكد من اليوم والشهر والسنة'}).</span>`;
+            return;
+        }
+
+        if (state && state.expiryIso && state.fromCalc) {
+            const expDate = (typeof window.parseLocalExpiryDate === 'function')
+                ? window.parseLocalExpiryDate(state.expiryIso)
+                : new Date(state.expiryIso);
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const diffDays = expDate ? Math.round((expDate.getTime() - today.getTime()) / 86400000) : null;
+            const ddmmyyyy = fmtDate(state.expiryIso);
+
+            if (diffDays !== null && diffDays <= 0) {
+                const msgAgo = diffDays === 0 ? 'ينتهي اليوم!' : `منتهي منذ ${Math.abs(diffDays)} يوم`;
+                card.style.background = '#fef2f2';
+                card.style.border = '1.5px solid #fca5a5';
+                card.style.color = '#991b1b';
+                card.innerHTML = `<span>⛔</span><span>تاريخ الانتهاء المحسوب تلقائياً: <b dir="ltr">${ddmmyyyy}</b> — <b>(${msgAgo})</b></span>`;
+            } else if (diffDays !== null && diffDays <= 30) {
+                card.style.background = '#fffbeb';
+                card.style.border = '1.5px solid #fcd34d';
+                card.style.color = '#92400e';
+                card.innerHTML = `<span>⏳</span><span>تاريخ الانتهاء المحسوب تلقائياً: <b dir="ltr">${ddmmyyyy}</b> (ينتهي خلال <b>${diffDays} يوم</b>)</span>`;
+            } else {
+                card.style.background = '#ecfdf5';
+                card.style.border = '1.5px solid #86efac';
+                card.style.color = '#065f46';
+                const remText = diffDays !== null ? ` (متبقي <b>${diffDays} يوم</b>)` : '';
+                card.innerHTML = `<span>✅</span><span>تاريخ الانتهاء المحسوب تلقائياً: <b dir="ltr">${ddmmyyyy}</b>${remText}</span>`;
+            }
+            return;
+        }
+
+        if (state && state.legacyExpiryIso) {
+            card.style.background = '#eff6ff';
+            card.style.border = '1.5px solid #bfdbfe';
+            card.style.color = '#1e40af';
+            card.innerHTML = `<span>📅</span><span>تاريخ انتهاء مسجل مسبقاً: <b dir="ltr">${fmtDate(state.legacyExpiryIso)}</b> — يمكنك إدخال تاريخ إنتاج ومدة لتحديثه تلقائياً.</span>`;
+            return;
+        }
+
+        if (state && state.hasProdOnly) {
+            card.style.background = '#fffbeb';
+            card.style.border = '1.5px dashed #fcd34d';
+            card.style.color = '#92400e';
+            card.innerHTML = `<span>⏳</span><span>أدخل أو اختر <b>مدة الصلاحية</b> أعلاه ليتم حساب تاريخ الانتهاء فوراً.</span>`;
+            return;
+        }
+
+        if (state && state.hasShelfLifeOnly && state.slVal > 0) {
+            const label = getUnitArabicLabel(state.slUnit, state.slVal);
+            card.style.background = '#eff6ff';
+            card.style.border = '1.5px dashed #93c5fd';
+            card.style.color = '#1e40af';
+            card.innerHTML = `<span>💾</span><span>مدة الصلاحية محفوظة (<b>${state.slVal} ${label}</b>) — أدخل <b>تاريخ الإنتاج</b> فقط في أي وقت لحساب الانتهاء تلقائياً.</span>`;
+            return;
+        }
+
+        card.style.background = '#f1f5f9';
+        card.style.border = '1.5px dashed #cbd5e1';
+        card.style.color = '#475569';
+        card.innerHTML = `<span>💡</span><span>أدخل «تاريخ الإنتاج» واختر «مدة الصلاحية» ليتم حساب تاريخ الانتهاء وحفظ المدة للصنف تلقائياً.</span>`;
+    }
+
+    window.recalcProductExpiryFromInputs = function (options = {}) {
+        const pdState = window.getProductModalProductionDateValue(Boolean(options.expandYear));
+        const calEl = document.getElementById('newItemProdDateCalendar');
+        if (calEl && pdState.iso) calEl.value = pdState.iso;
+        else if (calEl && !pdState.iso && !pdState.partial) calEl.value = '';
+
+        const slValEl = document.getElementById('newItemShelfLifeValue');
+        const slUnitEl = document.getElementById('newItemShelfLifeUnit');
+        const slVal = slValEl ? (parseInt(slValEl.value, 10) || 0) : 0;
+        const slUnit = slUnitEl ? (slUnitEl.value || 'months') : 'months';
+        const expInput = document.getElementById('newItemExpiry');
+
+        highlightShelfLifePresetChips(slVal, slUnit);
+
+        if (pdState.invalid) {
+            if (expInput) expInput.value = '';
+            updateExpiryPreviewCardUI({ invalid: true, invalidMessage: pdState.message });
+            return '';
+        }
+
+        if (pdState.iso && slVal > 0 && typeof window.calculateExpiryDateFromProduction === 'function') {
+            const computed = window.calculateExpiryDateFromProduction(pdState.iso, slVal, slUnit);
+            if (expInput) expInput.value = computed;
+            updateExpiryPreviewCardUI({ expiryIso: computed, fromCalc: true });
+            return computed;
+        }
+
+        if (options.preserveLegacyIfEmpty && expInput && expInput.value && !pdState.iso && !pdState.partial) {
+            updateExpiryPreviewCardUI({ legacyExpiryIso: expInput.value });
+            return expInput.value;
+        }
+
+        if (expInput && !options.preserveLegacyIfEmpty) {
+            expInput.value = '';
+        }
+
+        if (pdState.iso && slVal <= 0) {
+            updateExpiryPreviewCardUI({ hasProdOnly: true });
+        } else if (!pdState.iso && slVal > 0) {
+            updateExpiryPreviewCardUI({ hasShelfLifeOnly: true, slVal, slUnit });
+        } else {
+            updateExpiryPreviewCardUI({});
+        }
+        return expInput ? expInput.value : '';
+    };
+
+    window.handleProdDateSegmentInput = function (segment, inputEl) {
+        if (!inputEl) return;
+        const digits = String(inputEl.value || '').replace(/\D/g, '');
+        if (inputEl.value !== digits) inputEl.value = digits;
+
+        if (segment === 'day' && digits.length === 2) {
+            const mEl = getProdSegmentEl('month');
+            if (mEl) { mEl.focus(); mEl.select(); }
+        } else if (segment === 'month' && digits.length === 2) {
+            const yEl = getProdSegmentEl('year');
+            if (yEl) { yEl.focus(); yEl.select(); }
+        }
+        window.recalcProductExpiryFromInputs({ expandYear: false });
+    };
+
+    window.finalizeProdDateSegment = function (segment, inputEl) {
+        if (!inputEl) return;
+        const digits = String(inputEl.value || '').replace(/\D/g, '');
+        if ((segment === 'day' || segment === 'month') && digits.length === 1) {
+            inputEl.value = '0' + digits;
+        } else if (segment === 'year' && digits.length === 2) {
+            inputEl.value = '20' + digits;
+        }
+        window.recalcProductExpiryFromInputs({ expandYear: true });
+    };
+
+    window.handleProdDateSegmentKeydown = function (segment, event) {
+        if (!event) return;
+        const key = event.key;
+        const el = event.target;
+        if (key === '/' || key === '-' || key === '.') {
+            event.preventDefault();
+            window.finalizeProdDateSegment(segment, el);
+            const nextEl = segment === 'day'
+                ? getProdSegmentEl('month')
+                : (segment === 'month' ? getProdSegmentEl('year') : document.getElementById('newItemShelfLifeValue'));
+            if (nextEl) { nextEl.focus(); nextEl.select(); }
+            return;
+        }
+        if (key === 'Backspace' && el && el.value === '') {
+            const prevEl = segment === 'year'
+                ? getProdSegmentEl('month')
+                : (segment === 'month' ? getProdSegmentEl('day') : null);
+            if (prevEl) {
+                event.preventDefault();
+                prevEl.focus();
+            }
+        }
+    };
+
+    window.handleProdDatePaste = function (event) {
+        const text = (event.clipboardData || window.clipboardData)?.getData('text') || '';
+        const trimmed = text.trim();
+        let iso = '';
+        const dmy = trimmed.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
+        const ymd = trimmed.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})$/);
+        if (ymd) {
+            iso = `${ymd[1]}-${pad2(ymd[2])}-${pad2(ymd[3])}`;
+        } else if (dmy) {
+            const yr = dmy[3].length === 2 ? '20' + dmy[3] : dmy[3];
+            iso = `${yr}-${pad2(dmy[2])}-${pad2(dmy[1])}`;
+        }
+        if (iso) {
+            event.preventDefault();
+            window.setProductProdDateInputs(iso);
+            window.recalcProductExpiryFromInputs({ expandYear: true });
+        }
+    };
+
+    window.openProdDateCalendarPicker = function () {
+        const cal = document.getElementById('newItemProdDateCalendar');
+        if (!cal) return;
+        if (typeof cal.showPicker === 'function') {
+            try { cal.showPicker(); return; } catch (_) { }
+        }
+        cal.focus();
+        cal.click();
+    };
+
+    window.syncProdDateFromCalendar = function (isoVal) {
+        window.setProductProdDateInputs(isoVal);
+        window.recalcProductExpiryFromInputs({ expandYear: true });
+    };
+
+    window.setProductProdDatePreset = function (offsetOrKeyword) {
+        const d = new Date();
+        if (offsetOrKeyword === 'monthStart') {
+            d.setDate(1);
+        } else {
+            const offset = parseInt(offsetOrKeyword, 10) || 0;
+            d.setDate(d.getDate() + offset);
+        }
+        const iso = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+        window.setProductProdDateInputs(iso);
+        window.recalcProductExpiryFromInputs({ expandYear: true });
+    };
+
+    window.onShelfLifeInputChange = function () {
+        window.recalcProductExpiryFromInputs({ expandYear: true });
+    };
+
+    window.applyShelfLifePreset = function (val, unit = 'months') {
+        const valEl = document.getElementById('newItemShelfLifeValue');
+        const unitEl = document.getElementById('newItemShelfLifeUnit');
+        if (valEl) valEl.value = String(val);
+        if (unitEl) unitEl.value = unit;
+        window.recalcProductExpiryFromInputs({ expandYear: true });
+    };
+
+    window.clearProductExpiryInputs = function () {
+        window.setProductProdDateInputs('');
+        const valEl = document.getElementById('newItemShelfLifeValue');
+        const unitEl = document.getElementById('newItemShelfLifeUnit');
+        const expEl = document.getElementById('newItemExpiry');
+        if (valEl) valEl.value = '';
+        if (unitEl) unitEl.value = 'months';
+        if (expEl) expEl.value = '';
+        window.recalcProductExpiryFromInputs({ expandYear: false, preserveLegacyIfEmpty: false });
+    };
+
+    window.resetProductExpiryTabInputs = function () {
+        window.clearProductExpiryInputs();
+    };
+
+    window.syncProductExpiryTabFromProduct = function (p) {
+        window.setProductProdDateInputs(p && p.productionDate ? p.productionDate : '');
+        const valEl = document.getElementById('newItemShelfLifeValue');
+        const unitEl = document.getElementById('newItemShelfLifeUnit');
+        const expEl = document.getElementById('newItemExpiry');
+        if (valEl) valEl.value = (p && parseInt(p.shelfLifeValue, 10) > 0) ? String(p.shelfLifeValue) : '';
+        if (unitEl) unitEl.value = (p && p.shelfLifeUnit) ? p.shelfLifeUnit : 'months';
+        if (expEl) expEl.value = (p && p.expiry) ? p.expiry : '';
+        window.recalcProductExpiryFromInputs({ expandYear: true, preserveLegacyIfEmpty: true });
+    };
+})();
