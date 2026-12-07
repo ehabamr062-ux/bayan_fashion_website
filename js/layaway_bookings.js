@@ -1048,45 +1048,193 @@
     }
 
     // =========================================================================
-    // 🖨️ طباعة إيصال الحجز والعربون / الاستكمال
+    // 🖨️ طباعة إيصال الحجز والعربون / الاستكمال (متوافق 100% مع الطابعات الحرارية 80mm / 57mm بدون تآكل)
     // =========================================================================
-    function printBookingReceipt(booking, mode) {
+    async function printBookingReceipt(booking, mode) {
         if (!booking) return;
-        const shopName = (window.appSettings && window.appSettings.shopName) || 'بَيَان POS';
+
+        let savedPosSettings = {};
+        let savedTplChoice = {};
+        try {
+            const rawPos = (typeof getStore === 'function' ? getStore('pos_settings') : localStorage.getItem('pos_settings')) || '{}';
+            savedPosSettings = JSON.parse(rawPos);
+        } catch (_) { }
+        try {
+            const rawTpl = (typeof getStore === 'function' ? getStore('bayan_print_template_choice') : localStorage.getItem('bayan_print_template_choice')) || '{}';
+            savedTplChoice = JSON.parse(rawTpl);
+        } catch (_) { }
+
+        const domShopName = document.getElementById('shopName') ? document.getElementById('shopName').value.trim() : '';
+        const rawShopName = String(savedPosSettings.name || domShopName || (window.appSettings && window.appSettings.shopName) || '').trim();
+        const showCustomShopHeader = !!rawShopName && !/^(بَيَان|بيان)\s*POS$/i.test(rawShopName);
+
+        const shopAddress = String(savedPosSettings.address || (document.getElementById('shopAddress') ? document.getElementById('shopAddress').value.trim() : '') || '').trim();
+        const phonesList = [];
+        const addPhone = (v) => { const c = String(v || '').trim(); if (c && !phonesList.includes(c)) phonesList.push(c); };
+        if (Array.isArray(savedPosSettings.phones)) savedPosSettings.phones.forEach(addPhone);
+        if (phonesList.length === 0) {
+            ['shopPhone1', 'shopPhone2', 'shopPhone3', 'shopPhone4'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) addPhone(el.value);
+            });
+        }
+        const shopPhone = phonesList.join(' | ');
+
+        const tplChoice = String(savedTplChoice.template || '80mm Standard');
+        const is57 = tplChoice.includes('57mm') || tplChoice.includes('58mm');
+        const pageWidth = is57 ? '57mm' : '80mm';
+        const safeInnerWidth = is57 ? '51mm' : '70mm';
+        const baseFont = is57 ? '11.5px' : '13px';
+        const tableFont = is57 ? '11px' : '12.5px';
+
         const title = mode === 'completed' ? 'فاتورة استكمال حجز' : 'إيصال حجز بضاعة وعربون';
         const rowsHtml = (booking.items || []).map(it => {
             const vTxt = [it.size, it.color].filter(Boolean).join('/');
-            return `<tr><td style="text-align:right;">${escapeHtml(it.name)}${vTxt ? ' (' + escapeHtml(vTxt) + ')' : ''}</td><td>${it.qty}</td><td>${(it.total || 0).toFixed(2)}</td></tr>`;
+            return `
+            <tr>
+                <td style="text-align:right; padding:4px 2px; border-bottom:1px dotted #666; word-break:break-word; overflow-wrap:break-word; line-height:1.35;">${escapeHtml(it.name)}${vTxt ? ' (' + escapeHtml(vTxt) + ')' : ''}</td>
+                <td style="text-align:center; padding:4px 2px; border-bottom:1px dotted #666; white-space:nowrap;">${it.qty}</td>
+                <td style="text-align:left; padding:4px 2px; border-bottom:1px dotted #666; direction:ltr; white-space:nowrap;">${(it.total || 0).toFixed(2)}</td>
+            </tr>`;
         }).join('');
 
-        const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>${title}</title>
-        <style>body{font-family:Cairo,Tahoma,sans-serif;width:76mm;margin:0 auto;padding:8px;font-size:12px;color:#000}h3{text-align:center;margin:2px 0}hr{border:none;border-top:1px dashed #333;margin:6px 0}table{width:100%;border-collapse:collapse;font-size:11px}th,td{padding:3px 2px;text-align:center;border-bottom:1px dotted #ccc}.sum{display:flex;justify-content:space-between;font-weight:700;margin:3px 0}</style></head>
-        <body>
-        <h3>${escapeHtml(shopName)}</h3>
-        <div style="text-align:center;font-weight:800;">🔖 ${title}</div>
-        <div style="text-align:center;font-size:11px;">رقم الحجز: ${escapeHtml(booking.id)}</div>
-        <hr>
-        <div>العميل: <b>${escapeHtml(booking.customerName)}</b> ${booking.customerPhone ? '| ' + escapeHtml(booking.customerPhone) : ''}</div>
-        <div>التاريخ: ${escapeHtml(booking.createdAt)}</div>
-        ${mode !== 'completed' ? `<div>تاريخ انتهاء الحجز: <b>${escapeHtml(booking.expiresDateISO)}</b></div>` : `<div>تاريخ الاستكمال: <b>${escapeHtml(booking.completedAt || '')}</b></div>`}
-        <hr>
-        <table><thead><tr><th style="text-align:right;">الصنف</th><th>الكمية</th><th>الإجمالي</th></tr></thead><tbody>${rowsHtml}</tbody></table>
-        <hr>
-        <div class="sum"><span>إجمالي البضاعة:</span><span>${booking.totalAmount.toFixed(2)} ج.م</span></div>
-        <div class="sum"><span>العربون المدفوع:</span><span>${booking.depositPaid.toFixed(2)} ج.م</span></div>
-        ${mode === 'completed'
-                ? `<div class="sum"><span>المسدد عند الاستلام:</span><span>${booking.remainingAmount.toFixed(2)} ج.م</span></div><div style="text-align:center;font-weight:900;margin-top:6px;">✅ خالص بالكامل</div>`
-                : `<div class="sum" style="font-size:13px;"><span>المتبقي عند الاستلام:</span><span>${booking.remainingAmount.toFixed(2)} ج.م</span></div>`}
-        <hr>
-        <div style="text-align:center;font-size:10px;">شكراً لتعاملكم معنا — يرجى إحضار الإيصال عند الاستلام</div>
-        </body></html>`;
+        const excessCredit = Math.max(0, (parseFloat(booking.depositPaid) || 0) - (parseFloat(booking.totalAmount) || 0));
 
-        const w = window.open('', '_blank', 'width=360,height=600');
-        if (w) {
-            w.document.write(html);
-            w.document.close();
-            setTimeout(() => { try { w.print(); } catch (_) { } }, 250);
+        const receiptHtml = `
+        <div class="receipt-container" id="thermalReceipt" style="width:100%; max-width:${safeInnerWidth}; margin:0 auto; padding:2mm 4mm 2mm 3mm; font-family:'Tahoma','Arial','Segoe UI',sans-serif; direction:rtl; color:#000000; font-size:${baseFont}; font-weight:900; line-height:1.4; box-sizing:border-box;">
+            <div style="text-align:center; padding-bottom:5px;">
+                ${showCustomShopHeader ? `<div style="font-size:${is57 ? '17px' : '21px'}; font-weight:900; line-height:1.25; margin-bottom:3px;">${escapeHtml(rawShopName)}</div>` : ''}
+                ${(showCustomShopHeader && shopAddress) ? `<div style="font-size:11.5px; font-weight:900;">${escapeHtml(shopAddress)}</div>` : ''}
+                ${(showCustomShopHeader && shopPhone) ? `<div style="font-size:11.5px; font-weight:900;">📞 ${escapeHtml(shopPhone)}</div>` : ''}
+                <div style="font-size:${is57 ? '13.5px' : '15.5px'}; font-weight:900; border:2px solid #000000; display:inline-block; padding:3px 12px; margin-top:3px; border-radius:4px;">🔖 ${title}</div>
+                <div style="font-size:${is57 ? '12px' : '13px'}; font-weight:900; margin-top:4px;">رقم الحجز: #${escapeHtml(booking.id)}</div>
+            </div>
+
+            <div style="border-top:2px dashed #000000; margin:5px 0;"></div>
+
+            <div style="font-size:${is57 ? '11.5px' : '12.5px'}; font-weight:900; line-height:1.5; word-break:break-word;">
+                <div>العميل: <b>${escapeHtml(booking.customerName)}</b>${booking.customerPhone ? ' | ' + escapeHtml(booking.customerPhone) : ''}</div>
+                <div>التاريخ: ${escapeHtml(booking.createdAt)}</div>
+                ${mode !== 'completed'
+                    ? `<div>تاريخ انتهاء الحجز: <b>${escapeHtml(booking.expiresDateISO)}</b></div>`
+                    : `<div>تاريخ الاستكمال: <b>${escapeHtml(booking.completedAt || '')}</b></div>`}
+            </div>
+
+            <div style="border-top:2px dashed #000000; margin:5px 0;"></div>
+
+            <table style="width:100%; border-collapse:collapse; table-layout:fixed; font-size:${tableFont}; font-weight:900; color:#000000; box-sizing:border-box;">
+                <colgroup>
+                    <col style="width:54%;">
+                    <col style="width:16%;">
+                    <col style="width:30%;">
+                </colgroup>
+                <thead>
+                    <tr style="border-bottom:2px solid #000000;">
+                        <th style="text-align:right; padding:4px 2px; font-weight:900;">الصنف</th>
+                        <th style="text-align:center; padding:4px 2px; font-weight:900;">الكمية</th>
+                        <th style="text-align:left; padding:4px 2px; font-weight:900;">الإجمالي</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+
+            <div style="border-top:2px dashed #000000; margin:6px 0;"></div>
+
+            <div style="font-size:${is57 ? '12px' : '13.5px'}; font-weight:900; line-height:1.6;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                    <span>إجمالي البضاعة:</span>
+                    <span style="white-space:nowrap;">${booking.totalAmount.toFixed(2)} ج.م</span>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                    <span>العربون المدفوع:</span>
+                    <span style="white-space:nowrap;">${booking.depositPaid.toFixed(2)} ج.م</span>
+                </div>
+                ${mode === 'completed'
+                    ? `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;"><span>المسدد عند الاستلام:</span><span style="white-space:nowrap;">${booking.remainingAmount.toFixed(2)} ج.م</span></div>
+                       <div style="text-align:center; font-weight:900; margin-top:4px; font-size:${is57 ? '12.5px' : '14px'};">✅ خالص بالكامل</div>`
+                    : (excessCredit > 0
+                        ? `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;"><span>المتبقي عند الاستلام:</span><span style="white-space:nowrap;">0.00 ج.م</span></div>
+                           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;"><span>رصيد دائن للعميل:</span><span style="white-space:nowrap;">+${excessCredit.toFixed(2)} ج.م</span></div>`
+                        : `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:${is57 ? '12.5px' : '14px'};"><span>المتبقي عند الاستلام:</span><span style="white-space:nowrap;">${booking.remainingAmount.toFixed(2)} ج.م</span></div>`)}
+            </div>
+
+            <div style="border-top:2px dashed #000000; margin:6px 0;"></div>
+
+            <div style="text-align:center; font-weight:900; line-height:1.55;">
+                <div style="font-size:${is57 ? '10.5px' : '11.5px'};">شكراً لتعاملكم معنا — يرجى إحضار الإيصال عند الاستلام</div>
+                <div style="font-size:${is57 ? '12px' : '13px'}; margin-top:4px; letter-spacing:0.4px;">بَيَان POS</div>
+            </div>
+            <div style="height:10mm; width:100%; clear:both;"></div>
+        </div>`;
+
+        const buildDocHtml = (includeButtons) => `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>${title}</title>
+<style>
+    @page { size: ${pageWidth} auto; margin: 0mm !important; }
+    *, *::before, *::after {
+        box-sizing: border-box !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+    html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        width: ${pageWidth} !important;
+        max-width: ${pageWidth} !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        font-family: 'Tahoma', 'Arial', 'Segoe UI', sans-serif !important;
+        font-weight: 900 !important;
+    }
+    @media print {
+        .no-print { display: none !important; }
+        html, body { width: ${pageWidth} !important; margin: 0 !important; padding: 0 !important; }
+    }
+</style>
+</head>
+<body>
+${includeButtons ? `
+<div class="no-print" style="text-align:center; padding:8px; background:#f8fafc; border-bottom:1.5px solid #cbd5e1;">
+    <button onclick="window.print()" style="background:#0f766e; color:#fff; border:none; border-radius:7px; padding:7px 16px; font-weight:900; font-size:13px; cursor:pointer;">🖨️ طباعة الآن</button>
+    <button onclick="window.close()" style="background:#ef4444; color:#fff; border:none; border-radius:7px; padding:7px 14px; font-weight:900; font-size:13px; cursor:pointer; margin-right:6px;">✕ إغلاق</button>
+</div>` : ''}
+${receiptHtml}
+${includeButtons ? `<script>window.onload=function(){setTimeout(function(){window.focus();window.print();},250);};<\/script>` : ''}
+</body>
+</html>`;
+
+        // ⚡ محاولة الطباعة الصامتة المباشرة على طابعة الكاشير الحرارية في بيئة Electron أولاً (بلا قص أو حواف متآكلة)
+        if (typeof window !== 'undefined' && window.require) {
+            try {
+                const electron = window.require('electron');
+                if (electron && electron.ipcRenderer) {
+                    const targetPrinter = (typeof getStore === 'function' ? getStore('bayan_receipt_printer') : '') || '';
+                    const excludedBarcodePrinter = (typeof getStore === 'function' ? (getStore('bayan_barcode_printer') || getStore('barcode_printer_name') || '') : '') || '';
+                    const silentRes = await electron.ipcRenderer.invoke('print-receipt-silent', {
+                        html: buildDocHtml(false),
+                        printerName: targetPrinter,
+                        excludedBarcodePrinter: excludedBarcodePrinter,
+                        pageWidth: pageWidth
+                    }).catch(err => ({ success: false, error: err && err.message }));
+
+                    if (silentRes && silentRes.success) {
+                        if (typeof showToast === 'function') showToast('🖨️ جاري طباعة إيصال الحجز من الطابعة مباشرة...', 'info');
+                        return true;
+                    }
+                }
+            } catch (_) { }
         }
+
+        // البديل للمعاينة والطباعة في المتصفح أو عند عدم توفر طابعة صامتة
+        const w = window.open('', '_blank', 'width=380,height=640');
+        if (w) {
+            w.document.write(buildDocHtml(true));
+            w.document.close();
+        }
+        return true;
     }
 
     // =========================================================================
