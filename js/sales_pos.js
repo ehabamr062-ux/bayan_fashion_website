@@ -303,6 +303,135 @@ let purchaseSearchSelectedIndex = -1;
 
 let currentHeaderProductId = null; let currentHeaderUnit = null; // لتتبع الصنف المختار حالياً في الهيدر قبل الحفظ
 
+// =========================================================================
+// ⛔ فحص صلاحية المنتجات في شاشة البيع (منع بيع المنتهي + تنبيه قريب الانتهاء)
+// =========================================================================
+
+function parsePosExpiryDateLocal(rawExpiry) {
+    if (!rawExpiry) return null;
+    const str = String(rawExpiry).trim();
+    if (!str) return null;
+    const ymdMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (ymdMatch) {
+        const year = parseInt(ymdMatch[1], 10);
+        const month = parseInt(ymdMatch[2], 10);
+        const day = parseInt(ymdMatch[3], 10);
+        const d = new Date(year, month - 1, day);
+        if (!isNaN(d.getTime()) && d.getFullYear() === year && d.getMonth() === (month - 1) && d.getDate() === day) {
+            d.setHours(0, 0, 0, 0);
+            return d;
+        }
+    }
+    const fallback = new Date(str);
+    if (isNaN(fallback.getTime())) return null;
+    fallback.setHours(0, 0, 0, 0);
+    return fallback;
+}
+
+function getProductExpiryStatus(product) {
+    if (!product || !product.expiry) {
+        return { hasExpiry: false, isExpired: false, isExpiringSoon: false, diffDays: null, expiryDate: '' };
+    }
+    const cleanStr = String(product.expiry).trim();
+    const expDate = parsePosExpiryDateLocal(cleanStr);
+    if (!expDate) {
+        return { hasExpiry: false, isExpired: false, isExpiringSoon: false, diffDays: null, expiryDate: cleanStr };
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const diffDays = Math.round((expDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    return {
+        hasExpiry: true,
+        isExpired: diffDays <= 0,
+        isExpiringSoon: diffDays > 0 && diffDays <= 30,
+        diffDays: diffDays,
+        expiryDate: cleanStr
+    };
+}
+
+function checkProductExpiryForPOS(product, options = {}) {
+    if (!product) return true;
+    const status = getProductExpiryStatus(product);
+    if (!status.hasExpiry) return true;
+
+    const escapeSafe = (typeof window.escapeHtml === 'function')
+        ? window.escapeHtml
+        : (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const safeName = escapeSafe(product.name || 'صنف');
+    const safeBarcode = escapeSafe(product.barcode || product.code || '');
+    const safeDate = escapeSafe(status.expiryDate);
+    const prodKey = String(product.id || product.name || safeDate);
+
+    if (status.isExpired) {
+        const now = Date.now();
+        const isDuplicateBurst = window._lastPosExpiryBlock
+            && window._lastPosExpiryBlock.key === prodKey
+            && (now - window._lastPosExpiryBlock.time) < 600;
+        window._lastPosExpiryBlock = { key: prodKey, time: now };
+
+        if (!isDuplicateBurst && !options.silent) {
+            if (window.BayanBarcode && typeof window.BayanBarcode.playBeep === 'function') {
+                window.BayanBarcode.playBeep(false);
+            }
+            const expiredSinceText = status.diffDays === 0
+                ? 'ينتهي اليوم'
+                : `منتهي منذ ${Math.abs(status.diffDays)} يوم`;
+
+            if (typeof showToast === 'function') {
+                showToast(`⛔ ممنوع البيع! الصنف "${product.name}" منتهي الصلاحية (${expiredSinceText} - ${status.expiryDate})`, 'error', 6000);
+            }
+
+            if (typeof showCustomAlert === 'function') {
+                const barcodeLine = safeBarcode ? `<div>🏷️ الكود / الباركود: <b style="color:#334155;">${safeBarcode}</b></div>` : '';
+                showCustomAlert({
+                    type: 'error',
+                    icon: '⛔',
+                    titleText: '⛔ تحذير: صنف منتهي الصلاحية!',
+                    confirmText: 'فهمت (العودة للبيع)',
+                    msg: `
+                        <div style="text-align:right; line-height:1.8; font-size:0.95rem; color:#1e293b;">
+                            <div style="background:#fef2f2; border:1.5px solid #fecaca; border-radius:10px; padding:10px 14px; margin-bottom:10px;">
+                                <div>📦 الصنف: <b style="color:#991b1b;">${safeName}</b></div>
+                                ${barcodeLine}
+                                <div>📅 تاريخ انتهاء الصلاحية: <b style="color:#dc2626;">${safeDate}</b> (<span style="color:#b91c1c; font-weight:900;">${expiredSinceText}</span>)</div>
+                            </div>
+                            <div style="color:#475569; font-weight:700; font-size:0.88rem;">
+                                🛡️ تم إيقاف إضافة أو بيع هذا الصنف تلقائياً حمايةً للعملاء وجودة المخزون. يرجى سحب الكمية من العرض أو مراجعة الإدارة لتسوية الصلاحية.
+                            </div>
+                        </div>
+                    `,
+                    onConfirm: () => {
+                        const sInput = document.getElementById('productSearch');
+                        if (sInput) {
+                            sInput.value = '';
+                            sInput.focus();
+                        }
+                    }
+                });
+            }
+        }
+        return false;
+    }
+
+    if (status.isExpiringSoon && !options.silentNearExpiry) {
+        if (!window._lastPosNearExpiryNotice) window._lastPosNearExpiryNotice = {};
+        const now = Date.now();
+        const lastNotifiedAt = window._lastPosNearExpiryNotice[prodKey] || 0;
+        if ((now - lastNotifiedAt) > 8000) {
+            window._lastPosNearExpiryNotice[prodKey] = now;
+            if (typeof showToast === 'function') {
+                showToast(`⏳ تنبيه صلاحية قريبة: (${product.name}) تنتهي خلال ${status.diffDays} يوم بتاريخ ${status.expiryDate}`, 'warning', 5000);
+            }
+        }
+    }
+
+    return true;
+}
+
+window.getProductExpiryStatus = getProductExpiryStatus;
+window.checkProductExpiryForPOS = checkProductExpiryForPOS;
+
 // دالة لاختيار الصنف وتعبئة بياناته في الهيدر (المربعات الملونة) قبل الحفظ
 
 async function selectProductToHeader(productId) {
@@ -316,6 +445,15 @@ async function selectProductToHeader(productId) {
     const resultsDiv = document.getElementById('searchResults');
     if (resultsDiv) resultsDiv.style.display = 'none';
     window._lastAddedByEnterTime = Date.now();
+
+    if (!checkProductExpiryForPOS(product)) {
+        const pSearch = document.getElementById('productSearch');
+        if (pSearch) {
+            pSearch.value = '';
+            pSearch.focus();
+        }
+        return false;
+    }
 
     const hasVariants = isSalesProductVariantsEnabled(product);
 
@@ -492,13 +630,24 @@ async function handleSearch(query) {
             const sizesHtml = sizesList.length > 0
                 ? `<span style="background: #e0f2fe; color: #0369a1; padding: 2px 6px; border-radius: 6px; font-size: 0.72rem; font-weight: 800; border: 1px solid #bae6fd;">📏 مقاسات: ${sizesList.slice(0, 5).join(', ')}${sizesList.length > 5 ? '...' : ''}</span>`
                 : '';
+            const expStatus = getProductExpiryStatus(p);
+            const safeExpiryDate = (window.escapeHtml ? window.escapeHtml(expStatus.expiryDate) : expStatus.expiryDate);
+            const expiryBadgeHtml = expStatus.isExpired
+                ? `<span style="background: #fef2f2; color: #dc2626; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 900; border: 1px solid #fca5a5;">⛔ منتهي الصلاحية (${safeExpiryDate})</span>`
+                : (expStatus.isExpiringSoon
+                    ? `<span style="background: #fffbeb; color: #b45309; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 800; border: 1px solid #fde68a;">⏳ ينتهي خلال ${expStatus.diffDays} يوم (${safeExpiryDate})</span>`
+                    : '');
+            const rowExpiryStyle = expStatus.isExpired
+                ? 'background: #fef2f2; border: 1px solid #fecaca;'
+                : 'border-bottom: 1px solid #f1f5f9;';
             return `
-                            <div class="pos-search-row" onclick="if(event){event.preventDefault(); event.stopPropagation();} selectProductToHeader(${p.id});" style="display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid #f1f5f9; cursor: pointer; transition: 0.15s; border-radius: 10px; gap: 10px;">
+                            <div class="pos-search-row" onclick="if(event){event.preventDefault(); event.stopPropagation();} selectProductToHeader(${p.id});" style="display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; padding: 10px 14px; ${rowExpiryStyle} cursor: pointer; transition: 0.15s; border-radius: 10px; gap: 10px;">
                                 <div style="flex: 1; min-width: 0; text-align: right;">
-                                    <div style="font-weight: 900; font-size: 0.98rem; color: #1e293b; white-space: normal; word-break: break-word;">${safeName}</div>
+                                    <div style="font-weight: 900; font-size: 0.98rem; color: ${expStatus.isExpired ? '#991b1b' : '#1e293b'}; white-space: normal; word-break: break-word;">${safeName}</div>
                                     <div style="font-size: 0.75rem; color: #64748b; margin-top: 2px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;">
                                         <span>🏷️ كود: <b style="color:#5e3370;">${safeCode}</b> | باركود: <b>${safeBarcode}</b></span>
                                         ${sizesHtml}
+                                        ${expiryBadgeHtml}
                                     </div>
                                 </div>
                                 <div style="display: flex; gap: 8px; align-items: center; flex-shrink: 0;">
@@ -1229,6 +1378,15 @@ async function handleSearchEnter(query, event, forceAdd = false) {
         }
 
         if (pInDB) {
+            if (!checkProductExpiryForPOS(pInDB)) {
+                if (resultsDiv) resultsDiv.style.display = 'none';
+                const searchInput = document.getElementById('productSearch');
+                if (searchInput) {
+                    searchInput.value = '';
+                    searchInput.focus();
+                }
+                return;
+            }
             // إذا كان للموديل مقاسات وألوان ونظام المقاسات مفعل، نفتح نافذة الاختيار السريع
             const isVariantsActive = !document.body.classList.contains('bayan-variants-disabled') && (document.body.classList.contains('bayan-variants-enabled') || (pInDB.variants && pInDB.variants.length > 0));
             if (isVariantsActive && pInDB.variants && Array.isArray(pInDB.variants) && pInDB.variants.length > 0) {
@@ -1393,6 +1551,7 @@ function updateUnitModalSelection(cards) {
 function addToCart(productId, preSelectedUnit = null, preSelectedVariant = null) {
     const product = productsDB.find(p => p.id === productId);
     if (!product) return false;
+    if (!checkProductExpiryForPOS(product)) return false;
 
     const resolvedHeaderVariant = (!preSelectedVariant && typeof resolvePendingSalesVariantFromHeader === 'function')
         ? resolvePendingSalesVariantFromHeader(product)
@@ -1429,6 +1588,7 @@ function addToCart(productId, preSelectedUnit = null, preSelectedVariant = null)
 }
 
 function completeAddToCart(product, selectedUnit, selectedVariant = null, customQty = null, customPrice = null) {
+    if (!product || !checkProductExpiryForPOS(product)) return false;
     const productId = product.id;
 
     // ميزة إدخال الكمية والسعر من الهيدر أو من باركود الميزان مباشرة
@@ -2076,6 +2236,10 @@ function updateQty(index, newQty) {
 
     const product = productsDB.find(p => p.id === item.id || p.name === item.name);
     if (product) {
+        const prevQty = parseFloat(item.qty) || 0;
+        if (!isEditMode && parsedQty > prevQty && !checkProductExpiryForPOS(product, { silentNearExpiry: true })) {
+            return renderCart();
+        }
         const factor = (parseFloat(item.unitFactor) > 0) ? parseFloat(item.unitFactor) : 1;
         let effVariant = null;
         if (product.variants && Array.isArray(product.variants)) {
@@ -2559,6 +2723,7 @@ function renderCart() {
         // تمييز الأصناف التي نفد رصيدها (خلصانة) بصرياً
 
         const pInfo = productsDB.find(p => p.id === item.id || p.name === item.name);
+        const itemExpStatus = pInfo ? getProductExpiryStatus(pInfo) : { hasExpiry: false, isExpired: false, isExpiringSoon: false };
 
         if (pInfo) {
             let effStock = parseFloat(pInfo.stock) || 0;
@@ -2569,7 +2734,19 @@ function renderCart() {
             if (effStock <= 0) {
                 tr.classList.add('out-of-stock-row');
             }
+            if (itemExpStatus.isExpired) {
+                tr.style.background = '#fef2f2';
+            }
         }
+
+        const safeItemExpDate = itemExpStatus.hasExpiry
+            ? (window.escapeHtml ? window.escapeHtml(itemExpStatus.expiryDate) : itemExpStatus.expiryDate)
+            : '';
+        const cartExpiryBadgeHtml = itemExpStatus.isExpired
+            ? `<span style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:6px; padding:1px 7px; font-size:0.72rem; font-weight:900; display:inline-flex; align-items:center; gap:3px;">⛔ منتهي الصلاحية (${safeItemExpDate})</span>`
+            : (itemExpStatus.isExpiringSoon
+                ? `<span style="background:#fef3c7; color:#92400e; border:1px solid #fde68a; border-radius:6px; padding:1px 7px; font-size:0.72rem; font-weight:800; display:inline-flex; align-items:center; gap:3px;">⏳ تنتهي خلال ${itemExpStatus.diffDays} يوم (${safeItemExpDate})</span>`
+                : '');
 
         const { sizeElement, colorElement } = renderVariantSelectElements(item, index, 'sales');
 
@@ -2606,6 +2783,7 @@ function renderCart() {
                                 <span style="font-size: 0.85rem; line-height: 1;">❓</span>
                                 <span>استعلام المقاسات والرصيد</span>
                             </button>
+                            ${cartExpiryBadgeHtml}
                         </div>
                     </td>
                     <td class="col-variant-size" style="text-align: center;">${sizeElement}</td>
@@ -3303,6 +3481,27 @@ async function saveBill(force = false, accountChecked = false, event = null) {
                         titleText: '⚠️ غير مسموح بالبيع بخسارة',
                         msg: `لا يمكن حفظ الفاتورة لأن الصنف "<b>${item.name}</b>" مسعر بأقل من سعر التكلفة المحدد من الإدارة.\nيرجى تعديل السعر أولاً.`
                     });
+                    return false;
+                }
+            }
+        }
+
+        // --- 0.5 فحص صلاحية الأصناف (منع حفظ بيع أي صنف منتهي الصلاحية) ---
+        for (const item of cart) {
+            const p = productsDB.find(x => x.id === item.id || x.name === item.name);
+            if (!p) continue;
+            const expStatus = getProductExpiryStatus(p);
+            if (expStatus.isExpired) {
+                const wasInOriginalInvoice = (typeof isEditMode !== 'undefined' && isEditMode && typeof editingOriginalItems !== 'undefined' && Array.isArray(editingOriginalItems))
+                    ? editingOriginalItems.some(orig => {
+                        const oId = (orig.productId != null && orig.productId !== '') ? orig.productId : orig.id;
+                        const oName = orig.product || orig.name || '';
+                        return (oId != null && String(oId) === String(p.id)) || (oName && oName === p.name);
+                    })
+                    : false;
+                if (!wasInOriginalInvoice) {
+                    checkProductExpiryForPOS(p);
+                    window._lastSaveBillTimestamp = 0;
                     return false;
                 }
             }

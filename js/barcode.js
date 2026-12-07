@@ -458,12 +458,15 @@ const BayanBarcode = (function () {
         const scaleMatch = parseScaleBarcode(cleanCode);
         if (scaleMatch) {
             if (targetScreen === 'sales') {
+                if (typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(scaleMatch.product)) {
+                    clearAndFocusSearch('productSearch');
+                    return;
+                }
                 let added = false;
                 if (typeof completeAddToCart === 'function') {
                     added = completeAddToCart(scaleMatch.product, null, null, scaleMatch.weight, scaleMatch.unitPrice);
                 } else if (typeof addToCart === 'function') {
-                    addToCart(scaleMatch.product.id, null, null, scaleMatch.weight);
-                    added = true;
+                    added = (addToCart(scaleMatch.product.id, null, null, scaleMatch.weight) !== false);
                 }
                 if (added !== false) {
                     playBeep(true);
@@ -515,6 +518,10 @@ const BayanBarcode = (function () {
         // 1. شاشة المبيعات (Sales POS)
         // ══════════════════════════════════════════════════════════
         if (targetScreen === 'sales') {
+            if (typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(product)) {
+                clearAndFocusSearch('productSearch');
+                return;
+            }
             if (variant) {
                 let added = false;
                 if (typeof completeAddToCart === 'function') {
@@ -1257,6 +1264,11 @@ window.dispatchSearchBarcode = function(code, context) {
             res.classList.remove('hidden');
         }
     };
+
+    if (context === 'sales' && typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(product)) {
+        cleanSearchUI('productSearch', 'searchResults');
+        return true;
+    }
 
     // 1. إذا كان الباركود دولي عام للموديل وله مقاسات وألوان:
     // تفتح نافذة المقاسات والألوان فوراً وتلقائياً دون عرض قائمة نتائج البحث

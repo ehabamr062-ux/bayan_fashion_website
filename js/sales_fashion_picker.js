@@ -332,6 +332,10 @@ function buildVariantGroupsHtml(product, context, mode = 'by_color') {
 function showVariantSelectionModal(product, context = 'sales') {
     closeVariantSelectionModal(true); // إغلاق أي نافذة قديمة وتنظيف المستمعات
 
+    if (context === 'sales' && product && typeof window.checkProductExpiryForPOS === 'function' && !window.checkProductExpiryForPOS(product)) {
+        return;
+    }
+
     if (document.body.classList.contains('bayan-variants-disabled')) {
         // إذا كان نظام المقاسات والألوان معطلاً من الإعدادات، يتم إضافة الصنف مباشرة دون فتح النافذة
         if (context === 'sales' && typeof addToCart === 'function') {
