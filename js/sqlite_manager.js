@@ -6446,13 +6446,13 @@
                 const query = `
                     SELECT productName, COALESCE(warehouse, 'المخزن الرئيسي') AS warehouse,
                            SUM(CASE 
-                               WHEN type LIKE '%شراء%' AND type NOT LIKE '%مرتجع%' THEN qty
-                               WHEN type LIKE '%مرتجع بيع%' THEN qty
-                               WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN -qty
-                               WHEN type LIKE '%مرتجع شراء%' THEN -qty
-                               WHEN type LIKE '%تسوية%' AND (type LIKE '%-%' OR type LIKE '%عجز%' OR type LIKE '%نقص%') THEN -ABS(qty)
-                               WHEN type LIKE '%تسوية%' AND type LIKE '%+%' THEN ABS(qty)
-                               WHEN type LIKE '%تسوية%' THEN qty
+                               WHEN type LIKE '%شراء%' AND type NOT LIKE '%مرتجع%' THEN qty * (CASE WHEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) > 0 THEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) ELSE 1 END)
+                               WHEN type LIKE '%مرتجع بيع%' THEN qty * (CASE WHEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) > 0 THEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) ELSE 1 END)
+                               WHEN type LIKE '%بيع%' AND type NOT LIKE '%مرتجع%' THEN -(qty * (CASE WHEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) > 0 THEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) ELSE 1 END))
+                               WHEN type LIKE '%مرتجع شراء%' THEN -(qty * (CASE WHEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) > 0 THEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) ELSE 1 END))
+                               WHEN type LIKE '%تسوية%' AND (type LIKE '%-%' OR type LIKE '%عجز%' OR type LIKE '%نقص%') THEN -ABS(qty * (CASE WHEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) > 0 THEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) ELSE 1 END))
+                               WHEN type LIKE '%تسوية%' AND type LIKE '%+%' THEN ABS(qty * (CASE WHEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) > 0 THEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) ELSE 1 END))
+                               WHEN type LIKE '%تسوية%' THEN qty * (CASE WHEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) > 0 THEN CAST(json_extract(raw_json, '$.unitFactor') AS REAL) ELSE 1 END)
                                ELSE 0
                            END) as netChange
                     FROM transaction_items
