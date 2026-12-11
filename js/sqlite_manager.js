@@ -3163,6 +3163,8 @@
                 this.db.run(`DELETE FROM "${safeTable}";`);
                 if (safeTable === 'transactions') {
                     try { this.db.run(`DELETE FROM transaction_items;`); } catch (tiErr) { }
+                } else if (safeTable === 'products') {
+                    try { this.db.run(`DELETE FROM product_variants;`); } catch (pvErr) { }
                 }
                 this.schedulePersist();
                 return true;

@@ -3189,7 +3189,7 @@ function calculateTotals(subTotalParam) {
     const globalTaxPercent = parseFloat(settings.taxPercent) || 0;
     let globalTaxAmount = (globalTaxEnabled && subTotal > 0) ? (subTotal * globalTaxPercent / 100) : 0;
 
-    currentTotal = subTotal <= 0 ? 0 : Math.max(0, subTotal - discountAmount + taxAmount + globalTaxAmount);
+    currentTotal = subTotal <= 0 ? 0 : Math.round(Math.max(0, subTotal - discountAmount + taxAmount + globalTaxAmount) * 100) / 100;
 
     // تحديث إجمالي كل سطر في الجدول ليعكس توزيع الخصم والمصاريف وموازنة الهللات بالسطر الأخير
     if (subTotal > 0) {

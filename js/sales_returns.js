@@ -103,7 +103,7 @@ function updateReturnTotal(type) {
 
     if (document.getElementById(taxDispId)) document.getElementById(taxDispId).innerText = taxAmount.toFixed(2);
 
-    let finalTotal = subTotal - discAmount + taxAmount;
+    let finalTotal = Math.round((subTotal - discAmount + taxAmount) * 100) / 100;
 
     if (finalTotal < 0) finalTotal = 0;
 
