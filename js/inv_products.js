@@ -563,6 +563,16 @@ async function saveNewItem(mode = 'save') {
     renderInventoryTable();
     if (typeof updateWarehousesSummaryBoard === 'function') updateWarehousesSummaryBoard();
 
+    // 🔄 تحديث تقرير أرصدة المخازن لحظياً بعد إضافة/تعديل الصنف (بدون الحاجة لإغلاق القسم وفتحه)
+    window._wrNeedsRefresh = true;
+    try {
+        const wrSec = document.getElementById('warehouse-report-section');
+        if (wrSec && !wrSec.classList.contains('hidden') && typeof renderWarehouseReportTable === 'function') {
+            renderWarehouseReportTable();
+            window._wrNeedsRefresh = false;
+        }
+    } catch (e) { console.warn('Warehouse report refresh skipped:', e); }
+
     if (mode === 'save') {
         document.getElementById('newItemModal')?.classList.add('hidden');
     } else if (mode === 'new') {
