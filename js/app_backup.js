@@ -1002,13 +1002,14 @@ window.triggerAppRestore = async function() {
             const ext = (res.fileName || '').toLowerCase();
             if (ext.endsWith('.bak') || ext.endsWith('.db') || ext.endsWith('.sqlite') || ext.endsWith('.bayan')) {
                 const confirmMsg = "⚠️ هل أنت متأكد من استعادة ملف قاعدة البيانات SQLite هذا؟ سيتم استبدال البيانات الحالية بالكامل وإعادة تشغيل البرنامج.";
-                const proceed = (typeof showCustomAlert === 'function') ? true : confirm(confirmMsg);
+                const proceed = confirm(confirmMsg);
                 if (proceed) {
                     try {
                         if (window.BayanSQLite && typeof window.BayanSQLite.close === 'function') {
                             window.BayanSQLite.close();
                         }
                     } catch (_) {}
+                    await new Promise(r => setTimeout(r, 250));
                     const restoreRes = await ipc.invoke('restore-sqlite-direct-backup', res.filePath);
                     if (restoreRes && restoreRes.success) {
                         alert("✅ تم استرجاع قاعدة البيانات بنجاح! سيتم إعادة تحميل البرنامج الآن.");
