@@ -658,7 +658,7 @@ function getGroupedTransactions(txList) {
         let itemProfit = pRaw;
         if (t.type && t.type.includes('مرتجع بيع')) {
             itemProfit = pRaw > 0 ? -pRaw : pRaw;
-        } else if (t.type && (t.type.includes('مرتجع شراء') || t.type.includes('شراء') || t.type.includes('تسوية'))) {
+        } else if (t.type && (t.type.includes('مرتجع شراء') || t.type.includes('شراء') || t.type.includes('تسوية') || t.type.includes('قبض') || t.type.includes('صرف') || t.type.includes('تحويل'))) {
             itemProfit = 0;
         }
         groups[key].profit += itemProfit;
@@ -1133,7 +1133,7 @@ async function renderInvoicesTable(isLoadMore = false) {
             const getEffProfit = (t) => {
                 const rawP = parseFloat(t && t.profit) || 0;
                 if (t && t.type && t.type.includes('مرتجع بيع')) return rawP > 0 ? -rawP : rawP;
-                if (t && t.type && t.type.includes('مرتجع شراء')) return 0;
+                if (t && t.type && (t.type.includes('مرتجع شراء') || t.type.includes('شراء') || t.type.includes('تسوية') || t.type.includes('قبض') || t.type.includes('صرف') || t.type.includes('تحويل'))) return 0;
                 return rawP;
             };
             const getEffPaid = (t) => {
@@ -1239,7 +1239,7 @@ async function renderInvoicesTable(isLoadMore = false) {
             const rawP = parseFloat(t.profit) || 0;
             if (t.type && t.type.includes('مرتجع بيع')) {
                 sumProfit += (rawP > 0 ? -rawP : rawP);
-            } else if (t.type && !t.type.includes('مرتجع')) {
+            } else if (t.type && !t.type.includes('مرتجع') && !t.type.includes('شراء') && !t.type.includes('تسوية') && !t.type.includes('قبض') && !t.type.includes('صرف') && !t.type.includes('تحويل')) {
                 sumProfit += rawP;
             }
 
@@ -1301,7 +1301,7 @@ async function renderInvoicesTable(isLoadMore = false) {
             let displayProfit = rawProfit;
             if (t.type && t.type.includes('مرتجع بيع')) {
                 displayProfit = rawProfit > 0 ? -rawProfit : rawProfit;
-            } else if (t.type && (t.type.includes('مرتجع شراء') || t.type.includes('شراء') || t.type.includes('تسوية'))) {
+            } else if (t.type && (t.type.includes('مرتجع شراء') || t.type.includes('شراء') || t.type.includes('تسوية') || t.type.includes('قبض') || t.type.includes('صرف') || t.type.includes('تحويل'))) {
                 displayProfit = 0;
             }
 
