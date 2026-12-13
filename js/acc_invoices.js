@@ -658,7 +658,7 @@ function getGroupedTransactions(txList) {
         let itemProfit = pRaw;
         if (t.type && t.type.includes('مرتجع بيع')) {
             itemProfit = pRaw > 0 ? -pRaw : pRaw;
-        } else if (t.type && t.type.includes('مرتجع شراء')) {
+        } else if (t.type && (t.type.includes('مرتجع شراء') || t.type.includes('شراء') || t.type.includes('تسوية'))) {
             itemProfit = 0;
         }
         groups[key].profit += itemProfit;
@@ -1301,7 +1301,7 @@ async function renderInvoicesTable(isLoadMore = false) {
             let displayProfit = rawProfit;
             if (t.type && t.type.includes('مرتجع بيع')) {
                 displayProfit = rawProfit > 0 ? -rawProfit : rawProfit;
-            } else if (t.type && t.type.includes('مرتجع شراء')) {
+            } else if (t.type && (t.type.includes('مرتجع شراء') || t.type.includes('شراء') || t.type.includes('تسوية'))) {
                 displayProfit = 0;
             }
 

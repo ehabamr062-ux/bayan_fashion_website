@@ -73,11 +73,11 @@ window.BayanNetworkHub = {
 // 🔢 المزامنة التلقائية لرقم الإصدار الموحد (Single Source of Truth Unification)
 // المصدر الرسمي الوحيد هو package.json عبر app.getVersion()
 // =========================================================================
-window.appVersion = '5.2.18';
-window.APP_VERSION = '5.2.18';
+window.appVersion = '5.2.19';
+window.APP_VERSION = '5.2.19';
 
 async function fetchAppVersion() {
-    let version = '5.2.18';
+    let version = '5.2.19';
     try {
         if (typeof window !== 'undefined' && window.require) {
             const electron = window.require('electron');
@@ -97,7 +97,7 @@ async function fetchAppVersion() {
 }
 
 function syncAppVersionUI(version) {
-    if (!version) version = window.appVersion || '5.2.18';
+    if (!version) version = window.appVersion || '5.2.19';
     window.appVersion = version;
     window.APP_VERSION = version;
 
