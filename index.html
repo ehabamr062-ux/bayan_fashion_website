@@ -16307,126 +16307,121 @@
     <!-- نافذة التنقل السريع المطورة (Premium Metro Design) -->
     <div id="quickNavModal" class="modal-overlay hidden"
         onclick="if(event.target===this){this.classList.add('hidden');this.style.display='none';}"
-        style="z-index: 9999999 !important; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(6px);">
+        style="z-index: 9999999 !important; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(8px);">
         <div class="account-modal-content"
-            style="max-width: 860px; width: 96%; background: #f8fafc; border-radius: 24px; overflow: hidden; border: 1.5px solid rgba(16, 185, 129, 0.35); box-shadow: 0 30px 70px -15px rgba(15, 23, 42, 0.55); margin: auto;">
+            style="max-width: 880px; width: 96%; background: #f8fafc; border-radius: 24px; overflow: hidden; border: 1.5px solid rgba(16, 185, 129, 0.3); box-shadow: 0 28px 65px -12px rgba(15, 23, 42, 0.55); margin: auto;">
 
             <!-- الهيدر الأخضر البارز -->
             <div class="account-modal-header"
-                style="background: linear-gradient(135deg, #065f46, #059669, #10b981) !important; padding: 18px 24px; border-bottom: 3px solid #34d399; position: relative; display: flex; align-items: center; justify-content: center;">
+                style="background: linear-gradient(135deg, #064e3b, #059669, #10b981) !important; padding: 18px 24px; border-bottom: 3px solid #34d399; position: relative; display: flex; align-items: center; justify-content: center;">
                 <h2
-                    style="margin: 0; color: #ffffff !important; font-weight: 900; font-size: 1.45rem; text-shadow: 0 2px 6px rgba(0,0,0,0.28); letter-spacing: 0.4px; text-align: center;">
+                    style="margin: 0; color: #ffffff !important; font-weight: 900; font-size: 1.4rem; text-shadow: 0 2px 6px rgba(0,0,0,0.25); letter-spacing: 0.3px; text-align: center;">
                     🚀 التنقل السريع</h2>
                 <button class="close-modal-btn"
-                    style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,0.22); border-radius: 12px; width: 36px; height: 36px; border: 1.5px solid rgba(255,255,255,0.45); color: white; cursor: pointer; transition: 0.2s; font-size: 1.2rem; font-weight: 900; display: flex; align-items: center; justify-content: center;"
+                    style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,0.2); border-radius: 12px; width: 36px; height: 36px; border: 1.5px solid rgba(255,255,255,0.4); color: white; cursor: pointer; transition: 0.2s; font-size: 1.2rem; font-weight: 900; display: flex; align-items: center; justify-content: center;"
                     onmouseover="this.style.background='rgba(239, 68, 68, 0.92)'"
-                    onmouseout="this.style.background='rgba(255,255,255,0.22)'"
+                    onmouseout="this.style.background='rgba(255,255,255,0.2)'"
                     onclick="const qm=document.getElementById('quickNavModal');qm.classList.add('hidden');qm.style.display='none';">×</button>
             </div>
 
-            <div class="account-body" style="padding: 20px 24px 24px;">
+            <div class="account-body" style="padding: 20px 24px 22px;">
                 <p
-                    style="text-align: center; margin: 0 0 16px 0; font-weight: 900; color: #1e293b; font-size: 0.98rem;">
-                    اختر القسم الذي تريد فتحه فوراً:</p>
+                    style="text-align: center; margin: 0 0 16px 0; font-weight: 800; color: #475569; font-size: 0.95rem;">
+                    اختر القسم الذي تريد فتحه فوراً</p>
 
-                <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 13px;">
+                <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;">
 
                     <!-- 1. كارت: نقطة البيع -->
-                    <div class="nav-card-premium" style="--accent: #16a34a; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('sales'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">🛒</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;">نقطة البيع</span>
+                    <div class="nav-card-premium" style="--accent: #16a34a;"
+                        onclick="switchSection('sales'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">🛒</div>
+                        <span class="label">نقطة البيع</span>
                     </div>
 
                     <!-- 2. كارت: فاتورة بيع جديدة -->
-                    <div class="nav-card-premium"
-                        style="--accent: #0284c7; padding: 10px 8px; border-radius: 12px; border: 2px solid #0284c7; background: #f0f9ff;"
-                        onclick="openNewBayanWindow(); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">📑</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900; color: #0284c7;">فاتورة جديدة
-                            (Ctrl+N)</span>
+                    <div class="nav-card-premium nav-card-featured" style="--accent: #0284c7;"
+                        onclick="openNewBayanWindow(); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">📑</div>
+                        <span class="label" style="color: #0369a1;">فاتورة جديدة (Ctrl+N)</span>
                     </div>
 
                     <!-- 3. كارت: مرتجع مبيعات -->
-                    <div class="nav-card-premium" style="--accent: #e11d48; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('sales-return'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">🔄</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;">مرتجع بيع</span>
+                    <div class="nav-card-premium" style="--accent: #e11d48;"
+                        onclick="switchSection('sales-return'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">🔄</div>
+                        <span class="label">مرتجع بيع</span>
                     </div>
 
                     <!-- 4. كارت: مشتريات -->
-                    <div class="nav-card-premium" style="--accent: #3b82f6; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('purchase'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">🚐</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;">المشتريات</span>
+                    <div class="nav-card-premium" style="--accent: #2563eb;"
+                        onclick="switchSection('purchase'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">🚐</div>
+                        <span class="label">المشتريات</span>
                     </div>
 
                     <!-- 5. كارت: استعلام الأصناف -->
-                    <div class="nav-card-premium" style="--accent: #06b6d4; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('product-inquiry'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">🔍</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;">استعلام الأصناف</span>
+                    <div class="nav-card-premium" style="--accent: #0891b2;"
+                        onclick="switchSection('product-inquiry'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">🔍</div>
+                        <span class="label">استعلام الأصناف</span>
                     </div>
 
                     <!-- 6. كارت: المخازن والبضاعة -->
-                    <div class="nav-card-premium" style="--accent: #10b981; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('inventory'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">📦</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;"
-                            data-i18n="nav_inventory">البضاعة</span>
+                    <div class="nav-card-premium" style="--accent: #059669;"
+                        onclick="switchSection('inventory'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">📦</div>
+                        <span class="label" data-i18n="nav_inventory">البضاعة</span>
                     </div>
 
                     <!-- 7. كارت: سند قبض -->
-                    <div class="nav-card-premium" style="--accent: #f59e0b; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('receipt'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">💰</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;">سند قبض</span>
+                    <div class="nav-card-premium" style="--accent: #d97706;"
+                        onclick="switchSection('receipt'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">💰</div>
+                        <span class="label">سند قبض</span>
                     </div>
 
                     <!-- 8. كارت: سند صرف -->
-                    <div class="nav-card-premium" style="--accent: #ef4444; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('disbursement'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">💸</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;">سند صرف</span>
+                    <div class="nav-card-premium" style="--accent: #dc2626;"
+                        onclick="switchSection('disbursement'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">💸</div>
+                        <span class="label">سند صرف</span>
                     </div>
 
                     <!-- 9. كارت: الحسابات -->
-                    <div class="nav-card-premium" style="--accent: #64748b; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('accounts'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">📂</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;"
-                            data-i18n="nav_accounts">الحسابات</span>
+                    <div class="nav-card-premium" style="--accent: #475569;"
+                        onclick="switchSection('accounts'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">📂</div>
+                        <span class="label" data-i18n="nav_accounts">الحسابات</span>
                     </div>
 
                     <!-- 10. كارت: الحركة -->
-                    <div class="nav-card-premium" style="--accent: #d97706; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('history'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">📜</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;">سجل الحركة</span>
+                    <div class="nav-card-premium" style="--accent: #b45309;"
+                        onclick="switchSection('history'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">📜</div>
+                        <span class="label">سجل الحركة</span>
                     </div>
 
                     <!-- 11. كارت: التقارير -->
-                    <div class="nav-card-premium" style="--accent: #8b5cf6; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('daily-report'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">🗓️</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;"
-                            data-i18n="sidebar_reports">التقرير اليومي</span>
+                    <div class="nav-card-premium" style="--accent: #7c3aed;"
+                        onclick="switchSection('daily-report'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">🗓️</div>
+                        <span class="label" data-i18n="sidebar_reports">التقرير اليومي</span>
                     </div>
 
                     <!-- 12. كارت: طباعة الباركود -->
-                    <div class="nav-card-premium" style="--accent: #a855f7; padding: 10px 8px; border-radius: 12px;"
-                        onclick="switchSection('barcode-print'); document.getElementById('quickNavModal').classList.add('hidden');">
-                        <div class="icon-box" style="font-size: 1.6rem; margin-bottom: 2px;">🏷️</div>
-                        <span class="label" style="font-size: 0.9rem; font-weight: 900;">طباعة الباركود</span>
+                    <div class="nav-card-premium" style="--accent: #9333ea;"
+                        onclick="switchSection('barcode-print'); const qm=document.getElementById('quickNavModal'); qm.classList.add('hidden'); qm.style.display='none';">
+                        <div class="icon-box">🏷️</div>
+                        <span class="label">طباعة الباركود</span>
                     </div>
 
                 </div>
             </div>
 
             <div class="account-footer"
-                style="background: #f1f5f9; padding: 10px 15px; text-align: center; border-top: 1px solid #e2e8f0;">
-                <button class="btn-modern-close" style="padding: 6px 20px; font-weight: 900; font-size: 0.85rem;"
-                    onclick="document.getElementById('quickNavModal').classList.add('hidden')">
+                style="background: #f1f5f9; padding: 12px 20px; text-align: center; border-top: 1px solid #e2e8f0;">
+                <button class="btn-modern-close" style="padding: 8px 28px; font-weight: 800; font-size: 0.9rem;"
+                    onclick="const qm=document.getElementById('quickNavModal');qm.classList.add('hidden');qm.style.display='none';">
                     إغلاق النافذة
                 </button>
             </div>
@@ -16436,41 +16431,58 @@
     <!-- استايلات مخصصة للنافذة (توضع هنا لضمان عملها فوراً) -->
     <style>
         .nav-card-premium {
-            background: white;
-            border-radius: 18px;
-            padding: 25px 15px;
+            background: #ffffff;
+            border-radius: 16px;
+            padding: 16px 12px;
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 12px;
+            justify-content: center;
+            gap: 10px;
             cursor: pointer;
-            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-            border: 1px solid #e2e8f0;
+            transition: all 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+            border: 1.5px solid #e2e8f0;
             border-top: 4px solid var(--accent);
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
             position: relative;
         }
 
+        .nav-card-premium.nav-card-featured {
+            background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 100%);
+            border-color: #bae6fd;
+            border-top: 4px solid var(--accent);
+        }
+
         .nav-card-premium:hover {
-            transform: translateY(-8px);
-            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+            transform: translateY(-4px);
+            box-shadow: 0 12px 24px -8px color-mix(in srgb, var(--accent) 28%, transparent);
             border-color: var(--accent);
         }
 
         .nav-card-premium .icon-box {
-            font-size: 2.5rem;
-            transition: 0.3s;
+            width: 50px;
+            height: 50px;
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.65rem;
+            background: color-mix(in srgb, var(--accent) 12%, #ffffff);
+            border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+            transition: transform 0.22s ease, background 0.22s ease;
         }
 
         .nav-card-premium:hover .icon-box {
-            transform: scale(1.2);
-            filter: drop-shadow(0 0 8px var(--accent));
+            transform: scale(1.08);
+            background: color-mix(in srgb, var(--accent) 18%, #ffffff);
         }
 
         .nav-card-premium .label {
-            font-weight: 900;
-            color: var(--accent);
-            font-size: 0.95rem;
+            font-weight: 800;
+            color: #1e293b;
+            font-size: 0.94rem;
+            text-align: center;
+            line-height: 1.3;
         }
 
         .btn-modern-close {
