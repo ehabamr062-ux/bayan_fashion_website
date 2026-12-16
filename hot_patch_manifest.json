@@ -1,11 +1,11 @@
 ﻿{
-    "version":  "5.2.25",
+    "version":  "5.2.26",
     "minNativeVersion":  "5.2.1",
-    "generatedAt":  "2026-12-16T16:08:13.697Z",
+    "generatedAt":  "2026-12-16T16:36:03.752Z",
     "fileCount":  61,
     "files":  {
-                  "index.html":  "83310af8f88431983d93e9c1ea6a30d2a957d28d26c48ef6aebb5c3eb07eea22",
-                  "version.json":  "262aaed3a63ad5880fe8c0b3abda3ea418ac8663f92052731d5796146fc4e0db",
+                  "index.html":  "e58f8545803c514371bf0270960b7fb37e74c2ab47e33bb5c650bc2fde766a28",
+                  "version.json":  "df7ff10668422292dc480d78bbde6fb3dc017c06989d809758b3842e9e322f07",
                   "js/acc_invoices.js":  "5be278c00cc2ec94dc1b72739f34335d55d22105884be90207285a5ace24c38e",
                   "js/acc_partners.js":  "7669df8c7f16431a5834ac1f51cfafb1e7f3a8a8cd3f389d77c4f41cceadf440",
                   "js/acc_reports.js":  "374b508592f6edbf91b3328f503c73fc2900f750c8d0e30af715838f7879466d",
@@ -18,7 +18,7 @@
                   "js/barcode_print.js":  "9b3e2b24d2fbc1f3c2f68e203d039c22abfe601e50dbcb3bfa9942130cb898e0",
                   "js/cloud_drive_backup.js":  "a304085786960c631a1dfb7e36cadee1e61fcddd0ba857ed93320976e422b9d5",
                   "js/cloud_telemetry.js":  "3eff12051f7666a25e4a09aacd61300e418adefb2d13daaf696d2ed9cd23c3d5",
-                  "js/core.js":  "0151d4ec7b43daf0d68d4cccc3ec22f7516ac7459a32c5725cd9aa67cd57824b",
+                  "js/core.js":  "e3b991ad3b49ca95851c14aa2da65a128df4a75440a475a70b3a9d50a9740e04",
                   "js/db_adapter.js":  "0bfed2328612dd1006d1f8f9cbb4119d974a605a89b4413134979b8d02eb3eff",
                   "js/engine_invoices.js":  "1b08011a25e1059b1b9d199582f82f1e2fd137c2f5b3a9ac68bc34441c97cb70",
                   "js/fraud_radar.js":  "97ce59cabf75e760ec36bdc5faa32796a6c946cb8f03218bec17041a8f0465bd",
@@ -31,7 +31,7 @@
                   "js/inv_variants.js":  "333c048cde1d5bc3f1e7915e0194bd0e5fd05b7b99ab2199359275a730d2c174",
                   "js/layaway_bookings.js":  "c0fac3edac46f1a9b5cd7430a7e33001665fd08300009e824212a3a9cdfee8c3",
                   "js/login_update_card.js":  "ca4b041597f8f2de5485043379acea914921ed966942e09a0be4b8e241d5b2b1",
-                  "js/online_orders.js":  "3538a17f195b04d971b3805e1655970a9109b3bbc8092920a900a39c28d0f3f0",
+                  "js/online_orders.js":  "7b55f951722cd0fee37056e78c8454982cfad0332bf8d4d896d2cfb28d0255a6",
                   "js/print.js":  "2e8e14df908c869a8430793426f00c21b3271ef29477bb14ca22188e158b6283",
                   "js/product_media_gallery.js":  "b188c6f71e7dcc860d4fc27562ce7cde81514b1b1656f573a3922e62fad511a4",
                   "js/receipt_disburse_fixes.js":  "21c121288c80b2c688eac77aed08b2f9466e81caf1ab850c1fd4278a7f4ee182",
@@ -64,6 +64,6 @@
                   "css/scrollbars.css":  "0e70826796b7738a3b2e4ed301a989c78488db927027b3c856638843473610eb",
                   "css/theme_base.css":  "d8719e00bef58b0b60d895dc0b44899c2e9e4a98449df4670a4667d23b0a81f0",
                   "css/treasury_audit.css":  "1e38f65820ea2e63bc068f9c870734d3a1d1c12b6a0152936837e733b99579f9",
-                  "css/ui_modals.css":  "4b96e1d0dc6ae5ffa18a516ae3c21a394642ba38741ed44ad00a8018479176a9"
+                  "css/ui_modals.css":  "5a5b69a8b57b44e25185e8afffc8764b3ab4f8e8b6b3db49e2034b2c6c14bfcc"
               }
 }
