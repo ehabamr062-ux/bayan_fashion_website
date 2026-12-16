@@ -477,8 +477,9 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
                 const hasDirectSQLite = !!(window.BayanSQLite && window.BayanSQLite.db);
 
                 if (hasDirectSQLite) {
-                    // ⚡ مسار SQLite المباشر فائق السرعة (كتابة واحدة فقط بدون تكرار — أسرع 5 إلى 8 أضعاف مع 100,000+ فاتورة)
+                    // ⚡ مسار SQLite المباشر فائق السرعة (كتابة واحدة فقط داخل Transaction ذري آمن)
                     if (subEl) subEl.innerHTML = `جاري تهيئة وتفريغ جداول محرك SQLite... ⚡`;
+                    const _runSqliteRestoreBody = async () => {
                     window.BayanSQLite.clear('products');
                     window.BayanSQLite.clear('transactions');
                     window.BayanSQLite.clear('accounts');
@@ -521,6 +522,12 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
                     if (cleanAuditLogs.length > 0) window.BayanSQLite.bulkPut('auditLogs', cleanAuditLogs);
                     if (cleanWarehouses.length > 0) window.BayanSQLite.bulkPut('warehouses', cleanWarehouses);
                     if (cleanWallpapers.length > 0) window.BayanSQLite.bulkPut('wallpapers', cleanWallpapers);
+                    };
+                    if (typeof window.BayanSQLite.runInTransaction === 'function') {
+                        await window.BayanSQLite.runInTransaction(_runSqliteRestoreBody);
+                    } else {
+                        await _runSqliteRestoreBody();
+                    }
 
                     if (subEl) subEl.innerHTML = `جاري تحديث إحصائيات الفهارس وتثبيت قاعدة البيانات على القرص... 🚀`;
                     try { window.BayanSQLite.db.run('ANALYZE;'); } catch (_) { }

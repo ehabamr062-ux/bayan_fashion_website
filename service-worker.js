@@ -3,9 +3,9 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.26';
-const STATIC_CACHE = 'bayan-static-v5.2.26';
-const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.26';
+const CACHE_NAME = 'bayan-pos-v5.2.27';
+const STATIC_CACHE = 'bayan-static-v5.2.27';
+const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.27';
 
 // كافة ملفات النظام الأساسية المتوفرة محلياً (بدون تكرار لتفادي خطأ Entry already exists على GitHub Pages)
 const STATIC_FILES = [
@@ -24,8 +24,8 @@ const STATIC_FILES = [
     './css/treasury_audit.css',
     './css/barcode_print.css',
     './mobile/index.html',
-    './mobile/css/mobile_fashion.css?v=5.2.26',
-    './mobile/js/mobile_fashion.js?v=5.2.26',
+    './mobile/css/mobile_fashion.css?v=5.2.27',
+    './mobile/js/mobile_fashion.js?v=5.2.27',
     './mobile/css/mobile_fashion.css',
     './mobile/js/mobile_fashion.js',
     './js/store.js',
