@@ -1075,37 +1075,53 @@
 
             sec.innerHTML = `
                 <div class="products-panel" style="width:100%; min-height:85vh; background:#f8fafc; border-radius:16px; border:1.5px solid #e2e8f0; padding:16px; display:flex; flex-direction:column; gap:14px;">
-                    <!-- الشريط العلوي ورابط المتجر وبطاقة هوية المحل Pro / عادي -->
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px; background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%); padding:14px 18px; border-radius:16px; border:1.5px solid #e2e8f0; box-shadow:0 8px 24px rgba(15,23,42,0.06);">
-                        <div style="display:flex; flex-direction:column; gap:8px; flex:1; min-width:320px;">
-                            <!-- الصف 1: العنوان والشارات -->
-                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-bottom:6px; border-bottom:1px dashed #e2e8f0;">
-                                <h2 style="margin:0; font-size:1.15rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px;">
-                                    <span style="width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#059669,#047857);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:1rem;box-shadow:0 3px 8px rgba(5,150,105,0.25);">🛒</span>
-                                    <span>طلبات المتجر الإلكتروني</span>
-                                </h2>
-                                <span style="background:linear-gradient(135deg,#f97316,#ea580c); color:white; padding:3px 10px; border-radius:999px; font-size:0.7rem; font-weight:900; box-shadow:0 2px 6px rgba(234,88,12,0.28);">✨ NEW</span>
-                                <span id="onlineOrdersStatusPill"></span>
-                                <span style="background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; padding:3px 10px; border-radius:8px; font-size:0.76rem; font-weight:900; font-family:monospace;">🏷️ ${shopId}</span>
-                                ${usageStats.isVip
-                    ? '<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#dcfce7,#bbf7d0); color:#166534; border:1px solid #86efac; padding:3px 11px; border-radius:999px; font-size:0.74rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif;" title="اضغط لعرض تفاصيل الباقات والأسعار">👑 باقة Pro مفعّلة</button>'
-                    : `<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#fef3c7,#fde68a); color:#92400e; border:1px solid #f59e0b; padding:3px 11px; border-radius:999px; font-size:0.74rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif; box-shadow:0 2px 6px rgba(245,158,11,0.2);" title="اضغط لعرض أسعار الباقات والتفعيل">${trialPillText} ▾</button>`}
-                            </div>
+                    <!-- الشريط العلوي الموحد والنظيف -->
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%); padding:14px 18px; border-radius:16px; border:1.5px solid #e2e8f0; box-shadow:0 8px 24px rgba(15,23,42,0.06);">
+                        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <h2 style="margin:0; font-size:1.15rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px;">
+                                <span style="width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#059669,#047857);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:1rem;box-shadow:0 3px 8px rgba(5,150,105,0.25);">🛒</span>
+                                <span>طلبات المتجر الإلكتروني</span>
+                            </h2>
+                            <span id="onlineOrdersStatusPill"></span>
+                            <input type="hidden" id="onlineStoreUrlInput" value="${storeUrl}">
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <button type="button" onclick="BayanOnlineOrders.openStoreSettingsModal()" style="background:linear-gradient(135deg,#1e293b,#0f172a); color:#ffffff; border:none; padding:9px 16px; border-radius:10px; font-weight:800; font-size:0.86rem; cursor:pointer; font-family:'Cairo',sans-serif; display:inline-flex; align-items:center; gap:7px; box-shadow:0 4px 12px rgba(15,23,42,0.18);">
+                                <span>⚙️</span> إعدادات قسم طلبات الأونلاين
+                            </button>
+                        </div>
+                    </div>
 
-                            <!-- الصف 2 الموحّد: كافة أدوات المتجر والمزامنة في صف واحد مضغوط لتوفير مساحة الشاشة -->
-                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                <input type="hidden" id="onlineStoreUrlInput" value="${storeUrl}">
-                                <button type="button" onclick="BayanOnlineOrders.copyStoreUrl()" title="نسخ رابط المتجر: ${storeUrl}" style="background:linear-gradient(135deg,#0284c7,#0369a1); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(2,132,199,0.22);">📋 نسخ الرابط</button>
-                                <button type="button" onclick="BayanOnlineOrders.openStorePreview()" style="background:linear-gradient(135deg,#0f172a,#1e293b); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(15,23,42,0.2);">🌐 فتح المتجر</button>
-                                <button type="button" onclick="BayanOnlineOrders.openAdminPanel()" style="background:linear-gradient(135deg,#7c3aed,#6d28d9); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(124,58,237,0.22);">⚙️ لوحة التحكم</button>
-                                <span style="width:1px; height:22px; background:#cbd5e1; margin:0 2px;"></span>
-                                <button type="button" onclick="BayanOnlineOrders.publishAllProductsToStore()" style="background:linear-gradient(135deg,#f97316,#ea580c); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(234,88,12,0.2);">🚀 نشر كل الأصناف</button>
-                                <button type="button" onclick="BayanOnlineOrders.syncAllPublishedProducts()" style="background:linear-gradient(135deg,#059669,#047857); color:white; border:none; padding:6px 12px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif; box-shadow:0 2px 6px rgba(5,150,105,0.2);">📤 مزامنة المنشور</button>
-                                <button type="button" onclick="BayanOnlineOrders.startListening()" style="background:#ffffff; color:#334155; border:1.5px solid #cbd5e1; padding:5px 11px; border-radius:9px; font-weight:800; font-size:0.78rem; cursor:pointer; font-family:'Cairo',sans-serif;">🔄 تحديث</button>
-                                <button type="button" onclick="BayanOnlineOrders.clearCloudStoreData()" style="margin-right:auto; background:#fef2f2; color:#dc2626; border:1.5px solid #fecaca; padding:5px 11px; border-radius:9px; font-weight:800; font-size:0.77rem; cursor:pointer; font-family:'Cairo',sans-serif;" title="حذف البيانات المرفوعة على المتجر الإلكتروني السحابي فقط بدون لمس بيانات بَيَان المحلية">🗑️ تفريغ السحابة</button>
+                    <!-- نافذة إعدادات قسم طلبات الأونلاين -->
+                    <div id="ooStoreSettingsModal" class="hidden" onclick="if(event.target===this) this.classList.add('hidden')" style="position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:99999; display:flex; align-items:center; justify-content:center; padding:16px; direction:rtl;">
+                        <div style="background:#ffffff; width:100%; max-width:680px; border-radius:18px; border:1.5px solid #cbd5e1; box-shadow:0 24px 50px rgba(15,23,42,0.25); overflow:hidden;">
+                            <div style="background:linear-gradient(135deg,#065f46 0%,#059669 100%); color:#fff; padding:14px 20px; display:flex; align-items:center; justify-content:space-between;">
+                                <h3 style="margin:0; font-size:1.05rem; font-weight:900; display:flex; align-items:center; gap:8px;">⚙️ إعدادات قسم طلبات الأونلاين</h3>
+                                <button type="button" onclick="document.getElementById('ooStoreSettingsModal').classList.add('hidden')" style="background:rgba(255,255,255,0.18); color:#fff; border:none; width:32px; height:32px; border-radius:8px; font-weight:900; cursor:pointer;">✕</button>
+                            </div>
+                            <div style="padding:18px; display:flex; flex-direction:column; gap:14px;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding-bottom:12px; border-bottom:1px dashed #e2e8f0;">
+                                    ${profileCardHtml}
+                                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                        <span style="background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; padding:4px 10px; border-radius:8px; font-size:0.78rem; font-weight:900; font-family:monospace;">🏷️ ${shopId}</span>
+                                        ${usageStats.isVip
+                                            ? '<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#dcfce7,#bbf7d0); color:#166534; border:1px solid #86efac; padding:4px 12px; border-radius:999px; font-size:0.76rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif;">👑 باقة Pro مفعّلة</button>'
+                                            : `<button type="button" onclick="BayanOnlineOrders.openPlansPricingModal()" style="background:linear-gradient(135deg,#fef3c7,#fde68a); color:#92400e; border:1px solid #f59e0b; padding:4px 12px; border-radius:999px; font-size:0.76rem; font-weight:900; cursor:pointer; font-family:Cairo,sans-serif;">${trialPillText} ▾</button>`}
+                                    </div>
+                                </div>
+                                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(155px, 1fr)); gap:10px;">
+                                    <button type="button" onclick="BayanOnlineOrders.copyStoreUrl()" style="background:linear-gradient(135deg,#0284c7,#0369a1); color:white; border:none; padding:10px 12px; border-radius:10px; font-weight:800; font-size:0.84rem; cursor:pointer; font-family:'Cairo',sans-serif;">📋 نسخ الرابط</button>
+                                    <button type="button" onclick="BayanOnlineOrders.openStorePreview()" style="background:linear-gradient(135deg,#0f172a,#1e293b); color:white; border:none; padding:10px 12px; border-radius:10px; font-weight:800; font-size:0.84rem; cursor:pointer; font-family:'Cairo',sans-serif;">🌐 فتح المتجر</button>
+                                    <button type="button" onclick="BayanOnlineOrders.openAdminPanel()" style="background:linear-gradient(135deg,#7c3aed,#6d28d9); color:white; border:none; padding:10px 12px; border-radius:10px; font-weight:800; font-size:0.84rem; cursor:pointer; font-family:'Cairo',sans-serif;">⚙️ لوحة التحكم</button>
+                                    <button type="button" onclick="BayanOnlineOrders.publishAllProductsToStore()" style="background:linear-gradient(135deg,#f97316,#ea580c); color:white; border:none; padding:10px 12px; border-radius:10px; font-weight:800; font-size:0.84rem; cursor:pointer; font-family:'Cairo',sans-serif;">🚀 نشر كل الأصناف</button>
+                                    <button type="button" onclick="BayanOnlineOrders.syncAllPublishedProducts()" style="background:linear-gradient(135deg,#059669,#047857); color:white; border:none; padding:10px 12px; border-radius:10px; font-weight:800; font-size:0.84rem; cursor:pointer; font-family:'Cairo',sans-serif;">📤 مزامنة المنشور</button>
+                                    <button type="button" onclick="BayanOnlineOrders.startListening()" style="background:#f8fafc; color:#334155; border:1.5px solid #cbd5e1; padding:10px 12px; border-radius:10px; font-weight:800; font-size:0.84rem; cursor:pointer; font-family:'Cairo',sans-serif;">🔄 تحديث</button>
+                                </div>
+                                <div style="display:flex; justify-content:flex-end; padding-top:8px; border-top:1px solid #f1f5f9;">
+                                    <button type="button" onclick="BayanOnlineOrders.clearCloudStoreData()" style="background:#fef2f2; color:#dc2626; border:1.5px solid #fecaca; padding:8px 14px; border-radius:10px; font-weight:800; font-size:0.82rem; cursor:pointer; font-family:'Cairo',sans-serif;">🗑️ تفريغ السحابة</button>
+                                </div>
                             </div>
                         </div>
-                        ${profileCardHtml}
                     </div>
 
                     <!-- كروت الملخص -->
@@ -1139,6 +1155,22 @@
                             <option value="confirmed">✅ تم التحويل لفاتورة</option>
                             <option value="cancelled">❌ ملغي</option>
                         </select>
+                        <select id="ooPeriodFilter" onchange="BayanOnlineOrders.setPeriodFilter(this.value)" style="padding:9px 14px; border-radius:10px; border:1.5px solid #cbd5e1; font-family:'Cairo',sans-serif; font-weight:800; background:#f8fafc;">
+                            <option value="all">📅 كل الفترات</option>
+                            <option value="today">اليوم</option>
+                            <option value="yesterday">الأمس</option>
+                            <option value="thisweek">الأسبوع الحالي</option>
+                            <option value="lastweek">الأسبوع السابق</option>
+                            <option value="thismonth">الشهر الحالي</option>
+                            <option value="lastmonth">الشهر السابق</option>
+                            <option value="thisyear">العام الحالي</option>
+                            <option value="custom">فترة مخصصة...</option>
+                        </select>
+                        <div id="ooCustomDateWrap" class="hidden" style="display:flex; align-items:center; gap:6px;">
+                            <input type="date" id="ooStartDate" onchange="BayanOnlineOrders.setCustomDates()" style="padding:7px 10px; border-radius:9px; border:1.5px solid #cbd5e1; font-weight:700;">
+                            <span>⬅️</span>
+                            <input type="date" id="ooEndDate" onchange="BayanOnlineOrders.setCustomDates()" style="padding:7px 10px; border-radius:9px; border:1.5px solid #cbd5e1; font-weight:700;">
+                        </div>
                         <button type="button" onclick="BayanOnlineOrders.selectCancelledOrders()" style="background:#fff1f2; color:#be123c; border:1.5px solid #fecdd3; padding:8px 12px; border-radius:10px; font-weight:800; font-size:0.82rem; cursor:pointer; font-family:'Cairo',sans-serif;">🔴 تحديد الملغي</button>
                         <button type="button" id="ooBulkDeleteBtn" onclick="BayanOnlineOrders.deleteSelectedOrders()" style="display:none; background:#dc2626; color:#ffffff; border:none; padding:8px 14px; border-radius:10px; font-weight:900; font-size:0.82rem; cursor:pointer; font-family:'Cairo',sans-serif;">🗑️ حذف المحدد (0)</button>
                     </div>
@@ -1179,6 +1211,52 @@
             this.renderTable();
         },
 
+        openStoreSettingsModal() {
+            const m = document.getElementById('ooStoreSettingsModal');
+            if (m) m.classList.remove('hidden');
+        },
+
+        setPeriodFilter(period) {
+            this.currentPeriodFilter = period || 'all';
+            const wrap = document.getElementById('ooCustomDateWrap');
+            if (wrap) {
+                if (this.currentPeriodFilter === 'custom') wrap.classList.remove('hidden');
+                else wrap.classList.add('hidden');
+            }
+            this.renderTable();
+        },
+
+        setCustomDates() {
+            this.customStartDate = document.getElementById('ooStartDate')?.value || '';
+            this.customEndDate = document.getElementById('ooEndDate')?.value || '';
+            this.renderTable();
+        },
+
+        _getActiveDateRange() {
+            const p = this.currentPeriodFilter || 'all';
+            if (p === 'all') return null;
+            const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            const today = new Date();
+            if (p === 'today') { const s = fmt(today); return { start: s, end: s }; }
+            if (p === 'yesterday') { const y = new Date(today); y.setDate(y.getDate() - 1); const s = fmt(y); return { start: s, end: s }; }
+            if (p === 'thisweek') {
+                const f = new Date(today); const day = f.getDay();
+                f.setDate(f.getDate() - (day === 6 ? 0 : day + 1));
+                return { start: fmt(f), end: fmt(today) };
+            }
+            if (p === 'lastweek') {
+                const f = new Date(today); const day = f.getDay();
+                f.setDate(f.getDate() - (day === 6 ? 0 : day + 1) - 7);
+                const l = new Date(f); l.setDate(f.getDate() + 6);
+                return { start: fmt(f), end: fmt(l) };
+            }
+            if (p === 'thismonth') return { start: fmt(new Date(today.getFullYear(), today.getMonth(), 1)), end: fmt(today) };
+            if (p === 'lastmonth') return { start: fmt(new Date(today.getFullYear(), today.getMonth() - 1, 1)), end: fmt(new Date(today.getFullYear(), today.getMonth(), 0)) };
+            if (p === 'thisyear') return { start: `${today.getFullYear()}-01-01`, end: fmt(today) };
+            if (p === 'custom') return { start: this.customStartDate || null, end: this.customEndDate || null };
+            return null;
+        },
+
         copyStoreUrl() {
             const url = this.getStoreUrl();
             if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1215,8 +1293,13 @@
             setTxt('ooStatConfirmed', String(cConf));
             setTxt('ooStatTotal', `${totalVal.toFixed(2)} ج.م`);
 
-            // فلترة الطلبات
+            // فلترة الطلبات (مع فهرسة سريعة بالتاريخ)
+            const pRange = this._getActiveDateRange ? this._getActiveDateRange() : null;
             const filtered = this.orders.filter(o => {
+                if (pRange) {
+                    const dIso = o._dateISO || (o._dateISO = (o.date ? new Date(o.date).toISOString().slice(0, 10) : ''));
+                    if (!dIso || (pRange.start && dIso < pRange.start) || (pRange.end && dIso > pRange.end)) return false;
+                }
                 const st = o.status || 'new';
                 if (this.currentStatusFilter !== 'all') {
                     if (this.currentStatusFilter === 'new' && st !== 'new' && st !== 'pending') return false;

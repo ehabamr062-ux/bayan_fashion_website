@@ -3717,10 +3717,14 @@ body.dark-mode .usr-modal-window {
 
 .usr-header-sub {
     font-size: 0.78rem;
-    color: #94a3b8;
+    color: rgba(255, 255, 255, 0.92) !important;
     font-weight: 700;
     margin-top: 2px;
     display: block;
+}
+
+.usr-header-title span {
+    color: #fef08a !important;
 }
 
 .usr-btn-close {
