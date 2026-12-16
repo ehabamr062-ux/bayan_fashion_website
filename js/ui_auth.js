@@ -2201,3 +2201,124 @@ if (typeof window.hasPermission !== 'function' && typeof hasPermission === 'func
 }
 
 
+
+// =========================================================================
+// ⚙️ تخصيص أعمدة جدول طاقم العمل والصلاحيات (إظهار / إخفاء الأعمدة)
+// =========================================================================
+(function initUsersTableColumnCustomizer() {
+    const STORAGE_KEY = 'bayan_users_cols_v1';
+    const COLUMNS = [
+        { idx: 0, label: '👤 اسم الموظف' },
+        { idx: 1, label: '🔑 رمز PIN' },
+        { idx: 2, label: '💳 كارت NFC' },
+        { idx: 3, label: '🏷️ الدور والوظيفة' },
+        { idx: 4, label: '🏢 الفرع المصرح به' },
+        { idx: 5, label: '🔒 خصوصية الفواتير' },
+        { idx: 6, label: '🟢 الحالة' },
+        { idx: 7, label: '⚡ إجراءات التحكم' }
+    ];
+
+    function loadPrefs() {
+        try {
+            const raw = (typeof getStore === 'function') ? getStore(STORAGE_KEY) : localStorage.getItem(STORAGE_KEY);
+            return raw ? JSON.parse(raw) : {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    function savePrefs(prefs) {
+        try {
+            const str = JSON.stringify(prefs);
+            if (typeof setStore === 'function') setStore(STORAGE_KEY, str);
+            else localStorage.setItem(STORAGE_KEY, str);
+        } catch (_) {}
+    }
+
+    function applyUsersColumnVisibility() {
+        const table = document.querySelector('#set-tab-users .users-table');
+        if (!table) return;
+        const prefs = loadPrefs();
+        const rows = table.querySelectorAll('tr');
+        rows.forEach((row) => {
+            const cells = row.children;
+            for (let i = 0; i < COLUMNS.length; i++) {
+                if (cells[i]) {
+                    cells[i].style.display = (prefs[i] === false) ? 'none' : '';
+                }
+            }
+        });
+    }
+
+    function injectCustomizerUI() {
+        const tab = document.getElementById('set-tab-users');
+        if (!tab || document.getElementById('usersColCustomizerBtn')) return;
+        const headerActions = tab.querySelector('.settings-card-header > div:last-child');
+        if (!headerActions) return;
+
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'position: relative; display: inline-flex; align-items: center;';
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'usersColCustomizerBtn';
+        btn.innerHTML = '⚙️ تخصيص الأعمدة';
+        btn.style.cssText = 'background: #f8fafc; color: #334155; border: 1.5px solid #cbd5e1; padding: 8px 14px; border-radius: 10px; font-weight: 800; font-size: 0.85rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: 0.2s;';
+
+        const menu = document.createElement('div');
+        menu.id = 'usersColCustomizerMenu';
+        menu.className = 'hidden';
+        menu.style.cssText = 'position: absolute; top: calc(100% + 8px); left: 0; min-width: 230px; background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 12px; box-shadow: 0 12px 28px rgba(15,23,42,0.14); padding: 10px; z-index: 9999; direction: rtl; text-align: right;';
+
+        const prefs = loadPrefs();
+        COLUMNS.forEach((col) => {
+            const label = document.createElement('label');
+            label.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 0.84rem; font-weight: 700; color: #1e293b; transition: background 0.15s;';
+            label.onmouseover = () => { label.style.background = '#f1f5f9'; };
+            label.onmouseout = () => { label.style.background = 'transparent'; };
+
+            const span = document.createElement('span');
+            span.textContent = col.label;
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = (prefs[col.idx] !== false);
+            cb.style.cssText = 'width: 16px; height: 16px; accent-color: #4f46e5; cursor: pointer;';
+            cb.onchange = () => {
+                const cur = loadPrefs();
+                cur[col.idx] = cb.checked;
+                savePrefs(cur);
+                applyUsersColumnVisibility();
+            };
+
+            label.appendChild(span);
+            label.appendChild(cb);
+            menu.appendChild(label);
+        });
+
+        btn.onclick = (e) => {
+            e.stopPropagation();
+            menu.classList.toggle('hidden');
+        };
+        document.addEventListener('click', (e) => {
+            if (!wrap.contains(e.target)) menu.classList.add('hidden');
+        });
+
+        wrap.appendChild(btn);
+        wrap.appendChild(menu);
+        headerActions.insertBefore(wrap, headerActions.firstChild);
+
+        const tbody = document.getElementById('usersTableBody');
+        if (tbody && typeof MutationObserver !== 'undefined') {
+            new MutationObserver(() => applyUsersColumnVisibility()).observe(tbody, { childList: true });
+        }
+        applyUsersColumnVisibility();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', injectCustomizerUI);
+    } else {
+        injectCustomizerUI();
+    }
+    window.applyUsersColumnVisibility = applyUsersColumnVisibility;
+})();
