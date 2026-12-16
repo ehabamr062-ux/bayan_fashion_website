@@ -3674,10 +3674,10 @@ body.dark-mode .usr-modal-window {
 
 /* Title bar / Header */
 .usr-modal-header {
-    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%) !important;
+    background: linear-gradient(135deg, #065f46 0%, #059669 60%, #10b981 100%) !important;
     color: #ffffff !important;
     padding: 16px 24px !important;
-    border-bottom: 2px solid #3b82f6 !important;
+    border-bottom: 2px solid #047857 !important;
     display: flex !important;
     align-items: center !important;
     justify-content: space-between !important;
