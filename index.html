@@ -190,7 +190,7 @@
     <script src="js/ui_auth.js?v=5.2.9" defer></script>
     <script src="js/ui_calculator.js?v=5.2.1" defer></script>
     <script src="js/inv_core.js?v=5.2.1" defer></script>
-    <script src="js/inv_products.js?v=5.2.21" defer></script>
+    <script src="js/inv_products.js?v=5.2.22" defer></script>
     <script src="js/inv_variants.js?v=5.2.1" defer></script>
     <script src="js/inv_adjustments.js?v=5.2.1" defer></script>
     <script src="js/trash.js?v=5.2.1" defer></script>
@@ -6697,16 +6697,16 @@
 
                 /* الكروت الأساسية المفعلة */
                 .sec-toggle-card.primary:has(.dash-sec-toggle:checked) {
-                    background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%) !important;
-                    border-color: #10b981 !important;
-                    box-shadow: 0 4px 12px rgba(16, 185, 129, 0.12) !important;
+                    background: linear-gradient(135deg, #eef2ff 0%, #ffffff 100%) !important;
+                    border-color: #6366f1 !important;
+                    box-shadow: 0 4px 12px rgba(99, 102, 241, 0.14) !important;
                 }
 
                 /* الكروت الإضافية المفعلة */
                 .sec-toggle-card.extra:has(.dash-sec-toggle:checked) {
-                    background: linear-gradient(135deg, #fff7ed 0%, #ffffff 100%) !important;
-                    border-color: #f97316 !important;
-                    box-shadow: 0 4px 12px rgba(249, 115, 22, 0.12) !important;
+                    background: linear-gradient(135deg, #f0fdfa 0%, #ffffff 100%) !important;
+                    border-color: #14b8a6 !important;
+                    box-shadow: 0 4px 12px rgba(20, 184, 166, 0.14) !important;
                 }
 
                 /* الكروت غير المفعلة */
@@ -6749,13 +6749,13 @@
                 }
 
                 .sec-toggle-card.primary .sec-toggle-icon {
-                    background: #ecfdf5 !important;
-                    border: 1px solid #d1fae5 !important;
+                    background: #e0e7ff !important;
+                    border: 1px solid #c7d2fe !important;
                 }
 
                 .sec-toggle-card.extra .sec-toggle-icon {
-                    background: #fff7ed !important;
-                    border: 1px solid #ffedd5 !important;
+                    background: #ccfbf1 !important;
+                    border: 1px solid #99f6e4 !important;
                 }
 
                 .sec-toggle-card:hover .sec-toggle-icon {
@@ -6803,11 +6803,11 @@
                 }
 
                 .sec-toggle-card.primary .dash-sec-toggle:checked {
-                    background: #059669 !important;
+                    background: #4f46e5 !important;
                 }
 
                 .sec-toggle-card.extra .dash-sec-toggle:checked {
-                    background: #ea580c !important;
+                    background: #0d9488 !important;
                 }
 
                 .dash-sec-toggle:checked::after {
@@ -9845,7 +9845,7 @@
                                     <div>
                                         <span id="aboutAppVersionBadge" class="dynamic-app-version-badge"
                                             style="display: inline-block; background: #059669; color: #ffffff; padding: 6px 16px; border-radius: 10px; font-weight: 900; font-size: 0.95rem; border: 2px solid #047857;">
-                                            الإصدار الرسمي V5.2.21 ⚡
+                                            الإصدار الرسمي V5.2.22 ⚡
                                         </span>
                                     </div>
                                 </div>
@@ -9976,7 +9976,7 @@
                                         🔄 المزامنة والفحص المباشر:
                                     </div>
                                     <button class="settings-save-btn"
-                                        onclick="if(typeof checkUpdates==='function'){checkUpdates(true);}else if(typeof checkGitHubReleases==='function'){checkGitHubReleases(true);}else{if(typeof showToast==='function')showToast('✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.21)','success');else if(typeof showCustomAlert==='function')showCustomAlert({ title:'فحص التحديثات', message:'✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.21)' });else alert('✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.21)');}"
+                                        onclick="if(typeof checkUpdates==='function'){checkUpdates(true);}else if(typeof checkGitHubReleases==='function'){checkGitHubReleases(true);}else{if(typeof showToast==='function')showToast('✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.22)','success');else if(typeof showCustomAlert==='function')showCustomAlert({ title:'فحص التحديثات', message:'✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.22)' });else alert('✅ نظام بيان POS يعمل بأحدث إصدار مستقر (V5.2.22)');}"
                                         style="height: 36px; font-size: 0.82rem; width: 100%; justify-content: center;">
                                         <span>🔍</span> فحص التحديثات الآن
                                     </button>
@@ -9997,12 +9997,12 @@
                                             <span>إدارة وتجميد التحديثات التلقائية</span>
                                             <span id="updatePolicyBadge"
                                                 style="font-size: 0.74rem; padding: 3px 10px; border-radius: 8px; font-weight: 900; background: #ecfdf5; color: #059669; border: 1.5px solid #a7f3d0; transition: all 0.3s ease;">تلقائي
-                                                نشط ⚡ (V5.2.21)</span>
+                                                نشط ⚡ (V5.2.22)</span>
                                         </div>
                                         <div
                                             style="font-size: 0.82rem; color: #64748b; font-weight: 700; margin-top: 4px;">
                                             يمكنك إيقاف البحث التلقائي عن التحديثات وتثبيت نسختك الحالية (<span
-                                                style="color: #2563eb; font-weight: 900; font-family: monospace;">V5.2.21</span>)
+                                                style="color: #2563eb; font-weight: 900; font-family: monospace;">V5.2.22</span>)
                                             لمنع أي إشعارات أو ترقيات مستقبلاً.
                                         </div>
                                     </div>
@@ -10023,7 +10023,7 @@
                                     <span id="toggleAutoUpdatesText"
                                         onclick="document.getElementById('toggleAutoUpdatesSwitch').click()"
                                         style="font-weight: 900; font-size: 0.9rem; color: #059669; min-width: 145px; cursor: pointer; user-select: none; transition: color 0.3s ease;">التحديثات
-                                        مفعلة (V5.2.21)</span>
+                                        مفعلة (V5.2.22)</span>
                                 </div>
                             </div>
 
@@ -10035,7 +10035,7 @@
                                     </h3>
                                     <span
                                         style="font-size: 0.75rem; background: #ecfdf5; color: #047857; padding: 3px 10px; border-radius: 8px; font-weight: 800; border: 1px solid #a7f3d0;">
-                                        V5.2.21 ⚡ أحدث إصدار
+                                        V5.2.22 ⚡ أحدث إصدار
                                     </span>
                                 </div>
 
@@ -13748,7 +13748,7 @@
                         <span style="color: #ffffff; font-size: 1.15rem; font-weight: 900;">مركز طباعة الباركود وملصقات
                             الملابس</span>
                         <span class="dynamic-app-version-badge"
-                            style="font-size: 0.72rem; background: #0284c7; color: #ffffff; padding: 2px 8px; border-radius: 6px; font-weight: 800; letter-spacing: 0.5px;">V5.2.21
+                            style="font-size: 0.72rem; background: #0284c7; color: #ffffff; padding: 2px 8px; border-radius: 6px; font-weight: 800; letter-spacing: 0.5px;">V5.2.22
                             ⚡</span>
                     </h2>
                     <p style="margin: 2px 0 0 0; color: #94a3b8; font-size: 0.74rem; font-weight: 600;">طباعة ليزرية
