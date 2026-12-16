@@ -2268,22 +2268,31 @@ if (typeof window.hasPermission !== 'function' && typeof hasPermission === 'func
         const menu = document.createElement('div');
         menu.id = 'usersColCustomizerMenu';
         menu.className = 'hidden';
-        menu.style.cssText = 'position: absolute; top: calc(100% + 8px); left: 0; min-width: 230px; background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 12px; box-shadow: 0 12px 28px rgba(15,23,42,0.14); padding: 10px; z-index: 9999; direction: rtl; text-align: right;';
+        menu.style.cssText = 'position: absolute !important; top: calc(100% + 8px) !important; right: 0 !important; left: auto !important; width: 390px !important; max-width: 92vw !important; background: #ffffff !important; border: 1.5px solid #cbd5e1 !important; border-radius: 14px !important; box-shadow: 0 16px 36px rgba(15,23,42,0.16) !important; padding: 14px !important; z-index: 99999 !important; direction: rtl !important; text-align: right !important; box-sizing: border-box !important;';
+
+        const menuHeader = document.createElement('div');
+        menuHeader.style.cssText = 'display: flex !important; align-items: center !important; justify-content: space-between !important; padding-bottom: 10px !important; margin-bottom: 10px !important; border-bottom: 1px solid #f1f5f9 !important; font-size: 0.88rem !important; font-weight: 800 !important; color: #1e293b !important;';
+        menuHeader.innerHTML = '<span>⚙️ إظهار وإخفاء أعمدة الجدول</span>';
+        menu.appendChild(menuHeader);
+
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px !important; width: 100% !important;';
 
         const prefs = loadPrefs();
         COLUMNS.forEach((col) => {
             const label = document.createElement('label');
-            label.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 0.84rem; font-weight: 700; color: #1e293b; transition: background 0.15s;';
-            label.onmouseover = () => { label.style.background = '#f1f5f9'; };
-            label.onmouseout = () => { label.style.background = 'transparent'; };
+            label.style.cssText = 'display: flex !important; align-items: center !important; justify-content: space-between !important; width: 100% !important; box-sizing: border-box !important; padding: 8px 10px !important; background: #f8fafc !important; border: 1px solid #e2e8f0 !important; border-radius: 9px !important; cursor: pointer !important; font-size: 0.8rem !important; font-weight: 700 !important; color: #1e293b !important; margin: 0 !important; gap: 6px !important; transition: 0.15s !important;';
+            label.onmouseover = () => { label.style.background = '#eef2ff'; label.style.borderColor = '#c7d2fe'; };
+            label.onmouseout = () => { label.style.background = '#f8fafc'; label.style.borderColor = '#e2e8f0'; };
 
             const span = document.createElement('span');
             span.textContent = col.label;
+            span.style.cssText = 'white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;';
 
             const cb = document.createElement('input');
             cb.type = 'checkbox';
             cb.checked = (prefs[col.idx] !== false);
-            cb.style.cssText = 'width: 16px; height: 16px; accent-color: #4f46e5; cursor: pointer;';
+            cb.style.cssText = 'width: 16px !important; height: 16px !important; min-width: 16px !important; accent-color: #4f46e5 !important; cursor: pointer !important; margin: 0 !important;';
             cb.onchange = () => {
                 const cur = loadPrefs();
                 cur[col.idx] = cb.checked;
@@ -2293,8 +2302,9 @@ if (typeof window.hasPermission !== 'function' && typeof hasPermission === 'func
 
             label.appendChild(span);
             label.appendChild(cb);
-            menu.appendChild(label);
+            grid.appendChild(label);
         });
+        menu.appendChild(grid);
 
         btn.onclick = (e) => {
             e.stopPropagation();
