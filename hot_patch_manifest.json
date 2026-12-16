@@ -1,11 +1,11 @@
 ﻿{
-    "version":  "5.2.24",
+    "version":  "5.2.25",
     "minNativeVersion":  "5.2.1",
-    "generatedAt":  "2026-12-16T15:52:57.502Z",
+    "generatedAt":  "2026-12-16T16:08:13.697Z",
     "fileCount":  61,
     "files":  {
-                  "index.html":  "596ce5332ed9a93855e40fe911fa6a37f6c77b02f63cc4da904f8be430fcaa34",
-                  "version.json":  "50b2d83ee04399602582a52c3fd405857eb374f2fa41495ef8bf2aa879fa4ec6",
+                  "index.html":  "83310af8f88431983d93e9c1ea6a30d2a957d28d26c48ef6aebb5c3eb07eea22",
+                  "version.json":  "262aaed3a63ad5880fe8c0b3abda3ea418ac8663f92052731d5796146fc4e0db",
                   "js/acc_invoices.js":  "5be278c00cc2ec94dc1b72739f34335d55d22105884be90207285a5ace24c38e",
                   "js/acc_partners.js":  "7669df8c7f16431a5834ac1f51cfafb1e7f3a8a8cd3f389d77c4f41cceadf440",
                   "js/acc_reports.js":  "374b508592f6edbf91b3328f503c73fc2900f750c8d0e30af715838f7879466d",
@@ -18,7 +18,7 @@
                   "js/barcode_print.js":  "9b3e2b24d2fbc1f3c2f68e203d039c22abfe601e50dbcb3bfa9942130cb898e0",
                   "js/cloud_drive_backup.js":  "a304085786960c631a1dfb7e36cadee1e61fcddd0ba857ed93320976e422b9d5",
                   "js/cloud_telemetry.js":  "3eff12051f7666a25e4a09aacd61300e418adefb2d13daaf696d2ed9cd23c3d5",
-                  "js/core.js":  "ff25607bee854932c5c02755178ce39f4b5a80c3cf15f3c22c74f604c3e0997e",
+                  "js/core.js":  "0151d4ec7b43daf0d68d4cccc3ec22f7516ac7459a32c5725cd9aa67cd57824b",
                   "js/db_adapter.js":  "0bfed2328612dd1006d1f8f9cbb4119d974a605a89b4413134979b8d02eb3eff",
                   "js/engine_invoices.js":  "1b08011a25e1059b1b9d199582f82f1e2fd137c2f5b3a9ac68bc34441c97cb70",
                   "js/fraud_radar.js":  "97ce59cabf75e760ec36bdc5faa32796a6c946cb8f03218bec17041a8f0465bd",
@@ -64,6 +64,6 @@
                   "css/scrollbars.css":  "0e70826796b7738a3b2e4ed301a989c78488db927027b3c856638843473610eb",
                   "css/theme_base.css":  "d8719e00bef58b0b60d895dc0b44899c2e9e4a98449df4670a4667d23b0a81f0",
                   "css/treasury_audit.css":  "1e38f65820ea2e63bc068f9c870734d3a1d1c12b6a0152936837e733b99579f9",
-                  "css/ui_modals.css":  "f94b873185b4354893327c73a7f818eb418ece2c13485c0ef2f111f300968912"
+                  "css/ui_modals.css":  "4b96e1d0dc6ae5ffa18a516ae3c21a394642ba38741ed44ad00a8018479176a9"
               }
 }
