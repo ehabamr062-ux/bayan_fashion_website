@@ -1,11 +1,11 @@
 {
   "version": "5.2.27",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-16T17:00:10.084Z",
+  "generatedAt": "2026-12-17T23:52:14.671Z",
   "fileCount": 61,
   "files": {
-    "index.html": "fe057ffcc7dc8cb7f6c15b1276872d6784c682a82a7ec3505a10b690781d9a56",
-    "version.json": "f4cf3ace88525d9e43ebbbd5c168495105b4dd3cf9cc5432e2d5ee3db9669df1",
+    "index.html": "e29492d846fdde8f41a597acd32ddd8493c9983cb9244c9b1c1110eaee31f86f",
+    "version.json": "409f6f6c7ccbe35ce0f2f1101ab608487c11c0738aca08cb0c310b519f62d60d",
     "js/acc_invoices.js": "5be278c00cc2ec94dc1b72739f34335d55d22105884be90207285a5ace24c38e",
     "js/acc_partners.js": "7669df8c7f16431a5834ac1f51cfafb1e7f3a8a8cd3f389d77c4f41cceadf440",
     "js/acc_reports.js": "374b508592f6edbf91b3328f503c73fc2900f750c8d0e30af715838f7879466d",
@@ -64,6 +64,6 @@
     "css/scrollbars.css": "0e70826796b7738a3b2e4ed301a989c78488db927027b3c856638843473610eb",
     "css/theme_base.css": "d8719e00bef58b0b60d895dc0b44899c2e9e4a98449df4670a4667d23b0a81f0",
     "css/treasury_audit.css": "1e38f65820ea2e63bc068f9c870734d3a1d1c12b6a0152936837e733b99579f9",
-    "css/ui_modals.css": "5a5b69a8b57b44e25185e8afffc8764b3ab4f8e8b6b3db49e2034b2c6c14bfcc"
+    "css/ui_modals.css": "dcbda90237bae3dc715f8bf1e9d12b0126ccb7c0d7dc2badb33257b5840e8e4a"
   }
 }
