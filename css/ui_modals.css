@@ -2607,11 +2607,24 @@
             background: linear-gradient(135deg, #10b981, #059669) !important;
             height: 68px !important;
             font-size: 1.1rem !important;
+            line-height: 1.2 !important;
+            padding: 10px 12px !important;
             color: white !important;
             box-shadow: 0 10px 30px rgba(16, 185, 129, 0.25) !important;
             margin-bottom: 12px;
             justify-content: center !important;
             border: none !important;
+        }
+
+        /* إبقاء نص «إضافة حساب جديد» على سطر واحد داخل الزر */
+        .acc-btn-add .btn-icon {
+            flex: 0 0 24px !important;
+        }
+
+        .acc-btn-add span:not(.btn-icon) {
+            flex: 1 1 auto !important;
+            white-space: nowrap !important;
+            text-align: center !important;
         }
 
         .acc-btn-add:hover {
