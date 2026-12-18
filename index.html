@@ -4901,19 +4901,10 @@
             <div class="inv-main">
                 <!-- كارت شريط التحكم العلوي للبضاعة والجرد بتصميم تنفيذي فاخر -->
                 <div class="panel-header inventory-top-toolbar"
-                    style="background: #ffffff; padding: 10px 16px; border-radius: 14px; margin-bottom: 12px; border: 1.5px solid #e2e8f0; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                    style="background: #ffffff; padding: 8px 12px; border-radius: 14px; margin-bottom: 6px; border: 1.5px solid #e2e8f0; box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05); display: flex; align-items: center; justify-content: flex-start; gap: 8px; flex-wrap: nowrap; overflow-x: auto;">
 
                     <!-- 📦 باكدج 1: عنوان القسم + مربع البحث في البداية + أزرار العمليات المتصلة -->
-                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                        <!-- شارة عنوان القسم -->
-                        <div class="section-header-box"
-                            style="margin: 0; padding: 0 14px; height: 40px; background: linear-gradient(135deg, #0f172a, #1e293b); border: 1.5px solid #3b82f6; border-radius: 10px; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.15); display: flex; align-items: center; gap: 8px;">
-                            <span class="icon" style="font-size: 1.2rem;">📦</span>
-                            <span class="title"
-                                style="font-size: 0.95rem; font-weight: 900; color: #ffffff; white-space: nowrap;">البضاعة
-                                والمخزن</span>
-                        </div>
-
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;">
                         <!-- مربع البحث في المخزن (في الأول بعد العنوان) -->
                         <div style="position: relative; width: 220px;">
                             <span
@@ -4958,26 +4949,15 @@
                     </div>
 
                     <!-- 🔍 باكدج 2: الفلاتر السريعة + قائمة التصنيفات -->
-                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                        <div class="inv-filters"
-                            style="display: flex; gap: 3px; align-items: center; margin: 0; padding: 3px; background: #f1f5f9; border-radius: 10px; border: 1px solid #cbd5e1; height: 40px; box-sizing: border-box;">
-                            <button class="filter-btn active" onclick="filterInventory('all', this)"
-                                style="height: 32px; padding: 0 10px; font-size: 0.8rem; font-weight: 800; border-radius: 7px; cursor: pointer;">
-                                📦 الكل
-                            </button>
-                            <button class="filter-btn" onclick="filterInventory('active', this)"
-                                style="height: 32px; padding: 0 10px; font-size: 0.8rem; font-weight: 800; border-radius: 7px; cursor: pointer;">
-                                ✅ النشط
-                            </button>
-                            <button class="filter-btn warning" onclick="filterInventory('low', this)"
-                                style="height: 32px; padding: 0 10px; font-size: 0.8rem; font-weight: 800; border-radius: 7px; cursor: pointer;">
-                                ⚠️ النواقص
-                            </button>
-                            <button class="filter-btn danger" onclick="filterInventory('zero', this)"
-                                style="height: 32px; padding: 0 10px; font-size: 0.8rem; font-weight: 800; border-radius: 7px; cursor: pointer;">
-                                ⛔ المنتهي
-                            </button>
-                        </div>
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: nowrap;">
+                        <select id="invStatusFilter" class="inv-filters"
+                            style="min-width: 140px; padding: 0 10px; background: #ffffff; color: #0f172a; border: 1.5px solid #cbd5e1; border-radius: 10px; height: 40px; cursor: pointer; font-weight: 800; font-size: 0.82rem; outline: none;"
+                            onchange="filterInventory(this.value, this)">
+                            <option value="all">📦 الكل</option>
+                            <option value="active">✅ النشط</option>
+                            <option value="low">⚠️ النواقص</option>
+                            <option value="zero">⛔ المنتهي</option>
+                        </select>
 
                         <!-- قائمة التصنيفات -->
                         <select id="invCategoryFilter"
@@ -4989,7 +4969,7 @@
                     </div>
 
                     <!-- 📊 باكدج 3: كروت العدادات الإحصائية المدمجة -->
-                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: nowrap;">
                         <div
                             style="font-size: 0.82rem; color: #92400e; font-weight: 900; background: linear-gradient(135deg, #fffbeb, #fef3c7); padding: 0 12px; border-radius: 10px; border: 1.5px solid #f59e0b; height: 40px; display: flex; align-items: center; gap: 6px; white-space: nowrap; box-shadow: 0 2px 5px rgba(245, 158, 11, 0.15);">
                             <span>📊 الأصناف:</span>
@@ -5032,7 +5012,7 @@
                         flex: 1 !important;
                         min-height: 0 !important;
                         height: 100% !important;
-                        max-height: calc(100vh - 120px) !important;
+                        max-height: calc(100dvh - 70px) !important;
                         /* ملء كامل المساحة الرأسية المتاحة للشاشة */
                         overflow-x: auto !important;
                         /* تفعيل التمرير العمودي والأفقي */
