@@ -817,10 +817,44 @@
             }
         }
 
+        // 🧩 كشف البيانات اليتيمة أسبوعياً وتنبيه المستخدم دون حذف أو تغيير أي بيانات
+        _checkOrphanData() {
+            try {
+                if (!this.db) return;
+                const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+                const last = parseInt((typeof localStorage !== 'undefined' && localStorage.getItem('bayan_last_orphan_ts')) || '0', 10);
+                if (Date.now() - last < WEEK_MS) return;
+                const countOf = (sql) => {
+                    try {
+                        const r = this.db.exec(sql);
+                        return (r && r[0] && r[0].values && r[0].values[0]) ? Number(r[0].values[0][0]) || 0 : 0;
+                    } catch (_) { return 0; }
+                };
+                const orphanVariants = countOf("SELECT COUNT(*) FROM product_variants pv LEFT JOIN products p ON p.id = pv.product_id WHERE p.id IS NULL;");
+                const orphanItems = countOf("SELECT COUNT(*) FROM transaction_items ti LEFT JOIN transactions t ON t.id = ti.tx_id WHERE ti.tx_id IS NOT NULL AND ti.tx_id <> '' AND t.id IS NULL;");
+                if (typeof localStorage !== 'undefined') {
+                    localStorage.setItem('bayan_last_orphan_ts', String(Date.now()));
+                    localStorage.setItem('bayan_orphan_report', JSON.stringify({ orphanVariants, orphanItems, at: new Date().toISOString() }));
+                }
+                const total = orphanVariants + orphanItems;
+                if (total > 0) {
+                    console.warn('🧩 [SQLite] بيانات يتيمة:', { orphanVariants, orphanItems });
+                    if (typeof showToast === 'function') {
+                        showToast(`⚠️ تنبيه: يوجد ${total} سجل يتيم (مقاسات أو سطور فواتير من غير أصل)، يُنصح بعمل نسخة احتياطية ومراجعة البيانات`, 'error', 10000);
+                    }
+                } else {
+                    console.log('🧩 [SQLite] فحص البيانات اليتيمة: لا يوجد يتامى ✅');
+                }
+            } catch (e) {
+                console.warn('[SQLite] Orphan check notice:', e.message);
+            }
+        }
+
         async _runPostInitTasks() {
             // 🩺 فحص السلامة الأسبوعي أولاً بهدوء
             try { this._runIntegrityCheck(); } catch (_) { }
             try { this._checkDuplicateBarcodes(); } catch (_) { }
+            try { this._checkOrphanData(); } catch (_) { }
 
             // 🚚 صمام الأمان: إذا كانت قاعدة بيانات SQLite فارغة تماماً، يتم ترحيل بيانات العميل القديمة من IndexedDB
             try {
