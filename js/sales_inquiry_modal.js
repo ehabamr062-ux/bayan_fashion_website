@@ -531,12 +531,15 @@
         }).join('');
 
         // أسعار الصنف
-        const retailPrice = parseFloat(p.price || p.salePrice || 0);
-        const wholesalePrice = parseFloat(p.wholesalePrice || p.wholesale_price || retailPrice);
-        const halfWholesalePrice = parseFloat(p.halfWholesalePrice || p.half_wholesale_price || retailPrice);
-        const costPrice = parseFloat(p.costPrice || p.cost || p.purchasePrice || 0);
-        const avgPurchasePrice = parseFloat(p.avgPurchasePrice || p.averageCost || costPrice);
-        const lastPurchasePrice = parseFloat(p.lastPurchasePrice || costPrice);
+        // الحقول الحقيقية في المشروع: wholesale للجملة، cost للتكلفة، avgBuyPrice لمتوسط الشراء
+        const retailPrice = parseFloat(p.price) || parseFloat(p.salePrice) || 0;
+        const wholesalePrice = parseFloat(p.wholesale) || parseFloat(p.wholesalePrice) || parseFloat(p.wholesale_price) || retailPrice;
+        // مفيش حقل نصف جملة مستقل في المشروع: بيتحسب في النص بين القطاعي والجملة
+        const halfWholesalePrice = parseFloat(p.halfWholesale) || parseFloat(p.halfWholesalePrice) || parseFloat(p.half_wholesale_price)
+            || (wholesalePrice > 0 && retailPrice > 0 ? (retailPrice + wholesalePrice) / 2 : retailPrice);
+        const costPrice = parseFloat(p.cost) || parseFloat(p.costPrice) || parseFloat(p.purchasePrice) || parseFloat(p.buyPrice) || 0;
+        const avgPurchasePrice = parseFloat(p.avgBuyPrice) || parseFloat(p.avgPurchasePrice) || parseFloat(p.averageCost) || costPrice;
+        const lastPurchasePrice = parseFloat(p.lastBuyPrice) || parseFloat(p.lastPurchasePrice) || costPrice;
 
         // شريط فلاتر المقاس واللون السريع والتفاعلي (Pills Ribbon & Dropdowns)
         let filterSectionHtml = '';
@@ -742,8 +745,8 @@
                         : '';
 
                     // أسعار وباركود التشكيلة
-                    const vRetail = parseFloat(v.price !== undefined ? v.price : retailPrice) || 0;
-                    const vWs = parseFloat(v.wholesale !== undefined ? v.wholesale : wholesalePrice) || 0;
+                    const vRetail = parseFloat(v.price) || retailPrice;
+                    const vWs = parseFloat(v.wholesale) || wholesalePrice;
                     const vBarcode = v.barcode || '---';
 
                     const actualVariantIndex = (p.variants && Array.isArray(p.variants)) ? p.variants.indexOf(v) : -1;

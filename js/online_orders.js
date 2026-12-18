@@ -362,12 +362,13 @@
             if (Array.isArray(product.variants) && product.variants.length > 0 && window.FashionStockEngine) {
                 variant = window.FashionStockEngine.findVariant(product, { size: item.size || '', color: item.color || '', barcode: item.barcode || '' });
                 availableStock = variant
-                    ? (window.FashionStockEngine.getVariantStock(variant, activeWH) || window.FashionStockEngine.getVariantStock(variant, 'all'))
-                    : (window.FashionStockEngine.getProductStock(product, activeWH) || window.FashionStockEngine.getProductStock(product, 'all'));
+                    ? (parseFloat(window.FashionStockEngine.getVariantStock(variant, activeWH)) || 0)
+                    : (parseFloat(window.FashionStockEngine.getProductStock(product, activeWH)) || 0);
             } else if (window.FashionStockEngine) {
-                availableStock = window.FashionStockEngine.getProductStock(product, activeWH) || window.FashionStockEngine.getProductStock(product, 'all');
-            }
-            if (!availableStock) {
+                availableStock = parseFloat(window.FashionStockEngine.getProductStock(product, activeWH)) || 0;
+            } else if (product.warehouseStocks && typeof product.warehouseStocks === 'object') {
+                availableStock = parseFloat(product.warehouseStocks[activeWH]) || 0;
+            } else {
                 availableStock = parseFloat(product.stock ?? product.qty) || 0;
             }
 
@@ -1357,10 +1358,10 @@
                         <td style="text-align:center;">
                             <div style="display:flex; gap:5px; justify-content:center; flex-wrap:wrap;">
                                 <button type="button" onclick="BayanOnlineOrders.openOrderDetails('${key}')" style="background:#0f172a; color:white; border:none; padding:5px 10px; border-radius:7px; font-size:0.78rem; font-weight:800; cursor:pointer; font-family:'Cairo',sans-serif;">👁️ التفاصيل</button>
-                                ${!isConverted && stKey !== 'cancelled' ? `
-                                    <button type="button" onclick="BayanOnlineOrders.openOrderDetails('${key}', true)" style="background:#059669; color:white; border:none; padding:5px 10px; border-radius:7px; font-size:0.78rem; font-weight:800; cursor:pointer; font-family:'Cairo',sans-serif;">🧾 تحويل لفاتورة</button>
+                                ${stKey !== 'cancelled' ? `
+                                    <button type="button" onclick="BayanOnlineOrders.openOrderDetails('${key}', true)" style="background:#059669; color:white; border:none; padding:5px 10px; border-radius:7px; font-size:0.78rem; font-weight:800; cursor:pointer; font-family:'Cairo',sans-serif;">🧾 ${isConverted ? 'تحويل مرة أخرى' : 'تحويل لفاتورة'}</button>
                                 ` : ''}
-                                <button type="button" onclick="BayanOnlineOrders.deleteOrdersByKeys(['${key}'])" style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca; padding:5px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; cursor:pointer; font-family:'Cairo',sans-serif;" title="حذف الطلب نهائياً من الشاشة والسحابة">🗑️</button>
+                                ${!isConverted ? `<button type="button" onclick="BayanOnlineOrders.deleteOrdersByKeys(['${key}'])" style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca; padding:5px 9px; border-radius:7px; font-size:0.76rem; font-weight:800; cursor:pointer; font-family:'Cairo',sans-serif;" title="حذف الطلب نهائياً من الشاشة والسحابة">🗑️</button>` : ''}
                             </div>
                         </td>
                     </tr>
@@ -1421,6 +1422,16 @@
 
         async deleteOrdersByKeys(keys) {
             if (!Array.isArray(keys) || !keys.length) return;
+            const requestedKeys = keys.map(String);
+            const convertedKeys = requestedKeys.filter(k => {
+                const o = this.orders.find(x => String(x.firestoreId || x.id) === k);
+                return o && (o.posInvoiceNo || o.status === 'confirmed');
+            });
+            if (convertedKeys.length) {
+                if (typeof showToast === 'function') showToast('⚠️ لا يمكن حذف طلب تم تحويله إلى فاتورة بيع!', 'warning');
+                keys = requestedKeys.filter(k => !convertedKeys.includes(k));
+                if (!keys.length) return;
+            }
             if (!confirm(`هل تريد حذف ${keys.length} طلب من طلبات الأونلاين والسحابة؟`)) return;
             const keySet = new Set(keys.map(String));
             const selSet = this._selectedKeys || (this._selectedKeys = new Set());
@@ -1792,7 +1803,12 @@
 
                     ${isConverted ? `
                         <div style="background:#dcfce7; color:#166534; padding:10px 14px; border-radius:10px; font-weight:900; text-align:center; margin-bottom:14px;">
-                            ✅ تم تحويل هذا الطلب مسبقاً إلى فاتورة بيع رقم #${this._esc(order.posInvoiceNo || '-')} (لا يمكن تكرار التحويل).
+                            ✅ تم تحويل هذا الطلب مسبقاً إلى فاتورة بيع رقم #${this._esc(order.posInvoiceNo || '-')}.
+                        </div>
+                    ` : ''}
+                    ${order.status === 'cancelled' ? `
+                        <div style="background:#fee2e2; color:#991b1b; padding:10px 14px; border-radius:10px; font-weight:900; text-align:center; margin-bottom:14px;">
+                            ❌ هذا الطلب ملغي ولا يمكن تحويله إلى فاتورة.
                         </div>
                     ` : `
                         <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
@@ -1801,19 +1817,34 @@
                         </div>
                     `}
 
-                    <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; border-top:1px solid #e2e8f0; padding-top:12px;">
+                    ${isConverted ? '' : `<div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; border-top:1px solid #e2e8f0; padding-top:12px;">
                         <button type="button" onclick="BayanOnlineOrders.updateOrderStatus('${keyEsc}', 'processing')" style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:7px 12px; border-radius:8px; font-weight:800; cursor:pointer; font-family:'Cairo',sans-serif;">📦 قيد التجهيز</button>
                         <button type="button" onclick="BayanOnlineOrders.updateOrderStatus('${keyEsc}', 'shipped')" style="background:#ede9fe; color:#6d28d9; border:1px solid #c4b5fd; padding:7px 12px; border-radius:8px; font-weight:800; cursor:pointer; font-family:'Cairo',sans-serif;">🚚 تم الشحن</button>
                         <button type="button" onclick="BayanOnlineOrders.updateOrderStatus('${keyEsc}', 'cancelled')" style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:7px 12px; border-radius:8px; font-weight:800; cursor:pointer; font-family:'Cairo',sans-serif;">❌ إلغاء الطلب</button>
-                    </div>
+                    </div>`}
                 </div>
             `;
             document.body.appendChild(modal);
         },
 
-        async updateOrderStatus(orderKey, newStatus, extraFields = {}) {
+        _isOrderConverted(order) {
+            return Boolean(order && (order.posInvoiceNo || order.status === 'confirmed'));
+        },
+
+        _confirmReconvertOrder(order) {
+            if (!this._isOrderConverted(order)) return true;
+            return typeof confirm === 'function'
+                ? confirm('الطلب ده اتحول قبل كده واتباع، هل تريد تحويله مرة أخرى؟')
+                : false;
+        },
+
+        async updateOrderStatus(orderKey, newStatus, extraFields = {}, options = {}) {
             const order = this.orders.find(o => String(o.firestoreId || o.id) === String(orderKey));
             if (!order) return false;
+            if (this._isOrderConverted(order) && newStatus !== 'confirmed') {
+                if (typeof showToast === 'function') showToast('⚠️ لا يمكن إلغاء أو تغيير حالة طلب تم تحويله إلى فاتورة بيع!', 'warning');
+                return false;
+            }
             order.status = newStatus;
             Object.assign(order, extraFields);
             this._saveCachedOrders();
@@ -1833,10 +1864,10 @@
                         ...extraFields
                     });
                 }
-                if (typeof showToast === 'function') showToast('✅ تم تحديث حالة الطلب بنجاح!', 'success');
+                if (!options.silent && typeof showToast === 'function') showToast('✅ تم تحديث حالة الطلب بنجاح!', 'success');
                 return true;
             } catch (_) {
-                if (typeof showToast === 'function') showToast('⚠️ تم تحديث الحالة محلياً (غير متصل بالسحابة حالياً)', 'warning');
+                if (!options.silent && typeof showToast === 'function') showToast('⚠️ تم تحديث الحالة محلياً (غير متصل بالسحابة حالياً)', 'warning');
                 return false;
             }
         },
@@ -1845,10 +1876,11 @@
         openOrderInPOS(orderKey) {
             const order = this.orders.find(o => String(o.firestoreId || o.id) === String(orderKey));
             if (!order) return;
-            if (order.posInvoiceNo || order.status === 'confirmed') {
-                if (typeof showToast === 'function') showToast('⚠️ هذا الطلب محوّل مسبقاً إلى فاتورة بيع!', 'warning');
+            if (order.status === 'cancelled') {
+                if (typeof showToast === 'function') showToast('⚠️ هذا الطلب ملغي ولا يمكن تحويله إلى فاتورة!', 'warning');
                 return;
             }
+            if (!this._confirmReconvertOrder(order)) return;
 
             const pv = this.verifyOrderPricingAgainstPOS(order);
             if (pv.hasMismatch && typeof confirm === 'function') {
@@ -1921,7 +1953,12 @@
                 if (taxInputEl) taxInputEl.value = effectiveShipping > 0 ? Number(effectiveShipping.toFixed(2)) : 0;
                 if (taxReasonEl) taxReasonEl.value = effectiveShipping > 0 ? 'مصاريف شحن أونلاين' : '';
 
-                window._pendingOnlineOrderForPos = { firestoreId: order.firestoreId || order.id, id: order.id, pricingMismatch: pv.hasMismatch ? pv : null };
+                window._pendingOnlineOrderForPos = {
+                    firestoreId: order.firestoreId || order.id,
+                    id: order.id,
+                    pricingMismatch: pv.hasMismatch ? pv : null,
+                    lastSavedInvoiceId: window._lastSavedSalesInvoiceId || null
+                };
                 if (typeof renderCart === 'function') renderCart();
                 if (typeof updateTotal === 'function') updateTotal();
                 if (typeof showToast === 'function') {
@@ -1941,12 +1978,50 @@
             if (!lockKey || this._convertingOrders.has(lockKey)) return;
             const order = this.orders.find(o => String(o.firestoreId || o.id) === lockKey);
             if (!order) return;
-            if (order.posInvoiceNo || order.status === 'confirmed') {
-                if (typeof showToast === 'function') showToast('⚠️ هذا الطلب محوّل مسبقاً إلى فاتورة بيع!', 'warning');
+            if (order.status === 'cancelled') {
+                if (typeof showToast === 'function') showToast('⚠️ هذا الطلب ملغي ولا يمكن تحويله إلى فاتورة!', 'warning');
                 return;
             }
+            if (!this._confirmReconvertOrder(order)) return;
 
             const pv = this.verifyOrderPricingAgainstPOS(order);
+
+            // فحص المخزون قبل أي خصم، مع تجميع السطور المكررة لنفس الصنف/المقاس/اللون
+            const stockNeeds = new Map();
+            const stockIssues = [];
+            (Array.isArray(order.items) ? order.items : []).forEach((it, idx) => {
+                const m = this.matchOrderItemToPOS(it);
+                const qty = pv.verifiedItems[idx] ? pv.verifiedItems[idx].qty : (parseFloat(it.qty) || 1);
+                const hasVariants = Boolean(m.product && Array.isArray(m.product.variants) && m.product.variants.length);
+                if (!m.matched || !m.product || !window.FashionStockEngine || (hasVariants && !m.variant)) {
+                    stockIssues.push(`${it.name || 'صنف'}: غير مربوط بالمخزون`);
+                    return;
+                }
+                const variantKey = m.variant
+                    ? String(m.variant.barcode || `${m.variant.size || ''}|${m.variant.color || ''}`)
+                    : '';
+                const key = `${m.product.id}|${variantKey}`;
+                const prev = stockNeeds.get(key);
+                stockNeeds.set(key, {
+                    name: m.product.name || it.name || 'صنف',
+                    available: parseFloat(m.availableStock) || 0,
+                    required: (prev ? prev.required : 0) + qty
+                });
+            });
+            stockNeeds.forEach(need => {
+                if (need.required > need.available) {
+                    stockIssues.push(`${need.name}: المطلوب ${need.required} والمتاح ${need.available}`);
+                }
+            });
+            if (stockIssues.length) {
+                const msg = '⚠️ لا يمكن تحويل الطلب لعدم كفاية المخزون:\n• ' + stockIssues.join('\n• ');
+                if (typeof showCustomAlert === 'function') {
+                    showCustomAlert({ type: 'warning', titleText: '⚠️ رصيد غير كافٍ', msg: msg.replace(/\n/g, '<br>') });
+                } else if (typeof showToast === 'function') {
+                    showToast(msg, 'warning', 7000);
+                }
+                return;
+            }
             if (pv.hasMismatch && typeof confirm === 'function') {
                 const summaryIssues = pv.issues.slice(0, 4).join('\n• ');
                 const proceed = confirm(
@@ -2043,7 +2118,7 @@
                 await this.updateOrderStatus(order.firestoreId || order.id, 'confirmed', {
                     posInvoiceNo: String(invId),
                     confirmedAt: new Date().toISOString()
-                });
+                }, { silent: true });
 
                 if (typeof showToast === 'function') {
                     showToast(`✅ تم تحويل الطلب #${order.seqId || order.id} وحفظه كفاتورة بيع رقم #${invId} بنجاح!`, 'success', 6000);
@@ -2840,6 +2915,40 @@
     };
 
     window.BayanOnlineOrders = BayanOnlineOrders;
+
+    // تعليم طلب الأونلاين كمحوّل بعد نجاح حفظ فاتورته من شاشة الكاشير فقط
+    if (typeof window.saveBill === 'function' && !window.saveBill._bayanOnlineOrderWrapped) {
+        const originalSaveBill = window.saveBill;
+        const wrappedSaveBill = async function (...args) {
+            const result = await originalSaveBill.apply(this, args);
+            const pending = window._pendingOnlineOrderForPos;
+            if (result === true && pending) {
+                window._pendingOnlineOrderForPos = null;
+                try {
+                    await BayanOnlineOrders.updateOrderStatus(pending.firestoreId || pending.id, 'confirmed', {
+                        posInvoiceNo: String(window._lastSavedSalesInvoiceId || ''),
+                        confirmedAt: new Date().toISOString()
+                    }, { silent: true });
+                } catch (_) { }
+            }
+            return result;
+        };
+        wrappedSaveBill._bayanOnlineOrderWrapped = true;
+        window.saveBill = wrappedSaveBill;
+    }
+    if (typeof window.resetBill === 'function' && !window.resetBill._bayanOnlineOrderWrapped) {
+        const originalResetBill = window.resetBill;
+        const wrappedResetBill = function (...args) {
+            const pending = window._pendingOnlineOrderForPos;
+            // إفراغ السلة يدوياً قبل الحفظ يعني ترك الطلب، أما الإفراغ بعد حفظ ناجح فيبقى للتعليم
+            if (pending && String(window._lastSavedSalesInvoiceId || '') === String(pending.lastSavedInvoiceId || '')) {
+                window._pendingOnlineOrderForPos = null;
+            }
+            return originalResetBill.apply(this, args);
+        };
+        wrappedResetBill._bayanOnlineOrderWrapped = true;
+        window.resetBill = wrappedResetBill;
+    }
     window.renderOnlineOrdersSection = () => {
         BayanOnlineOrders.renderTable();
         if (!BayanOnlineOrders._unsubscribe && navigator.onLine) {

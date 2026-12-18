@@ -613,7 +613,7 @@
                 variantId: null,
                 size: product.size || '',
                 color: product.color || '',
-                barcode: String(product.barcode || product.code || generateFallbackBarcode()).trim(),
+                barcode: ensureBpProductBarcode(product),
                 price: parseFloat(product.price) || 0,
                 stock: getBpProductStock(product),
                 copies: 1,
@@ -622,11 +622,79 @@
         }
     }
 
+    // أصناف اتولّد لها باركود جديد ومحتاجة حفظ (بيتجمعوا ويتحفظوا مرة واحدة)
+    const bpBarcodeDirtyProducts = new Set();
+    let bpBarcodeSaveTimer = null;
+    let bpUsedBarcodesCache = null;
+
+    function getBpUsedBarcodes() {
+        if (bpUsedBarcodesCache) return bpUsedBarcodesCache;
+        const used = new Set();
+        const prods = (typeof productsDB !== 'undefined' && Array.isArray(productsDB)) ? productsDB : [];
+        prods.forEach(prod => {
+            if (!prod) return;
+            if (prod.barcode) used.add(String(prod.barcode).trim());
+            if (prod.code) used.add(String(prod.code).trim());
+            if (Array.isArray(prod.variants)) prod.variants.forEach(v => { if (v && v.barcode) used.add(String(v.barcode).trim()); });
+            if (Array.isArray(prod.units)) prod.units.forEach(u => { if (u && u.unitBarcode) used.add(String(u.unitBarcode).trim()); });
+        });
+        bpQueue.forEach(item => { if (item && item.barcode) used.add(String(item.barcode).trim()); });
+        bpUsedBarcodesCache = used;
+        return used;
+    }
+
     /**
-     * توليد باركود تلقائي فريد إذا لم يكن الصنف مسجلاً له باركود
+     * توليد باركود تلقائي فريد غير موجود في أي صنف/مقاس/وحدة
      */
     function generateFallbackBarcode() {
-        return '20' + String(Date.now()).slice(-8);
+        const used = getBpUsedBarcodes();
+        let num = parseInt('20' + String(Date.now()).slice(-8), 10);
+        while (used.has(String(num))) num++;
+        const candidate = String(num);
+        used.add(candidate);
+        return candidate;
+    }
+
+    // حفظ الأصناف اللي اتولّد لها باركود بنفس آلية المشروع، لجدول الأصناف بس
+    function scheduleBpBarcodeSave(product) {
+        if (product) {
+            bpBarcodeDirtyProducts.add(product);
+            if (window.dirtyItemIds && window.dirtyItemIds.products && product.id != null) {
+                window.dirtyItemIds.products.add(product.id);
+            }
+        }
+        if (bpBarcodeSaveTimer) return;
+        bpBarcodeSaveTimer = setTimeout(async () => {
+            bpBarcodeSaveTimer = null;
+            bpUsedBarcodesCache = null;
+            const modifiedProducts = Array.from(bpBarcodeDirtyProducts);
+            bpBarcodeDirtyProducts.clear();
+            if (modifiedProducts.length === 0 || typeof saveData !== 'function') return;
+            try {
+                await saveData({ tables: ['products'], modifiedProducts });
+            } catch (e) {
+                console.warn('⚠️ تعذر حفظ الباركود المولّد تلقائياً:', e);
+            }
+        }, 0);
+    }
+
+    // باركود المقاس: لو مش موجود يتولّد فريد ويتحفظ في المقاس نفسه
+    function ensureBpVariantBarcode(product, variant) {
+        if (variant && variant.barcode && String(variant.barcode).trim()) return String(variant.barcode).trim();
+        const generated = generateFallbackBarcode();
+        if (variant) variant.barcode = generated;
+        scheduleBpBarcodeSave(product);
+        return generated;
+    }
+
+    // باركود الصنف: الكود الحقيقي يفضل زي ما هو، والمخترع بس هو اللي يتحفظ في الصنف
+    function ensureBpProductBarcode(product) {
+        if (!product) return generateFallbackBarcode();
+        if (product.barcode && String(product.barcode).trim()) return String(product.barcode).trim();
+        if (product.code && String(product.code).trim()) return String(product.code).trim();
+        product.barcode = generateFallbackBarcode();
+        scheduleBpBarcodeSave(product);
+        return product.barcode;
     }
 
     /**
@@ -650,9 +718,9 @@
 
         let html = '';
         product.variants.forEach((v, idx) => {
-            const vPrice = (v.price !== undefined && v.price !== null && v.price !== '') ? parseFloat(v.price) : (parseFloat(product.price) || 0);
+            const vPrice = parseFloat(v.price) || parseFloat(product.price) || 0;
             const vStock = getBpVariantStock(v, activeWH);
-            const vBarcode = v.barcode || `${product.barcode || '1000'}-${idx + 1}`;
+            const vBarcode = ensureBpVariantBarcode(product, v);
 
             html += `
                 <tr style="border-bottom: 1px solid #e2e8f0;">
@@ -740,9 +808,9 @@
 
             const copiesInput = document.querySelector(`.bp-variant-modal-copies[data-idx="${idx}"]`);
             const copies = copiesInput ? parseInt(copiesInput.value, 10) || 1 : 1;
-            const vPrice = (v.price !== undefined && v.price !== null && v.price !== '') ? parseFloat(v.price) : (parseFloat(bpActiveModalProduct.price) || 0);
+            const vPrice = parseFloat(v.price) || parseFloat(bpActiveModalProduct.price) || 0;
             const vStock = getBpVariantStock(v);
-            const vBarcode = String(v.barcode || `${bpActiveModalProduct.barcode || '1000'}-${idx + 1}`).trim();
+            const vBarcode = ensureBpVariantBarcode(bpActiveModalProduct, v);
 
             itemsToAdd.push({
                 productId: bpActiveModalProduct.id,
@@ -770,15 +838,15 @@
         const itemsToAdd = [];
         let skippedZero = 0;
         bpActiveModalProduct.variants.forEach((v, idx) => {
-            const vPrice = (v.price !== undefined && v.price !== null && v.price !== '') ? parseFloat(v.price) : (parseFloat(bpActiveModalProduct.price) || 0);
+            const vPrice = parseFloat(v.price) || parseFloat(bpActiveModalProduct.price) || 0;
             const vStock = getBpVariantStock(v);
-            const vBarcode = String(v.barcode || `${bpActiveModalProduct.barcode || '1000'}-${idx + 1}`).trim();
 
             // فحص الرصيد: تخطي ما رصيده صفر أو أقل لتجنب هدر الورق والتكلفة
             if (vStock <= 0) {
                 skippedZero++;
                 return;
             }
+            const vBarcode = ensureBpVariantBarcode(bpActiveModalProduct, v);
 
             itemsToAdd.push({
                 productId: bpActiveModalProduct.id,
@@ -818,7 +886,7 @@
             variantId: null,
             size: '',
             color: '',
-            barcode: String(bpActiveModalProduct.barcode || bpActiveModalProduct.code || generateFallbackBarcode()).trim(),
+            barcode: ensureBpProductBarcode(bpActiveModalProduct),
             price: parseFloat(bpActiveModalProduct.price) || 0,
             stock: getBpProductStock(bpActiveModalProduct),
             copies: 1,
@@ -1359,7 +1427,8 @@
      * إضافة كافة أصناف المخزن دفعة واحدة للقائمة
      */
     function addAllInventoryToBpQueue() {
-        const prods = (typeof productsDB !== 'undefined' && Array.isArray(productsDB)) ? productsDB : [];
+        const prods = ((typeof productsDB !== 'undefined' && Array.isArray(productsDB)) ? productsDB : [])
+            .filter(p => p && !p.isDeleted);
         if (prods.length === 0) {
             if (typeof showToast === 'function') showToast("⚠️ المخزن فارغ!", "warning");
             return;
@@ -1371,13 +1440,13 @@
             prods.forEach(p => {
                 if (p.variants && Array.isArray(p.variants) && p.variants.length > 0) {
                     p.variants.forEach((v, idx) => {
-                        const vPrice = (v.price !== undefined && v.price !== null && v.price !== '') ? parseFloat(v.price) : (parseFloat(p.price) || 0);
+                        const vPrice = parseFloat(v.price) || parseFloat(p.price) || 0;
                         const vStock = getBpVariantStock(v);
                         if (vStock <= 0) {
                             zeroSkipped++;
                             return;
                         }
-                        const vBarcode = String(v.barcode || `${p.barcode || '1000'}-${idx + 1}`).trim();
+                        const vBarcode = ensureBpVariantBarcode(p, v);
                         itemsToAdd.push({
                             productId: p.id,
                             name: p.name,
@@ -1403,7 +1472,7 @@
                         variantId: null,
                         size: p.size || '',
                         color: p.color || '',
-                        barcode: String(p.barcode || p.code || generateFallbackBarcode()).trim(),
+                        barcode: ensureBpProductBarcode(p),
                         price: parseFloat(p.price) || 0,
                         stock: pStock,
                         copies: pStock,
