@@ -3638,16 +3638,13 @@
                             onclick="toggleShareMenu('analysisShareDropdown', event)">
                             <span>📤</span> مشاركة
                         </button>
-                        <div id="analysisShareDropdown" class="share-menu"
-                            style="position: absolute; top: 100%; left: 0; margin-top: 4px; z-index: 1000; background: white; border: 1px solid #e2e8f0; border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); display: none; min-width: 130px; overflow: hidden; padding: 3px;">
-                            <button
-                                onclick="shareAnalysisReport('whatsapp'); document.getElementById('analysisShareDropdown').style.display='none';"
-                                style="width: 100%; text-align: right; padding: 6px 10px; background: none; border: none; font-size: 0.78rem; font-weight: bold; color: #16a34a; cursor: pointer; display: flex; align-items: center; gap: 6px; border-radius: 5px;"><span>💬</span>
-                                واتساب</button>
-                            <button
-                                onclick="shareAnalysisReport('telegram'); document.getElementById('analysisShareDropdown').style.display='none';"
-                                style="width: 100%; text-align: right; padding: 6px 10px; background: none; border: none; font-size: 0.78rem; font-weight: bold; color: #0284c7; cursor: pointer; display: flex; align-items: center; gap: 6px; border-radius: 5px;"><span>✈️</span>
-                                تليجرام</button>
+                        <div id="analysisShareDropdown" class="share-menu centered-popup horizontal-popup">
+                            <button class="close-modal-btn" onclick="toggleShareMenu('analysisShareDropdown')">&times;</button>
+                            <div class="modal-title">📤 خيارات مشاركة تحليل المبيعات</div>
+                            <div class="share-item" onclick="shareAnalysisReport('whatsapp'); toggleShareMenu('analysisShareDropdown');"><span style="color:#25D366; font-size:1.4rem;">📱</span> واتساب</div>
+                            <div class="share-item" onclick="shareAnalysisReport('telegram'); toggleShareMenu('analysisShareDropdown');"><span style="color:#0088cc; font-size:1.4rem;">✈️</span> تلجرام</div>
+                            <div class="share-item" onclick="exportAnalysisToExcel(); toggleShareMenu('analysisShareDropdown');"><span style="color:#217346; font-size:1.4rem;">📊</span> ملف إكسل</div>
+                            <div class="share-item" onclick="printAnalysisReport(); toggleShareMenu('analysisShareDropdown');"><span style="color:#34495e; font-size:1.4rem;">🖨️</span> طباعة</div>
                         </div>
                     </div>
                 </div>
