@@ -765,7 +765,36 @@
         /**
          * ⚡ تنفيذ مهام ما بعد التهيئة (فحص الترحيل، الفهرسة التراكمية، ترحيل الصور للقرص)
          */
+        // 🩺 فحص سلامة قاعدة البيانات أسبوعياً في الخلفية دون تعطيل الإقلاع أو تغيير أي بيانات
+        _runIntegrityCheck() {
+            try {
+                if (!this.db) return;
+                const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+                const last = parseInt((typeof localStorage !== 'undefined' && localStorage.getItem('bayan_last_integrity_ts')) || '0', 10);
+                if (Date.now() - last < WEEK_MS) return;
+                const res = this.db.exec('PRAGMA quick_check;');
+                const result = (res && res[0] && res[0].values && res[0].values[0]) ? String(res[0].values[0][0]) : '';
+                if (typeof localStorage !== 'undefined') {
+                    localStorage.setItem('bayan_last_integrity_ts', String(Date.now()));
+                    localStorage.setItem('bayan_last_integrity_result', result || 'unknown');
+                }
+                if (result === 'ok') {
+                    console.log('🩺 [SQLite] فحص سلامة قاعدة البيانات: سليمة ✅');
+                } else {
+                    console.warn('🩺 [SQLite] فحص سلامة قاعدة البيانات: توجد ملاحظات ⚠️', result);
+                    if (typeof showToast === 'function') {
+                        showToast('⚠️ تنبيه: فحص سلامة قاعدة البيانات وجد ملاحظات، يُنصح بعمل نسخة احتياطية الآن', 'error', 10000);
+                    }
+                }
+            } catch (e) {
+                console.warn('[SQLite] Integrity check notice:', e.message);
+            }
+        }
+
         async _runPostInitTasks() {
+            // 🩺 فحص السلامة الأسبوعي أولاً بهدوء
+            try { this._runIntegrityCheck(); } catch (_) { }
+
             // 🚚 صمام الأمان: إذا كانت قاعدة بيانات SQLite فارغة تماماً، يتم ترحيل بيانات العميل القديمة من IndexedDB
             try {
                 const pCountRes = this.db.exec("SELECT COUNT(*) FROM products;");
