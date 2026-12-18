@@ -19,7 +19,7 @@
 
     <!-- خط القاهرة والأيقونات -->
     <link rel="stylesheet" href="../fonts/cairo.css">
-    <link rel="stylesheet" href="css/mobile_fashion.css?v=5.1.44">
+    <link rel="stylesheet" href="css/mobile_fashion.css?v=5.2.32">
     <!-- 📷 محرك قراءة QR العالمي لهواتف أندرويد وآيفون -->
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" defer></script>
     <style id="mobile-fashion-android-overhaul"></style>
@@ -1456,6 +1456,12 @@
                 أدخل كود المحل ورمز PIN المعروضين الآن في شاشة إعدادات المزامنة بالكمبيوتر، أو امسح كود QR مباشرة
             </p>
 
+            <button type="button" class="btn-complete-invoice"
+                style="margin-bottom: 14px; height: 46px; background: linear-gradient(135deg, #7c3aed, #6d28d9); box-shadow: 0 6px 18px rgba(124,58,237,0.32); font-size: 0.92rem;"
+                onclick="window.BayanMobile.promptShopCredentials()">
+                <span>🔐</span> حساب المحل السحابي
+            </button>
+
             <!-- 📷 زر مسح QR بالكاميرا للإقران الفوري -->
             <button type="button" id="btnOpenPairQrScanner" class="btn-complete-invoice"
                 style="margin-bottom: 14px; height: 46px; background: linear-gradient(135deg, #2563eb, #1d4ed8); box-shadow: 0 6px 18px rgba(37, 99, 235, 0.32); font-size: 0.92rem;"
@@ -1905,7 +1911,7 @@
         </div>
     </div>
 
-    <script src="js/mobile_fashion.js?v=5.1.56"></script>
+    <script src="js/mobile_fashion.js?v=5.2.32"></script>
 </body>
 
 </html>

@@ -3130,14 +3130,18 @@
                         }
                     }, delay);
                 };
-                ws.onopen = () => {
+                ws.onopen = async () => {
                     if (this._realtimeWs !== ws) return;
                     this._realtimeReconnectAttempts = 0;
                     this._rtRef = this._rtRef || 1;
+                    const accessToken = await this._ensureAuthToken();
                     const joinPayload = (topic) => JSON.stringify({
                         topic,
                         event: 'phx_join',
-                        payload: { config: { postgres_changes: [{ event: '*', schema: 'public', table: topic.split(':')[2] }] } },
+                        payload: {
+                            config: { postgres_changes: [{ event: '*', schema: 'public', table: topic.split(':')[2] }] },
+                            access_token: accessToken || cfg.supabaseKey
+                        },
                         ref: String(++this._rtRef)
                     });
                     ws.send(joinPayload('realtime:public:transactions'));

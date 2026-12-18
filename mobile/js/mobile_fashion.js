@@ -41,6 +41,99 @@
         };
     }
 
+    // 🔐 جلسة حساب المحل (Supabase Auth) لعزل البيانات بسياسات RLS
+    let _mobAuthSession = null;
+    let _mobAuthInFlight = null;
+
+    async function ensureShopAuthToken(force) {
+        const email = localStorage.getItem('bayan_mob_shop_email') || '';
+        const password = localStorage.getItem('bayan_mob_shop_password') || '';
+        if (!email || !password) return null;
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (!_mobAuthSession) {
+            try { _mobAuthSession = JSON.parse(localStorage.getItem('bayan_mob_auth_session') || 'null'); } catch (_) { }
+        }
+        if (!force && _mobAuthSession && _mobAuthSession.access_token && Number(_mobAuthSession.expires_at || 0) > nowSec + 60) {
+            return _mobAuthSession.access_token;
+        }
+        if (_mobAuthInFlight) return _mobAuthInFlight;
+        const doAuth = async () => {
+            const headers = { 'apikey': SUPABASE_CONFIG.key, 'Content-Type': 'application/json' };
+            if (!force && _mobAuthSession && _mobAuthSession.refresh_token) {
+                const res = await fetch(`${SUPABASE_CONFIG.url}/auth/v1/token?grant_type=refresh_token`, {
+                    method: 'POST', headers, body: JSON.stringify({ refresh_token: _mobAuthSession.refresh_token })
+                }).catch(() => null);
+                if (res && res.ok) {
+                    const data = await res.json().catch(() => null);
+                    if (data && data.access_token) {
+                        _mobAuthSession = data;
+                        localStorage.setItem('bayan_mob_auth_session', JSON.stringify(data));
+                        return data.access_token;
+                    }
+                }
+            }
+            const res = await fetch(`${SUPABASE_CONFIG.url}/auth/v1/token?grant_type=password`, {
+                method: 'POST', headers, body: JSON.stringify({ email, password })
+            }).catch(() => null);
+            if (!res || !res.ok) return null;
+            const data = await res.json().catch(() => null);
+            if (data && data.access_token) {
+                _mobAuthSession = data;
+                localStorage.setItem('bayan_mob_auth_session', JSON.stringify(data));
+                return data.access_token;
+            }
+            return null;
+        };
+        _mobAuthInFlight = doAuth().catch(() => null).finally(() => { _mobAuthInFlight = null; });
+        return _mobAuthInFlight;
+    }
+
+    // 📡 كل طلبات REST تمر من هنا لحقن توكن حساب المحل
+    async function sbFetch(url, options = {}) {
+        try {
+            if (typeof url === 'string' && url.includes('/rest/v1/')) {
+                const token = await ensureShopAuthToken();
+                if (token) {
+                    options = { ...options, headers: { ...(options.headers || {}), 'Authorization': `Bearer ${token}` } };
+                }
+                // 🏪 ضمان عمود shop_id في كل صف مرسل لاجتياز سياسات العزل
+                if (options.body && typeof options.body === 'string') {
+                    try {
+                        const parsed = JSON.parse(options.body);
+                        const rows = Array.isArray(parsed) ? parsed : [parsed];
+                        let changed = false;
+                        rows.forEach((row) => {
+                            if (row && typeof row === 'object' && !row.shop_id && row.raw_json && row.raw_json.shop_id) {
+                                row.shop_id = row.raw_json.shop_id;
+                                changed = true;
+                            }
+                        });
+                        if (changed) options = { ...options, body: JSON.stringify(parsed) };
+                    } catch (_) { }
+                }
+            }
+        } catch (_) { }
+        return fetch(url, options);
+    }
+
+    async function promptShopCredentials() {
+        const email = await openModernPrompt('🔐 أدخل بريد حساب المحل السحابي:', localStorage.getItem('bayan_mob_shop_email') || '', 'email', 'حساب المحل السحابي');
+        if (!email) return;
+        const password = await openModernPrompt('🔐 أدخل كلمة سر حساب المحل السحابي:', '', 'password', 'حساب المحل السحابي');
+        if (!password) return;
+        localStorage.setItem('bayan_mob_shop_email', String(email).trim().toLowerCase());
+        localStorage.setItem('bayan_mob_shop_password', String(password));
+        _mobAuthSession = null;
+        localStorage.removeItem('bayan_mob_auth_session');
+        const token = await ensureShopAuthToken(true);
+        if (token) {
+            showToast('✅ تم تسجيل دخول حساب المحل سحابياً بنجاح', 'success', 4000);
+            checkServerInfo();
+        } else {
+            showToast('⚠️ تعذر تسجيل دخول حساب المحل — تحقق من البريد وكلمة السر', 'error', 5000);
+        }
+    }
+
     // 🛡️ دالة فحص صارمة لعزل المتاجر والتأكد من اقتران الجهاز بمتجر حقيقي
     function isValidPairedShop(id) {
         return Boolean(id && typeof id === 'string' && id.startsWith('SHOP_') && id !== 'SHOP_DEFAULT' && id.length >= 10);
@@ -242,7 +335,7 @@
 
     async function checkServerInfo() {
         try {
-            const res = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/products?select=id&limit=1`, {
+            const res = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?select=id&limit=1`, {
                 headers: getSupabaseHeaders()
             });
             if (res.ok) {
@@ -527,7 +620,7 @@
         try {
             // استعلام مباشر ومحصور حصراً على سجل هذا المتجر بعينه لمنع تسريب أو سحب بيانات متاجر أخرى
             const queryUrl = `${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?id=eq.CONFIG_DEVICE_PAIRING_${encodeURIComponent(cleanShopId)}&select=*`;
-            const res = await fetch(queryUrl, {
+            const res = await sbFetch(queryUrl, {
                 headers: getSupabaseHeaders()
             });
 
@@ -594,7 +687,7 @@
             closePinModal();
             hideAuthGate();
             showToast(`تم إقران الهاتف بنجاح مع (${matchedShopName}) 🚀`, 'success');
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify([{
@@ -1028,7 +1121,7 @@
     }
 
     // ⚡ اشتراك Supabase Realtime WebSocket عبر الجداول الستة لتحديث الموبايل خلال 1-2 ثانية
-    function startMobileRealtimeSubscription() {
+    async function startMobileRealtimeSubscription() {
         try {
             if (State._realtimeReconnectTimer) {
                 clearTimeout(State._realtimeReconnectTimer);
@@ -1063,15 +1156,19 @@
                     startMobileRealtimeSubscription();
                 }, delay);
             };
-            ws.onopen = () => {
+            ws.onopen = async () => {
                 if (State._realtimeWs !== ws) return;
                 State._realtimeReconnectAttempts = 0;
+                const accessToken = await ensureShopAuthToken();
                 const tables = ['products', 'transactions', 'treasury_audit', 'accounts', 'warehouses', 'shop_settings'];
                 tables.forEach(tbl => {
                     ws.send(JSON.stringify({
                         topic: `realtime:public:${tbl}`,
                         event: 'phx_join',
-                        payload: { config: { postgres_changes: [{ event: '*', schema: 'public', table: tbl }] } },
+                        payload: {
+                            config: { postgres_changes: [{ event: '*', schema: 'public', table: tbl }] },
+                            access_token: accessToken || SUPABASE_CONFIG.key
+                        },
                         ref: String(++State._rtRef)
                     }));
                 });
@@ -1149,7 +1246,7 @@
 
             const safeFetchJson = async (url) => {
                 try {
-                    const res = await fetch(url, { headers: getSupabaseHeaders() });
+                    const res = await sbFetch(url, { headers: getSupabaseHeaders() });
                     if (!res.ok) {
                         console.warn(`[SupabaseMobile] HTTP ${res.status} on ${url}`);
                         return [];
@@ -1161,26 +1258,51 @@
                 }
             };
 
+            // 📄 سحب مقسّم لصفحات حتى لا يقتطع السيرفر النتائج عند 1000 صف
+            const safeFetchPaged = async (baseUrl, pageSize = 1000, maxRows = 20000) => {
+                const all = [];
+                for (let offset = 0; offset < maxRows; offset += pageSize) {
+                    const sep = baseUrl.includes('?') ? '&' : '?';
+                    const page = await safeFetchJson(`${baseUrl}${sep}limit=${pageSize}&offset=${offset}`);
+                    if (!Array.isArray(page) || page.length === 0) break;
+                    all.push(...page);
+                    if (page.length < pageSize) break;
+                }
+                return all;
+            };
+
             const prevTxIds = new Set((State.transactions || []).map(t => String(t.invoiceId || t.id || '')));
             const isDeltaPull = (!showIndicator && Boolean(State._lastPullIso) && Array.isArray(State.products) && State.products.length > 0);
             const deltaSinceIso = isDeltaPull
                 ? new Date(Math.max(0, new Date(State._lastPullIso).getTime() - 120000)).toISOString()
                 : '';
             const prodDeltaQ = isDeltaPull ? `&updated_at=gt.${encodeURIComponent(deltaSinceIso)}` : '';
-            const txBaseFilterInner = `or(id.like.${encodeURIComponent(currentShopId)}_*,raw_json->>shop_id.eq.${encodeURIComponent(currentShopId)})`;
-            const txQuery = isDeltaPull
-                ? `and=(${txBaseFilterInner},or(updated_at.gt.${encodeURIComponent(deltaSinceIso)},created_at.gt.${encodeURIComponent(deltaSinceIso)}))`
-                : `or=(id.like.${encodeURIComponent(currentShopId)}_*,raw_json->>shop_id.eq.${encodeURIComponent(currentShopId)})`;
+            const txDeltaQ = isDeltaPull ? `&or=(updated_at.gt.${encodeURIComponent(deltaSinceIso)},created_at.gt.${encodeURIComponent(deltaSinceIso)})` : '';
+            const shopEq = `shop_id=eq.${encodeURIComponent(currentShopId)}`;
+            const deltaQ = isDeltaPull ? `&updated_at=gt.${encodeURIComponent(deltaSinceIso)}` : '';
 
-            const [pRes, tRes, cRes, accRes, whRes, settingsRes] = await Promise.all([
-                safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/products?id=like.${encodeURIComponent(currentShopId)}_PROD_*${prodDeltaQ}&select=*`),
-                safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/transactions?${txQuery}&select=*&order=created_at.desc&limit=${isDeltaPull ? 150 : 500}`),
-                safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?or=(id.like.*${encodeURIComponent(currentShopId)}*,id.like.${encodeURIComponent(currentShopId)}_*)&select=*&order=date.desc&limit=150`),
-                safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/accounts?shop_id=eq.${encodeURIComponent(currentShopId)}&select=*&limit=1000`),
-                safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/warehouses?shop_id=eq.${encodeURIComponent(currentShopId)}&select=*&limit=50`),
-                safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/shop_settings?shop_id=eq.${encodeURIComponent(currentShopId)}&select=*&limit=5`)
+            let [pRes, tRes, cRes, accRes, whRes, settingsRes] = await Promise.all([
+                safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/products?${shopEq}${prodDeltaQ}&select=*&order=id.asc`),
+                safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/transactions?${shopEq}${txDeltaQ}&select=*&order=created_at.desc`, isDeltaPull ? 500 : 1000, isDeltaPull ? 2000 : 10000),
+                safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?${shopEq}${deltaQ}&select=*&order=date.desc`, 1000, 5000),
+                safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/accounts?${shopEq}${deltaQ}&select=*&order=id.asc`),
+                safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/warehouses?${shopEq}&select=*&limit=50`),
+                safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/shop_settings?${shopEq}&select=*&limit=5`)
             ]);
             State._lastPullIso = new Date().toISOString();
+
+            // 🗄️ دمج التفاضلي مع الكاش المحلي حتى لا نعيد تحميل كل البيانات كل مرة (توفير باقة السيرفر)
+            const mergeCache = (cacheKey, incoming) => {
+                const prev = Array.isArray(State[cacheKey]) ? State[cacheKey] : [];
+                if (!isDeltaPull) { State[cacheKey] = incoming; return incoming; }
+                const map = new Map(prev.map(r => [String(r.id), r]));
+                (incoming || []).forEach(r => map.set(String(r.id), r));
+                const merged = Array.from(map.values());
+                State[cacheKey] = merged;
+                return merged;
+            };
+            cRes = mergeCache('_treasuryCache', cRes);
+            accRes = mergeCache('_accountsCache', accRes);
 
             // 0.1 مزامنة طرق الدفع واسم وهوية المحل الحقيقية من shop_settings (يدعم raw_json و raw_json.pos_settings معاً)
             let realShopNameLoaded = false;
@@ -1837,7 +1959,7 @@
             const dateFilter = `or(and(date_iso.gte.${startISO},date_iso.lte.${endISO}),and(created_at.gte.${startISO}T00:00:00Z,created_at.lte.${endISO}T23:59:59Z))`;
             const url = `${SUPABASE_CONFIG.url}/rest/v1/transactions?select=*&order=created_at.desc&limit=300&and=(${shopFilter},${dateFilter})`;
 
-            const res = await fetch(url, { headers: getSupabaseHeaders() });
+            const res = await sbFetch(url, { headers: getSupabaseHeaders() });
             if (res.ok) {
                 const rows = await res.json();
                 if (Array.isArray(rows) && rows.length > 0) {
@@ -2349,7 +2471,10 @@
         const listEl = document.getElementById('productsList');
         if (!listEl) return;
 
-        const q = State.searchQuery.trim().toLowerCase();
+        const normalizeAr = (v) => String(v || '').toLowerCase()
+            .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+            .replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/[ً-ٰٟ]/g, '').trim();
+        const q = normalizeAr(State.searchQuery);
         const cat = State.selectedCategory;
         const prefs = getPosPrefs();
 
@@ -2367,9 +2492,9 @@
             }
             // Search query filter
             if (!q) return true;
-            const name = (p.name || '').toLowerCase();
-            const code = (p.code || '').toLowerCase();
-            const barcode = (p.barcode || '').toLowerCase();
+            const name = normalizeAr(p.name);
+            const code = normalizeAr(p.code);
+            const barcode = String(p.barcode || '').toLowerCase();
             return name.includes(q) || code.includes(q) || barcode.includes(q);
         });
 
@@ -3221,14 +3346,14 @@
                 // إرسال سحابي في الخلفية دون تعطيل الكاشير
                 (async () => {
                     try {
-                        await fetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
+                        await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
                             method: 'POST',
                             headers: getSupabaseHeaders(),
                             body: JSON.stringify(txPayload)
                         });
 
                         if (prodBatch.length > 0) {
-                            await fetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
+                            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
                                 method: 'POST',
                                 headers: getSupabaseHeaders(),
                                 body: JSON.stringify(prodBatch)
@@ -3236,7 +3361,7 @@
                         }
 
                         if (custPayload && custPayload.length > 0) {
-                            await fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+                            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                                 method: 'POST',
                                 headers: getSupabaseHeaders(),
                                 body: JSON.stringify(custPayload)
@@ -3295,21 +3420,21 @@
         for (const item of queue) {
             try {
                 if (item.txPayload && Array.isArray(item.txPayload) && item.txPayload.length > 0) {
-                    await fetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
+                    await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
                         method: 'POST',
                         headers: getSupabaseHeaders(),
                         body: JSON.stringify(item.txPayload)
                     });
                 }
                 if (item.prodBatch && Array.isArray(item.prodBatch) && item.prodBatch.length > 0) {
-                    await fetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
+                    await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
                         method: 'POST',
                         headers: getSupabaseHeaders(),
                         body: JSON.stringify(item.prodBatch)
                     });
                 }
                 if (item.custPayload && Array.isArray(item.custPayload) && item.custPayload.length > 0) {
-                    await fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+                    await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                         method: 'POST',
                         headers: getSupabaseHeaders(),
                         body: JSON.stringify(item.custPayload)
@@ -3836,7 +3961,7 @@
                             }
                         }
                     ];
-                    fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+                    sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                         method: 'POST',
                         headers: getSupabaseHeaders(),
                         body: JSON.stringify(custUpdatePayload)
@@ -3854,7 +3979,7 @@
                     isManualStockUpdate: true,
                     updatedAt: stockAdjIso
                 }));
-                await fetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
+                await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
                     method: 'POST',
                     headers: getSupabaseHeaders(),
                     body: JSON.stringify(prodBatch)
@@ -3870,11 +3995,11 @@
                 `${currentShopId}_DESK_${invId}`,
                 `${currentShopId}_MOB_${invId}`
             ].filter(Boolean))).map(v => encodeURIComponent(v)).join(',');
-            await fetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?id=in.(${candidateIds})`, {
+            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?id=in.(${candidateIds})`, {
                 method: 'DELETE',
                 headers: getSupabaseHeaders()
             }).catch(() => { });
-            await fetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(invId)}&id=like.${encodeURIComponent(currentShopId)}_*`, {
+            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(invId)}&id=like.${encodeURIComponent(currentShopId)}_*`, {
                 method: 'DELETE',
                 headers: getSupabaseHeaders()
             }).catch(() => { });
@@ -3891,7 +4016,7 @@
                 warehouse: targetWh,
                 raw_json: { shop_id: currentShopId, invoiceId: invId, warehouse: targetWh, voidedAt: voidNowIso }
             }];
-            await fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify(voidPayload)
@@ -4251,12 +4376,12 @@
 
         if (navigator.onLine && isValidPairedShop(currentShopId)) {
             const delNowIso = new Date().toISOString();
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/products?id=eq.${encodeURIComponent(`${currentShopId}_PROD_${cleanId}`)}`, {
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?id=eq.${encodeURIComponent(`${currentShopId}_PROD_${cleanId}`)}`, {
                 method: 'DELETE',
                 headers: getSupabaseHeaders()
             }).catch(() => { });
             // تسجيل Tombstone (void_prod) حتى يحذفه الديسكتوب محلياً ولا يعيد رفعه
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify([{
@@ -4321,11 +4446,11 @@
 
         if (navigator.onLine && isValidPairedShop(currentShopId)) {
             const delNowIso = new Date().toISOString();
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/products?id=eq.${encodeURIComponent(currentShopId + '_PROD_' + targetId)}`, {
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?id=eq.${encodeURIComponent(currentShopId + '_PROD_' + targetId)}`, {
                 method: 'DELETE',
                 headers: getSupabaseHeaders()
             }).catch(() => { });
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify([{
@@ -4670,7 +4795,7 @@
                 enqueueOfflineItem({ id: 'PROD_' + newProdId, prodBatch: [sbRow], createdAt: new Date().toISOString() });
                 showToast(`تم حفظ الصنف (${name}) محلياً في مخزن (${activeWh}) وفي طابور الأوفلاين 📦⚡`, 'info');
             } else {
-                fetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
+                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
                     method: 'POST',
                     headers: getSupabaseHeaders(),
                     body: JSON.stringify([sbRow])
@@ -4850,7 +4975,7 @@
             // تحديث هادئ لقائمة الحسابات من جدول accounts (المصدر الأساسي، مع CONFIG_CUSTOMERS_LIST_ كاحتياطي فقط)
             const sId = State.shopId || CONFIG.SHOP_ID || localStorage.getItem('bayan_mob_shop_id');
             if (sId && sId !== 'SHOP_DEFAULT') {
-                fetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?shop_id=eq.${encodeURIComponent(sId)}&select=*&limit=1000`, { headers: getSupabaseHeaders() })
+                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?shop_id=eq.${encodeURIComponent(sId)}&select=*&limit=1000`, { headers: getSupabaseHeaders() })
                     .then(r => r.ok ? r.json() : [])
                     .then(rows => {
                         if (Array.isArray(rows) && rows.length > 0) {
@@ -5690,13 +5815,13 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         };
 
         if (navigator.onLine) {
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify([sbRow])
             }).catch(() => {});
 
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify([{
@@ -5711,7 +5836,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             }).catch(() => {});
 
             // ترحيل حركة التسوية أيضاً لجدول transactions مع skipStockUpdate: true لظهورها في الديسكتوب دون تدبيل الرصيد
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify([{
@@ -5884,7 +6009,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         showToast('جاري إنشاء ورفع النسخة الاحتياطية للسحابة ⏳...', 'info');
 
         try {
-            const res = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+            const res = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify([{
@@ -7044,14 +7169,14 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
                         raw_json: { ...newAcc, shop_id: currentShopId },
                         updated_at: new Date().toISOString()
                     }];
-                    fetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, {
+                    sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, {
                         method: 'POST',
                         headers: getSupabaseHeaders(),
                         body: JSON.stringify(accRow)
                     }).catch(() => { });
                     MobileIDB.putMany('accounts', [newAcc], currentShopId).catch(() => { });
 
-                    fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+                    sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                         method: 'POST',
                         headers: getSupabaseHeaders(),
                         body: JSON.stringify(payload)
@@ -7162,7 +7287,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         if (!navigator.onLine) {
             enqueueOfflineItem({ id: expId, txPayload, createdAt: nowIso });
         } else {
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify(txPayload)
@@ -7266,9 +7391,9 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             if (!navigator.onLine) {
                 enqueueOfflineItem({ id: rcptId, txPayload, custPayload, createdAt: nowIso });
             } else {
-                fetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
-                fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) }).catch(() => { });
-                fetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, {
+                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
+                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) }).catch(() => { });
+                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, {
                     method: 'POST',
                     headers: getSupabaseHeaders(),
                     body: JSON.stringify([{ id: `${currentShopId}_ACC_${acc.id}`, shop_id: currentShopId, name: acc.name, raw_json: { ...acc, shop_id: currentShopId }, updated_at: nowIso }])
@@ -7384,9 +7509,9 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             if (!navigator.onLine) {
                 enqueueOfflineItem({ id: payId, txPayload, custPayload, createdAt: nowIso });
             } else {
-                fetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
-                fetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) }).catch(() => { });
-                fetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, {
+                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
+                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) }).catch(() => { });
+                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, {
                     method: 'POST',
                     headers: getSupabaseHeaders(),
                     body: JSON.stringify([{ id: `${currentShopId}_ACC_${acc.id}`, shop_id: currentShopId, name: acc.name, raw_json: { ...acc, shop_id: currentShopId }, updated_at: nowIso }])
@@ -7492,9 +7617,9 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         if (!navigator.onLine) {
             enqueueOfflineItem({ id: retId, txPayload, prodBatch, createdAt: nowIso });
         } else {
-            fetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
+            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
             if (prodBatch.length > 0) {
-                fetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(prodBatch) }).catch(() => { });
+                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(prodBatch) }).catch(() => { });
             }
         }
 
@@ -7706,6 +7831,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         checkConnectionStatus: checkServerInfo,
         openPinModal,
         closePinModal,
+        promptShopCredentials,
         submitGateLogin,
         logoutDevice,
         openPairingQrScanner,
