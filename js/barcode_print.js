@@ -1523,9 +1523,9 @@
         ctx.font = '900 34px Arial'; ctx.fillText(shop, 300, 48);
         ctx.fillRect(30, 62, 540, 3);
         if (svg) {
-            const xml = new XMLSerializer().serializeToString(svg);
+            let xml = new XMLSerializer().serializeToString(svg); if (!xml.includes('xmlns=')) xml = xml.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
             const img = new Image();
-            await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml); });
+            await new Promise((res) => { img.onload = res; img.onerror = res; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml); });
             ctx.drawImage(img, 60, 80, 480, 160);
         }
         ctx.font = '900 36px Arial'; ctx.fillText(bottom.trim().replace(/\s+/g,'  '), 300, 292);
