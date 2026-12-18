@@ -1,7 +1,7 @@
 {
   "version": "5.2.59",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-18T14:57:41.983Z",
+  "generatedAt": "2026-12-18T14:58:08.155Z",
   "fileCount": 61,
   "files": {
     "index.html": "a5b4c30d6fb37490eafc67ee2d3c9f806b077b851cca2671f3c647ad872a59b1",
@@ -12,7 +12,7 @@
     "js/acc_vouchers.js": "b51d73520c2333ba616943f2f0168b47e26420342d567450e9a28b581289ebb1",
     "js/app_backup.js": "acb7a8b77ea493c59f75268b98483a4f4f4691bc30dee7d222f4719670c0545b",
     "js/app_export_share.js": "0554d047abfdf3904301d55adeec3a6e1de546d2e2d12fc096419c5906bd72ed",
-    "js/app_license.js": "f235c7ca2e0caa7a893ee0ea85919e3b9b71e02db82c2e3527dffd19fc98594a",
+    "js/app_license.js": "afc0ea62680c0e91e19e4aa53ba1563817de0c72eed1d832ab3f341409551925",
     "js/app_units_payments.js": "28214ea6dc73981f2865a94da15cbd1ffd97ca7743d59f2632ddfc164c94b338",
     "js/barcode.js": "bcc9dd5006afab716d7e51394d2105ea87852cf2994f8fb9912c7693856d3c75",
     "js/barcode_print.js": "aeb2449804225cca801cc9541b2a761c048209107e448e4fc02dea85ed83fc1d",
@@ -41,7 +41,7 @@
     "js/sales_pos.js": "be266c18841fd357658b22cdfcfaa7714585778dd4909ddae81fc752274a21eb",
     "js/sales_purchases.js": "22c28c291bfee0d6b55390a528ee3072814e4e90b0c8883b6e998b887ff0e4cd",
     "js/sales_returns.js": "a5ec05a2a03b4faa75c174d55432d454f2f88bbaac6934250da115c4a623cb7f",
-    "js/salesperson_manager.js": "8f42953723d6ab27038e8a4116503107d859d8899babf999fc28c46e5ade9299",
+    "js/salesperson_manager.js": "ddeed432e421e4eff96cb21face2a709fde1a278e0316dd7ac9cbe834056359a",
     "js/security.js": "a0b5fcfb21e3ffc8b7691e0d1b4884933ad7e9eef7d755b7480e00307cfc54cb",
     "js/settings.js": "e5ed51d13cfeef291e42bd6df9113e997dca880c7b7c2b63ab915133a2dfef90",
     "js/sqlite_manager.js": "12de2228706edea76c167f0408c9bf4906266bf9a8de115bb7856228116676dc",
