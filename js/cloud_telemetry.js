@@ -473,6 +473,36 @@
             return String(raw || '5.2.1').replace(/^v/i, '').trim();
         },
 
+        // رقم إصدار Hot Patch الفعلي: من version.json المحلي المحدّث أو من Electron
+        _resolveCurrentVersion: async function () {
+            const candidates = [this._readCurrentVersionClean()];
+            try {
+                if (typeof window !== 'undefined' && window.require) {
+                    const electron = window.require('electron');
+                    if (electron && electron.ipcRenderer) {
+                        const ver = await electron.ipcRenderer.invoke('get-app-version');
+                        if (ver) candidates.push(String(ver).replace(/^v/i, '').trim());
+                    }
+                }
+            } catch (e) {}
+            try {
+                const res = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+                if (res && res.ok) {
+                    const data = await res.json();
+                    if (data && data.version) candidates.push(String(data.version).replace(/^v/i, '').trim());
+                }
+            } catch (e) {}
+            candidates.sort((a, b) => {
+                const pa = a.split('.').map(n => parseInt(n, 10) || 0);
+                const pb = b.split('.').map(n => parseInt(n, 10) || 0);
+                for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+                    if ((pa[i] || 0) !== (pb[i] || 0)) return (pb[i] || 0) - (pa[i] || 0);
+                }
+                return 0;
+            });
+            return candidates[0] || '5.2.1';
+        },
+
         /**
          * 🖥️ تمييز المنصة بدقة: ديسكتوب Electron أم نسخة الويب / PWA المثبّتة
          */
@@ -708,7 +738,7 @@
                     const sent = await TelegramDevNotify.send(msg, { type: 'first_launch', minInterval: 0 });
                     if (sent) {
                         localStorage.setItem('bayan_dev_first_launch_notified', new Date().toISOString());
-                        const curVer = TelegramDevNotify._readCurrentVersionClean();
+                        const curVer = await TelegramDevNotify._resolveCurrentVersion();
                         localStorage.setItem('bayan_dev_last_reported_version', curVer);
                         if (typeof setStore === 'function') {
                             try { setStore('bayan_dev_last_reported_version', curVer); } catch (_) {}
@@ -731,16 +761,17 @@
                 if (!localStorage.getItem('bayan_dev_first_launch_notified')) return;
                 if (this._updateAlertScheduled) return;
 
-                const curVer = this._readCurrentVersionClean();
+                const curVerPromise = this._resolveCurrentVersion();
                 const prevVer = String(
                     localStorage.getItem('bayan_dev_last_reported_version')
                     || readSafeStore('bayan_dev_last_reported_version', '')
                 ).replace(/^v/i, '').trim();
 
-                if (prevVer === curVer) return;
                 this._updateAlertScheduled = true;
 
                 setTimeout(async () => {
+                    const curVer = await curVerPromise;
+                    if (prevVer === curVer) { this._updateAlertScheduled = false; return; }
                     this._updateAlertScheduled = false;
                     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
