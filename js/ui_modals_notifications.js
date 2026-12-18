@@ -1,23 +1,30 @@
 
 window.sendAlertsWhatsApp = function () {
+    const phoneRaw = document.getElementById('shopPhone1')?.value || document.getElementById('shopPhone')?.value || '';
+    let digits = String(phoneRaw).replace(/\D/g, '');
+    if (!digits) {
+        const warn = '⚠️ لا يوجد رقم هاتف مسجل للمحل. سجّل رقم المحل أولاً من الإعدادات ← بيانات المؤسسة، وبعدها أعد الإرسال.';
+        if (typeof showToast === 'function') showToast(warn, 'warning'); else alert(warn);
+        return;
+    }
+    if (digits.startsWith('0')) digits = '20' + digits.slice(1);
+    const shopName = document.getElementById('shopName')?.value?.trim() || (typeof window.getMerchantStoreName === 'function' ? window.getMerchantStoreName() : '') || '';
     const stats = (typeof window.getSystemNotificationsStats === 'function') ? window.getSystemNotificationsStats() : {};
     const low = stats.activeLowStock || [];
     const exp = stats.activeExpiring || [];
     let msg = '🔔 تنبيهات بيان POS\n';
+    if (shopName) msg += '🏪 المحل: ' + shopName + '\n';
+    msg += '📞 رقم المحل: ' + phoneRaw + '\n';
     if (low.length) {
         msg += '\n⚠️ نواقص البضاعة (' + low.length + '):\n';
-        low.slice(0, 30).forEach(p => { msg += '- ' + (p.name || '') + ' | الرصيد: ' + (p.stock ?? p.qty ?? 0) + '\n'; });
+        low.slice(0, 30).forEach((p, i) => { msg += (i + 1) + '- ' + (p.name || '') + ' | الرصيد: ' + (p.stock ?? p.qty ?? 0) + '\n'; });
     }
     if (exp.length) {
         msg += '\n⏰ صلاحيات قريبة/منتهية (' + exp.length + '):\n';
-        exp.slice(0, 30).forEach(p => { msg += '- ' + (p.name || '') + ' | الصلاحية: ' + (p.expiry || '') + '\n'; });
+        exp.slice(0, 30).forEach((p, i) => { msg += (i + 1) + '- ' + (p.name || '') + ' | الصلاحية: ' + (p.expiry || '') + '\n'; });
     }
     if (!low.length && !exp.length) msg += '\n✅ لا توجد نواقص أو صلاحيات قريبة حالياً.';
-    const phoneRaw = document.getElementById('shopPhone1')?.value || document.getElementById('shopPhone')?.value || '';
-    let digits = String(phoneRaw).replace(/\D/g, '');
-    if (digits.startsWith('0')) digits = '20' + digits.slice(1);
-    const url = digits ? ('https://wa.me/' + digits + '?text=' + encodeURIComponent(msg)) : ('https://wa.me/?text=' + encodeURIComponent(msg));
-    window.open(url, '_blank');
+    window.open('https://wa.me/' + digits + '?text=' + encodeURIComponent(msg), '_blank');
 };
 // ============================================================
 //  النوافذ المنبثقة، الإشعارات، ومعاينة الفواتير (Modals & Notifications)
