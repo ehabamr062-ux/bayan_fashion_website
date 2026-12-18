@@ -1,11 +1,11 @@
 {
   "version": "5.2.38",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-18T12:38:06.449Z",
+  "generatedAt": "2026-12-18T12:41:34.603Z",
   "fileCount": 61,
   "files": {
-    "index.html": "03b45a3b41eb3b100f316b9e429a5898a4d6d56cae17f2ffda792be9b96b675f",
-    "version.json": "680e62a9df12b982a0181f777984122ccb09d746b1cd479c650cc7fa971d33ad",
+    "index.html": "da69ddc27da82e96f6c9fda70a93efa62910420b458c9a101fd06d30c49d196b",
+    "version.json": "9c58b18f1f9f7a88369f0e97170127126775268b52bc13b962d01a378828675f",
     "js/acc_invoices.js": "5be278c00cc2ec94dc1b72739f34335d55d22105884be90207285a5ace24c38e",
     "js/acc_partners.js": "7669df8c7f16431a5834ac1f51cfafb1e7f3a8a8cd3f389d77c4f41cceadf440",
     "js/acc_reports.js": "374b508592f6edbf91b3328f503c73fc2900f750c8d0e30af715838f7879466d",
@@ -51,7 +51,7 @@
     "js/treasury_audit.js": "64d76fc664edb1e4057b8722ffdec0b13b64d0ee2380a97a62dcdc019895becc",
     "js/ui_auth.js": "ac560905f150a8121836b5033ffb85c773c0c4de25a998aa46bfce24c6665e38",
     "js/ui_calculator.js": "6898755b74693c11b4d786a58a111eace6459f54046bab3d3d45bf5399225fcd",
-    "js/ui_modals_notifications.js": "a2642db88a7d49860be4db86285b982df76af25cf7b400b74960e5d78786c102",
+    "js/ui_modals_notifications.js": "a7d675f41e0d1611dcc2f314a4ff178f54e27c0320e6428601261c3a860b871d",
     "js/ui_tabs.js": "390941110305c050206f6f02b853ffc42abf2ba14af8b7c21e2e0825f8824611",
     "js/ui_theme_custom.js": "b16af71404c691bd4bbe9e48e90d06406ec755cac5ffeb03a4b9adf2f84dfb52",
     "js/updater.js": "64ec6e25ae80ffb763aaeaf5a5a2835dd3a889da7ee504935dba94be28e7b3af",
