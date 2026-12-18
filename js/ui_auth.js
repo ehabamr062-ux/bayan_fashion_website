@@ -232,6 +232,50 @@ function updateLoginClock() {
     }
 }
 
+async function _hasExistingSystemUsers() {
+    const mem = (window.users && Array.isArray(window.users) && window.users.length > 0)
+        ? window.users
+        : ((typeof users !== 'undefined' && Array.isArray(users)) ? users : []);
+    if (mem.length > 0) return true;
+    try {
+        const cached = _safeJsonParse(localStorage.getItem('bayan_cached_users'), []);
+        if (Array.isArray(cached) && cached.length > 0) return true;
+    } catch (_) {}
+    try {
+        if (window.BayanSQLite && window.BayanSQLite.isNative && window.BayanSQLite.nativeDb) {
+            const row = window.BayanSQLite.nativeDb.prepare("SELECT 1 FROM users LIMIT 1;").get();
+            if (row) return true;
+        } else if (window.BayanSQLite && window.BayanSQLite.db) {
+            const st = window.BayanSQLite.db.prepare("SELECT 1 FROM users LIMIT 1;");
+            const found = st.step();
+            st.free();
+            if (found) return true;
+        }
+    } catch (_) {}
+    try {
+        const targetDb = window.db || window.bayanDB;
+        if (targetDb && targetDb.users && typeof targetDb.users.count === 'function') {
+            if ((await targetDb.users.count()) > 0) return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
+function _registerFailedAdminPinAttempt() {
+    const state = getLoginLockoutState();
+    let attempts = (state.attempts || 0) + 1;
+    let until = state.until || 0;
+    if (attempts >= 5) {
+        until = Date.now() + 45000;
+        attempts = 0;
+    } else if (until > Date.now()) {
+        // محاولة خاطئة أثناء القفل تمدّه بدل التخمين بلا حد
+        until = Math.max(until, Date.now() + 15000);
+    }
+    setLoginLockoutState(until, attempts);
+    return { until, attempts };
+}
+
 function updateLoginUsersList() {
     const uSelect = document.getElementById('loginUsernameInput');
     const standardForm = document.getElementById('standardLoginForm');
@@ -280,7 +324,11 @@ function updateLoginUsersList() {
 }
 window.updateLoginUsersList = updateLoginUsersList;
 
-window.showFirstTimeSetupManual = function () {
+window.showFirstTimeSetupManual = async function () {
+    if (await _hasExistingSystemUsers()) {
+        if (typeof showToast === 'function') showToast('🚫 النظام مُعدّ بالفعل، لا يمكن استبدال المدير من الإعداد الأول!', 'error');
+        return;
+    }
     const standardForm = document.getElementById('standardLoginForm');
     const setupForm = document.getElementById('firstTimeSetupForm');
     if (standardForm) standardForm.classList.add('hidden');
@@ -617,6 +665,10 @@ async function attemptLogin() {
         }
         const isRescueEarly = isEarlyUserAdmin && _isEmergencyRescuePinMatch(enteredEarly);
         if (now < loginLockoutUntil && !isRescueEarly) {
+            if (enteredEarly && isEarlyUserAdmin) {
+                const extended = _registerFailedAdminPinAttempt();
+                loginLockoutUntil = extended.until;
+            }
             const remainingSec = Math.ceil((loginLockoutUntil - now) / 1000);
             const lockMsg = `⏳ تسجيل الدخول مقفل مؤقتاً لحماية النظام بسبب تكرار المحاولات الخاطئة. يرجى الانتظار (${remainingSec}) ثانية.`;
             if (errorMsgEl) {
@@ -728,7 +780,35 @@ async function attemptLogin() {
             // نجاح الدخول: إعادة تعيين عداد المحاولات الخاطئة وحفظها دائماً
             setLoginLockoutState(0, 0);
 
-            const whName = _resolveLoginWarehouse(foundUser);
+            if (options && options.requirePin) {
+        const lockState = getLoginLockoutState();
+        if (lockState.until > Date.now()) {
+            if (typeof showToast === 'function') showToast('⏳ محاولات الدخول مقفلة مؤقتاً، يرجى الانتظار.', 'warning');
+            return false;
+        }
+        const enteredPin = (typeof window.showCustomPrompt === 'function')
+            ? await window.showCustomPrompt('🔐 أدخل الرقم السري للموظف لإتمام الدخول اليدوي بكارت NFC:', '', 'password')
+            : (typeof prompt === 'function' ? prompt('🔐 أدخل الرقم السري للموظف لإتمام الدخول اليدوي بكارت NFC:') : null);
+        const cleanPin = String(enteredPin || '')
+            .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+            .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+            .trim();
+        const isAdminUser = foundUser.role === 'admin' || foundUser.id === 1 || foundUser.id === '1' || foundUser.isAdmin;
+        let pinOk = !!cleanPin && foundUser.pin != null && (
+            (window.BayanSecurity && typeof window.BayanSecurity.verifyPin === 'function')
+                ? window.BayanSecurity.verifyPin(cleanPin, foundUser.pin)
+                : cleanPin === String(foundUser.pin).trim()
+        );
+        if (!pinOk && isAdminUser && cleanPin && _isEmergencyRescuePinMatch(cleanPin)) pinOk = true;
+        if (!pinOk) {
+            _registerFailedAdminPinAttempt();
+            if (typeof showToast === 'function') showToast('🚫 الرقم السري غير صحيح — تم رفض الدخول اليدوي بكارت NFC!', 'error');
+            return false;
+        }
+        setLoginLockoutState(0, 0);
+    }
+
+    const whName = _resolveLoginWarehouse(foundUser);
             if (typeof setStore === 'function') {
                 setStore('bayan_terminal_warehouse', whName);
             }
@@ -847,6 +927,10 @@ async function attemptLogin() {
 // 💾 النسخ الاحتياطي الطارئ المباشر من شاشة تسجيل الدخول
 // =========================================================================
 window.executeLoginEmergencyBackup = async function () {
+    if (!window.currentUser) {
+        const authorized = await _authorizeLoginScreenRestore();
+        if (!authorized) return;
+    }
     const card = document.getElementById('loginEmergencyBackupCard');
     const title = document.getElementById('loginBackupTitle');
     const iconBox = document.getElementById('loginBackupIconBox');
@@ -874,7 +958,8 @@ window.executeLoginEmergencyBackup = async function () {
         }
 
         if (typeof showToast === 'function') {
-            showToast("✅ تم حفظ وتأمين النسخة الاحتياطية بنجاح على جهازك!", "success");
+            if (success) showToast("✅ تم حفظ وتأمين النسخة الاحتياطية بنجاح على جهازك!", "success");
+            else showToast("❌ تعذر إتمام النسخ الاحتياطي، يرجى المحاولة مرة أخرى.", "error");
         }
     } catch (err) {
         console.error("Login emergency backup error:", err);
@@ -981,6 +1066,11 @@ async function _authorizeLoginScreenRestore() {
         return true;
     }
 
+    const lockState = getLoginLockoutState();
+    if (lockState.until > Date.now()) {
+        if (typeof showToast === 'function') showToast('⏳ محاولات رمز المدير مقفلة مؤقتاً، يرجى الانتظار.', 'warning');
+        return false;
+    }
     const enteredPin = (typeof window.showCustomPrompt === 'function')
         ? await window.showCustomPrompt('🔐 تحقّق أمني: أدخل رمز مرور المدير المسؤول الحالي للمتابعة في الاستعادة من شاشة القفل:', '', 'password')
         : (typeof prompt === 'function' ? prompt('🔐 تحقّق أمني: أدخل رمز مرور المدير المسؤول الحالي للمتابعة في الاستعادة من شاشة القفل:') : null);
@@ -1014,10 +1104,11 @@ async function _authorizeLoginScreenRestore() {
     }
 
     if (!isMatched) {
+        _registerFailedAdminPinAttempt();
         if (typeof showToast === 'function') showToast('🚫 رمز المدير غير صحيح — تم رفض الاستعادة لحماية البيانات!', 'error');
         return false;
     }
-
+    setLoginLockoutState(0, 0);
     _verifiedLoginRestoreExpiresAt = Date.now() + 30000;
     return true;
 }
@@ -1184,7 +1275,7 @@ window.executeLoginEmergencyRestore = async function (input) {
 // =========================================================================
 // 💳 محرك تسجيل الدخول الفوري بكروت NFC / RFID
 // =========================================================================
-function attemptNfcLogin(cardUid) {
+async function attemptNfcLogin(cardUid, options = {}) {
     if (!cardUid) return false;
     const uid = String(cardUid).trim();
     if (!uid) return false;
@@ -1879,6 +1970,9 @@ window.confirmFirstTimeBusinessStep = function () {
 };
 
 window.executeFirstTimeSetup = async function () {
+    if (await _hasExistingSystemUsers()) {
+        return showToast('🚫 النظام مُعدّ بالفعل، لا يمكن استبدال المدير من الإعداد الأول!', 'error');
+    }
     const name = document.getElementById('setupAdminName').value.trim();
     const pin = document.getElementById('setupAdminPin').value.trim();
     const pinConfirm = document.getElementById('setupAdminPinConfirm').value.trim();

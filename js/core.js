@@ -1930,6 +1930,7 @@ function runDbSaveTask(task) {
         return await task();
     }).catch(err => {
         console.error("❌ [DBSaveQueue] خطأ في طابور حفظ قاعدة البيانات:", err);
+        return false;
     });
     dbSaveQueue = nextTask;
     return nextTask;
@@ -1943,6 +1944,7 @@ async function saveData(targetTables = null, deltaOptions = null) {
     isSavingDbData = true;
 
     return runDbSaveTask(async () => {
+        let saveSucceeded = true;
         try {
             let requested = targetTables;
             let delta = deltaOptions;
@@ -2046,12 +2048,13 @@ async function saveData(targetTables = null, deltaOptions = null) {
                             await db.users.bulkDelete(window.deletedItemIds.users);
                             window.deletedItemIds.users = [];
                         }
-                        if (users.length > 0) {
+                        if (users.some(u => u && typeof u.pin === 'string' && /^[•*]+$/.test(u.pin.trim()))) {
+                            // لا نستبدل النجوم برقم معروف ولا نمسح المستخدمين الحاليين
+                            saveSucceeded = false;
+                            console.error('❌ رفض حفظ المستخدمين: رقم سري على شكل نجوم.');
+                        } else if (users.length > 0) {
                             const secureUsers = users.map(u => {
                                 let userPin = u.pin;
-                                if (userPin === '••••') {
-                                    userPin = '1234'; // صمام أمان ضد حفظ النجوم
-                                }
                                 return {
                                     ...u,
                                     pin: (window.BayanSecurity && typeof window.BayanSecurity.encryptPin === 'function')
@@ -2095,8 +2098,9 @@ async function saveData(targetTables = null, deltaOptions = null) {
                 });
             }
 
-            console.log("✅ Data successfully saved incrementally to SQLite.");
+            if (saveSucceeded) console.log("✅ Data successfully saved incrementally to SQLite.");
         } catch (err) {
+            saveSucceeded = false;
             console.error("❌ Failed to save data to SQLite:", err);
         } finally {
             window.accountBalancesCache = {}; // Invalidate balance cache
@@ -2124,6 +2128,7 @@ async function saveData(targetTables = null, deltaOptions = null) {
         }
 
         scheduleNotificationsUpdate();
+        return saveSucceeded;
     });
 }
 
@@ -2282,13 +2287,15 @@ window.saveTransactionChanges = saveTransactionChanges;
 // تحفظ فقط إعدادات النظام في جدول db.settings دون المساس بالأصناف أو الفواتير نهائياً
 // =========================================================================
 async function saveSettingsDirect(settingsObj) {
-    if (!db || !db.settings) return;
+    if (!db || !db.settings) return false;
     try {
         const currentSettings = settingsObj || JSON.parse(getStore('pos_settings') || '{}');
         await db.settings.put({ id: 'main', ...currentSettings });
         console.log("⚡ [Settings] Saved directly to SQLite settings table.");
+        return true;
     } catch(err) {
         console.error("❌ Failed to save settings directly:", err);
+        return false;
     }
 }
 window.saveSettingsDirect = saveSettingsDirect;

@@ -28,6 +28,30 @@ async function _ensureRestoreAuthorized() {
     return false;
 }
 
+async function _createPreRestoreSafetyBackup() {
+    if (typeof window.compileBayanBackupPayload !== 'function') {
+        throw new Error('محرك النسخ الاحتياطي غير جاهز لإنشاء نسخة أمان قبل الاستعادة');
+    }
+    const payload = await window.compileBayanBackupPayload();
+    const core = ['products', 'transactions', 'accounts', 'users', 'warehouses'];
+    for (const key of core) {
+        if (!Array.isArray(payload[key])) throw new Error('نسخة الأمان قبل الاستعادة ناقصة: ' + key);
+    }
+    const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    a.href = url;
+    a.download = `bayan_pre_restore_safety_${d.getFullYear()}_${pad(d.getMonth() + 1)}_${pad(d.getDate())}__${pad(d.getHours())}_${pad(d.getMinutes())}_${pad(d.getSeconds())}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+}
+window._createPreRestoreSafetyBackup = _createPreRestoreSafetyBackup;
+
 async function restoreData(input) {
     if (!(await _ensureRestoreAuthorized())) {
         if (input) input.value = '';
@@ -298,7 +322,22 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
         const hasSettings = data.settings && typeof data.settings === 'object';
         const hasUsers = Array.isArray(data.users) && data.users.length > 0;
 
-        if (prodCount === 0 && txCount === 0 && accCount === 0 && !hasSettings && !hasUsers) {
+        const coreArrays = ['products', 'transactions', 'accounts', 'users', 'warehouses'];
+        const missingCore = coreArrays.filter(key => !Array.isArray(data[key]));
+        const invalidCoreRows =
+            cleanProducts.length !== (Array.isArray(data.products) ? data.products.length : -1) ||
+            cleanTransactions.length !== (Array.isArray(data.transactions) ? data.transactions.length : -1) ||
+            cleanAccounts.length !== (Array.isArray(data.accounts) ? data.accounts.length : -1) ||
+            (Array.isArray(data.users) && data.users.some(u => !u || typeof u !== 'object' || u.id == null || !u.name || !u.role)) ||
+            (Array.isArray(data.warehouses) && data.warehouses.some(w => !w || typeof w !== 'object' || !w.name));
+        const countsMismatch = data.backupCounts && (
+            data.backupCounts.products !== prodCount ||
+            data.backupCounts.transactions !== txCount ||
+            data.backupCounts.accounts !== accCount ||
+            data.backupCounts.users !== (Array.isArray(data.users) ? data.users.length : -1) ||
+            data.backupCounts.warehouses !== cleanWarehouses.length
+        );
+        if (missingCore.length > 0 || !hasSettings || invalidCoreRows || countsMismatch) {
             if (typeof window.resetLoginEmergencyRestoreCard === 'function') {
                 window.resetLoginEmergencyRestoreCard();
             }
@@ -306,10 +345,10 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
                 showCustomAlert({
                     type: 'error',
                     titleText: '❌ ملف فارغ أو غير متوافق',
-                    msg: 'الملف المختار لا يحتوي على أي أصناف أو فواتير أو حسابات تابعة لنظام بَيَان.\n\n🛡️ تم إلغاء العملية فوراً لحماية بياناتك الحالية من المسح.'
+                    msg: 'الملف المختار نسخة ناقصة أو تالفة (جداول أساسية مفقودة أو أعداد غير متطابقة).\n\n🛡️ تم إلغاء العملية فوراً لحماية بياناتك الحالية من المسح.'
                 });
             } else {
-                alert("❌ الملف المختار فارغ أو غير صالح لنظام بَيَان. تم إلغاء العملية لحماية بياناتك.");
+                alert("❌ الملف المختار نسخة ناقصة أو تالفة. تم إلغاء العملية لحماية بياناتك.");
             }
             if (input) input.value = '';
             return;
@@ -333,6 +372,8 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
             await new Promise(r => setTimeout(r, 60));
 
             try {
+                // نسخة أمان من البيانات الحالية قبل أي مسح؛ فشلها يوقف الاستعادة
+                await _createPreRestoreSafetyBackup();
                 // 🛡️ 1. المعالجة الوقائية وتوحيد أرصدة الأصناف (Stock Auto-Healing) وتفريغ الصور في إلكترون
                 cleanProducts.forEach(p => {
                     p.stock = parseFloat(p.stock) || 0;
@@ -921,7 +962,7 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
                     showCustomAlert({
                         type: 'error',
                         titleText: '❌ فشل استعادة النسخة الاحتياطية',
-                        msg: `حدث خطأ غير متوقع أثناء كتابة البيانات:\n${err.message || err}\n\nتم إلغاء العملية لحماية بياناتك.`
+                        msg: `حدث خطأ غير متوقع أثناء كتابة البيانات:\n${err.message || err}\n\nتم إنشاء نسخة أمان قبل الاستعادة في مجلد التنزيلات، ويمكن استعادتها عند الحاجة.`
                     });
                 } else {
                     alert("❌ فشل استعادة النسخة الاحتياطية: " + (err.message || err));
@@ -1378,7 +1419,8 @@ window.compileBayanBackupPayload = async function() {
                 }
             }
         } catch (e) {
-            console.warn(`[Backup] Chunked read notice on ${tableName}:`, e && e.message ? e.message : e);
+            console.error(`[Backup] Failed reading table ${tableName}:`, e);
+            throw new Error(`فشل قراءة جدول ${tableName} أثناء النسخ الاحتياطي: ${e && e.message ? e.message : e}`);
         }
         if (Array.isArray(fallbackArr) && fallbackArr.length > 0) return fallbackArr;
         return result;
@@ -1558,6 +1600,13 @@ window.compileBayanBackupPayload = async function() {
     const data = {
         version: window.appVersion || "5.2.1",
         backupDate: new Date().toISOString(),
+        backupCounts: {
+            products: productsData.length,
+            transactions: transactionsData.length,
+            accounts: accountsData.length,
+            users: securedUsers.length,
+            warehouses: warehousesData.length
+        },
         hwid: activeHwid,
         deviceMachineId: activeHwid,
         products: productsData,
@@ -1794,7 +1843,6 @@ window.executeAutoBackupToFile = async function(silent = false, isManual = false
         }
 
         const data = await window.compileBayanBackupPayload();
-        setStore('pos_last_backup_time', Date.now());
 
         if (ipc && typeof ipc.invoke === 'function') {
             try {
@@ -1962,6 +2010,7 @@ window.executeAutoBackupToFile = async function(silent = false, isManual = false
             }
         }
         
+        if (success) setStore('pos_last_backup_time', Date.now());
         return success;
     } catch(globalBackupErr) {
         console.error("Global backup error:", globalBackupErr);

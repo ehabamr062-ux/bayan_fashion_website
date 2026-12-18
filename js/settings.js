@@ -46,9 +46,12 @@ async function saveSettings() {
     const finalPhones = ['', '', '', ''];
     let invalidPhoneFound = false;
 
+    const phonesLoaded = document.getElementById('shopPhone1')?.dataset?.settingsLoaded === '1';
     for (let i = 0; i < 4; i++) {
         const val = rawPhones[i];
-        if (isValidFlexiblePhone(val)) {
+        if (!val && !phonesLoaded && prevPhones[i]) {
+            finalPhones[i] = prevPhones[i];
+        } else if (isValidFlexiblePhone(val)) {
             finalPhones[i] = val;
         } else {
             invalidPhoneFound = true;
@@ -63,7 +66,10 @@ async function saveSettings() {
 
     const getVal = (id, fallback) => {
         const el = document.getElementById(id);
-        return el ? el.value : fallback;
+        if (!el) return fallback;
+        // خانة لم تُحمّل بعد وقيمتها فارغة: لا نمسح القيمة المحفوظة
+        if (el.dataset && el.dataset.settingsLoaded !== '1' && String(el.value || '').trim() === '' && fallback) return fallback;
+        return el.value;
     };
     const getChk = (id, fallback) => {
         const el = document.getElementById(id);
@@ -122,10 +128,17 @@ async function saveSettings() {
     if (typeof applyBusinessTypeUI === 'function') applyBusinessTypeUI();
     if (typeof updateSalesBadgeUI === 'function') updateSalesBadgeUI();
 
-    if (typeof window.saveSettingsDirect === 'function') {
-        await window.saveSettingsDirect(settings);
-    } else {
-        await saveData();
+    let settingsSaved = false;
+    try {
+        settingsSaved = (typeof window.saveSettingsDirect === 'function')
+            ? await window.saveSettingsDirect(settings)
+            : await saveData();
+    } catch (saveErr) {
+        console.error('Save settings failed:', saveErr);
+        settingsSaved = false;
+    }
+    if (settingsSaved === false) {
+        return showToast("❌ فشل حفظ الإعدادات، لم يتم تأكيد الحفظ في قاعدة البيانات!", "error");
     }
     if (typeof window.checkAndRunPeriodicBackup === 'function') {
         window.checkAndRunPeriodicBackup();
@@ -460,6 +473,10 @@ try {
 
 function loadSettings() {
     const settings = JSON.parse(getStore('pos_settings') || '{}');
+    ['shopName','shopAddress','shopPhone1','shopPhone2','shopPhone3','shopPhone4','printFooterMsg','printSocialQrLink','printSocialQr2Link','appCurrencySymbol','appCurrencyName','appTaxPercent','dailyTaxSeqLimit','autoBackupInterval'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.dataset) el.dataset.settingsLoaded = '1';
+    });
 
     if (settings.name) {
         document.getElementById('shopName').value = settings.name;
@@ -672,16 +689,14 @@ function applyPermissions() {
     }
 
     // 3. 🔒 التحكم في ظهور أزرار وملخصات الأرباح (شاشة البيع وتقرير الحركة اليومية)
-    let canViewProfits = (typeof hasPermission === 'function') ? hasPermission('general_profits') : true;
+    let canViewProfits = (typeof hasPermission === 'function') ? hasPermission('general_profits') : false;
 
     if (typeof currentUser !== 'undefined' && currentUser) {
-        const uTarget = (typeof users !== 'undefined') ? users.find(u => u.pin === currentUser.pin) || currentUser : currentUser;
+        const uTarget = (typeof users !== 'undefined') ? users.find(u => currentUser.id != null && u.id != null && String(u.id) === String(currentUser.id)) || currentUser : currentUser;
         if (uTarget && uTarget.permissions && uTarget.permissions.general) {
-            if (uTarget.permissions.general.hideProfits !== undefined) {
-                canViewProfits = !uTarget.permissions.general.hideProfits;
-            } else if (uTarget.permissions.general.profits !== undefined) {
-                canViewProfits = !!uTarget.permissions.general.profits;
-            }
+            canViewProfits = (uTarget.role === 'admin')
+                ? uTarget.permissions.general.hideProfits !== true && uTarget.permissions.general.profits !== false
+                : (uTarget.permissions.general.profits === true && uTarget.permissions.general.hideProfits !== true);
         }
     }
 
@@ -698,29 +713,29 @@ function applyPermissions() {
     }
 
     // 3.5 🔒 التحكم في ظهور وصلاحية أزرار شريط التنقل والبحث في فواتير البيع
-    let canNavigateDocs = true;
+    let canNavigateDocs = false;
     if (typeof currentUser !== 'undefined' && currentUser) {
         if (currentUser.role === 'admin') {
             canNavigateDocs = true;
         } else {
             const uTarget = (typeof users !== 'undefined' && Array.isArray(users))
                 ? users.find(u =>
-                    (currentUser.id != null && u.id != null && String(u.id) === String(currentUser.id)) ||
-                    (u.pin != null && currentUser.pin != null && String(u.pin).trim() === String(currentUser.pin).trim()) ||
-                    (currentUser.name && u.name && u.name.trim() === currentUser.name.trim())
+                    (currentUser.id != null && u.id != null && String(u.id) === String(currentUser.id))
                 ) || currentUser
                 : currentUser;
 
             if (uTarget && uTarget.permissions) {
-                if (uTarget.permissions.general && uTarget.permissions.general.hidePosNav !== undefined) {
-                    canNavigateDocs = !uTarget.permissions.general.hidePosNav;
+                if (uTarget.permissions.general && uTarget.permissions.general.hidePosNav === true) {
+                    canNavigateDocs = false;
                 } else if (uTarget.permissions.docs && uTarget.permissions.docs.navigate !== undefined) {
                     canNavigateDocs = !!uTarget.permissions.docs.navigate;
+                } else if (uTarget.permissions.general && uTarget.permissions.general.showPosNav !== undefined) {
+                    canNavigateDocs = !!uTarget.permissions.general.showPosNav;
                 } else {
-                    canNavigateDocs = (typeof hasPermission === 'function') ? hasPermission('docs_navigate') : true;
+                    canNavigateDocs = (typeof hasPermission === 'function') ? hasPermission('docs_navigate') : false;
                 }
             } else {
-                canNavigateDocs = (typeof hasPermission === 'function') ? hasPermission('docs_navigate') : true;
+                canNavigateDocs = (typeof hasPermission === 'function') ? hasPermission('docs_navigate') : false;
             }
         }
     }
@@ -740,7 +755,7 @@ function applyPermissions() {
     // 3.2 🔒 التحكم في ظهور رصيد الدرج والرصيد السابق والنهائي بتقرير الحركة اليومية
     let hideDrawerBalance = (typeof hasPermission === 'function') ? (hasPermission('ui_hide_drawer_balance') || hasPermission('hide_drawer_balance')) : false;
     if (typeof currentUser !== 'undefined' && currentUser) {
-        const uTarget = (typeof users !== 'undefined') ? users.find(u => u.pin === currentUser.pin) || currentUser : currentUser;
+        const uTarget = (typeof users !== 'undefined') ? users.find(u => currentUser.id != null && u.id != null && String(u.id) === String(currentUser.id)) || currentUser : currentUser;
         if (uTarget && uTarget.permissions && uTarget.permissions.general) {
             if (uTarget.permissions.general.hideDrawerBalance !== undefined) {
                 hideDrawerBalance = !!uTarget.permissions.general.hideDrawerBalance;
@@ -764,7 +779,7 @@ function applyPermissions() {
     let hideNew = (typeof hasPermission === 'function') ? hasPermission('ui_hide_new') : false;
 
     if (typeof currentUser !== 'undefined' && currentUser) {
-        const uTarget = (typeof users !== 'undefined') ? users.find(u => u.pin === currentUser.pin) || currentUser : currentUser;
+        const uTarget = (typeof users !== 'undefined') ? users.find(u => currentUser.id != null && u.id != null && String(u.id) === String(currentUser.id)) || currentUser : currentUser;
         if (uTarget) {
             try {
                 if (uTarget.lockPriceEdit !== undefined) currentUser.lockPriceEdit = !!uTarget.lockPriceEdit;
@@ -1017,7 +1032,7 @@ function saveManualNfcUid(scannedUid) {
     if (isLoginOpen && !window.isListeningForNfcRegistration) {
         closeNfcRegistrationModal();
         if (typeof attemptNfcLogin === 'function') {
-            attemptNfcLogin(uid);
+            attemptNfcLogin(uid, { manual: true, requirePin: true });
         }
         return;
     }
@@ -1163,7 +1178,7 @@ function renderUsersTable() {
     }
 }
 
-function toggleFreezeUser(idx) {
+async function toggleFreezeUser(idx) {
     if (typeof checkPermission === 'function' && !checkPermission('general_settings')) {
         return showToast("🚫 ليس لديك صلاحية تجميد أو تنشيط المستخدمين!", "error");
     }
@@ -1171,9 +1186,16 @@ function toggleFreezeUser(idx) {
     if (!u) return;
     if (u.id === 1 || u.role === 'admin' || u.name === 'المدير') return showToast("🛡️ لا يمكن تجميد حساب مدير النظام الرئيسي!", "error");
 
+    const prevFrozen = u.isFrozen;
     u.isFrozen = !u.isFrozen;
     window.users = users;
-    saveData();
+    const freezeSaved = await saveUsersDirectlyToDb();
+    if (!freezeSaved) {
+        u.isFrozen = prevFrozen;
+        renderUsersTable();
+        return showToast("❌ فشل حفظ حالة الحساب في قاعدة البيانات!", "error");
+    }
+    saveData('users');
     renderUsersTable();
     if (typeof updateLoginUsersList === 'function') updateLoginUsersList();
 
@@ -1183,7 +1205,7 @@ function toggleFreezeUser(idx) {
     if (typeof logAuditAction === 'function') logAuditAction(u.isFrozen ? 'تجميد موظف' : 'تفعيل موظف', `الاسم: ${u.name}`);
 
     // لو كان المستخدم المجمّد هو نفسه المستخدم المسجل حالياً → تسجيل خروج فوري
-    if (currentUser && (currentUser.id === u.id || currentUser.pin === u.pin) && u.isFrozen) {
+    if (currentUser && (currentUser.id != null && u.id != null && String(currentUser.id) === String(u.id)) && u.isFrozen) {
         setTimeout(() => {
             if (typeof logoutUser === 'function') logoutUser();
             else if (typeof openLoginModal === 'function') openLoginModal();
@@ -1242,7 +1264,7 @@ function changeUserPin(idx) {
 }
 window.changeUserPin = changeUserPin;
 
-function executeChangeUserPin(idx) {
+async function executeChangeUserPin(idx) {
     if (typeof checkPermission === 'function' && !checkPermission('general_settings')) {
         return showToast("🚫 ليس لديك صلاحية تعديل رموز المستخدمين!", "error");
     }
@@ -1273,8 +1295,9 @@ function executeChangeUserPin(idx) {
     const securePin = (window.BayanSecurity && typeof window.BayanSecurity.encryptPin === 'function')
         ? window.BayanSecurity.encryptPin(cleanPin)
         : cleanPin;
+    const prevPin = u.pin;
     u.pin = securePin;
-    if (currentUser && (currentUser.id === u.id || currentUser.name === u.name)) {
+    if (currentUser && (currentUser.id != null && u.id != null && String(currentUser.id) === String(u.id))) {
         if (typeof window.setCurrentUserInternal === 'function') {
             window.setCurrentUserInternal({ ...currentUser, pin: securePin });
         } else {
@@ -1285,10 +1308,10 @@ function executeChangeUserPin(idx) {
             setStore('pos_session_user', JSON.stringify({ userName: currentUser.name, warehouseName: currentUser.warehouseName }));
         }
     }
-    if (typeof saveUsersDirectlyToDb === 'function') {
-        saveUsersDirectlyToDb();
-    } else {
-        saveData();
+    const pinSaved = (typeof saveUsersDirectlyToDb === 'function') ? await saveUsersDirectlyToDb() : await saveData('users');
+    if (pinSaved === false) {
+        u.pin = prevPin;
+        return showToast("❌ فشل حفظ الرمز الجديد في قاعدة البيانات!", "error");
     }
     renderUsersTable();
     if (typeof updateLoginUsersList === 'function') updateLoginUsersList();
@@ -1347,7 +1370,7 @@ function openCopyPermissionsModal(targetIdx) {
     document.body.insertAdjacentHTML('beforeend', modalHtml);
 }
 
-function executeCopyPermissions(targetIdx) {
+async function executeCopyPermissions(targetIdx) {
     if (typeof checkPermission === 'function' && !checkPermission('general_settings')) {
         return showToast("🚫 ليس لديك صلاحية إدارة وصلاحيات المستخدمين!", "error");
     }
@@ -1358,7 +1381,11 @@ function executeCopyPermissions(targetIdx) {
     const targetUser = users[targetIdx];
 
     if (!sourceUser || !targetUser) return;
+    if ((!currentUser || currentUser.role !== 'admin') && (sourceUser.role === 'admin' || targetUser.role === 'admin')) {
+        return showToast("🚫 صلاحيات المدير لا ينسخها إلا مدير!", "error");
+    }
 
+    const targetSnapshot = JSON.parse(JSON.stringify(targetUser));
     // نسخ الصلاحيات والدور بعمق (مع حماية رتبة المدير الأساسي رقم 1 من الانخفاض)
     if (targetUser.id !== 1 && targetUser.id !== '1') {
         targetUser.role = sourceUser.role;
@@ -1378,8 +1405,14 @@ function executeCopyPermissions(targetIdx) {
         targetUser.assignedWarehouse = sourceUser.assignedWarehouse;
     }
 
-    saveUsersDirectlyToDb();
-    saveData();
+    const copySaved = await saveUsersDirectlyToDb();
+    if (!copySaved) {
+        users[targetIdx] = targetSnapshot;
+        window.users = users;
+        renderUsersTable();
+        return showToast("❌ فشل حفظ الصلاحيات المنسوخة في قاعدة البيانات!", "error");
+    }
+    saveData('users');
     renderUsersTable();
     const modal = document.getElementById('copyPermModalOverlay');
     if (modal) modal.remove();
@@ -1410,11 +1443,15 @@ window.onUserWarehouseScopeChange = onUserWarehouseScopeChange;
 
 // 🔒 حفظ وتثبيت جدول المستخدمين في SQLite مرة واحدة فقط بشكل ذري لمنع الكتابة المكررة
 async function saveUsersDirectlyToDb() {
-    if (!Array.isArray(users)) return;
+    if (!Array.isArray(users)) return false;
     window.users = users;
+    if (users.some(u => u && typeof u.pin === 'string' && /^[•*]+$/.test(u.pin.trim()))) {
+        console.error('❌ رفض حفظ المستخدمين: رقم سري على شكل نجوم بدون قيمة حقيقية.');
+        if (typeof showToast === 'function') showToast("❌ لم يتم الحفظ: الرقم السري ظاهر كنجوم، أعد إدخاله أولاً!", "error");
+        return false;
+    }
     const secureUsers = users.map(u => {
         let userPin = u.pin;
-        if (userPin === '••••') userPin = '1234';
         return {
             ...u,
             pin: (window.BayanSecurity && typeof window.BayanSecurity.encryptPin === 'function')
@@ -1446,9 +1483,13 @@ async function saveUsersDirectlyToDb() {
                 window.BayanSQLite.schedulePersist(100);
             }
             console.log("🔒 [SQLite Users] تم حفظ وتثبيت كافة المستخدمين عبر db.users بنجاح.");
+        } else {
+            return false;
         }
+        return true;
     } catch (e) {
         console.error("❌ فشل الحفظ المباشر للمستخدمين في SQLite:", e);
+        return false;
     }
 }
 window.saveUsersDirectlyToDb = saveUsersDirectlyToDb;
@@ -1488,6 +1529,9 @@ async function addUser() {
         .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
         .trim();
     let role = document.getElementById('newUserRole').value;
+    if (role === 'admin' && (!currentUser || currentUser.role !== 'admin')) {
+        return showToast("🚫 إنشاء أو تعديل حساب مدير للمدير فقط!", "error");
+    }
     const nfcUid = (document.getElementById('newUserNfcUid') ? document.getElementById('newUserNfcUid').value.trim() : '');
     let warehouseScope = document.getElementById('newUserWarehouseScope') ? document.getElementById('newUserWarehouseScope').value : 'all';
     const invoiceScope = document.getElementById('newUserInvoiceScope') ? document.getElementById('newUserInvoiceScope').value : (role === 'admin' ? 'all' : 'user_only');
@@ -1714,19 +1758,29 @@ async function addUser() {
     };
 
     const isUpdating = !!window.editingUserId;
+    let prevUserSnapshot = null;
+    let prevUserIdx = -1;
     if (window.editingUserId) {
-        const idx = users.findIndex(u => u.id === window.editingUserId);
-        if (idx !== -1) users[idx] = newUser;
+        const idx = users.findIndex(u => String(u.id) === String(window.editingUserId));
+        prevUserIdx = idx;
+        if (idx !== -1) { prevUserSnapshot = users[idx]; users[idx] = newUser; }
         window.editingUserId = null;
     } else {
         users.push(newUser);
     }
 
     // 🔒 حفظ مباشر وتثبيت قطعي في SQLite فوراً بدون تأخير
-    await saveUsersDirectlyToDb();
+    const userSaved = await saveUsersDirectlyToDb();
+    if (!userSaved) {
+        if (prevUserIdx !== -1 && prevUserSnapshot) users[prevUserIdx] = prevUserSnapshot;
+        else users = users.filter(u => u !== newUser);
+        window.users = users;
+        renderUsersTable();
+        return showToast("❌ فشل حفظ بيانات الموظف في قاعدة البيانات!", "error");
+    }
 
     // مزامنة فورية للجلسة الحالية إذا قام المستخدم بتعديل بيانات حسابه المفتوح
-    if (currentUser && (currentUser.id === newUser.id || currentUser.name === newUser.name)) {
+    if (currentUser && (currentUser.id != null && newUser.id != null && String(currentUser.id) === String(newUser.id))) {
         const updated = { ...currentUser, ...newUser };
         if (typeof window.setCurrentUserInternal === 'function') {
             window.setCurrentUserInternal(updated);
@@ -1778,6 +1832,9 @@ function editUser(idx) {
     }
     const u = users[idx];
     if (!u) return;
+    if (u.role === 'admin' && (!currentUser || currentUser.role !== 'admin')) {
+        return showToast("🚫 تعديل حساب المدير للمدير فقط!", "error");
+    }
     window.editingUserId = u.id;
     document.getElementById('newUserName').value = u.name;
     const pinInput = document.getElementById('newUserPin');
@@ -2502,11 +2559,11 @@ function deleteUser(idx) {
         return showToast("⚠️ لا يمكن حذف آخر مستخدم في النظام!", "error");
     }
 
-    if (currentUser && (currentUser.id === u.id || currentUser.pin === u.pin)) {
+    if (currentUser && (currentUser.id != null && u.id != null && String(currentUser.id) === String(u.id))) {
         return showToast("🚫 لا يمكنك حذف حسابك الحالي أثناء تسجيل الدخول به!", "error");
     }
 
-    const doDeleteUser = () => {
+    const doDeleteUser = async () => {
         if (typeof addToTrash === 'function') addToTrash('user', u, `مستخدم: ${u.name}`);
         const deletedName = u.name;
         const deletedId = u.id;
@@ -2523,8 +2580,14 @@ function deleteUser(idx) {
             db.users.delete(deletedId).catch(e => console.warn("Direct db.users.delete notice:", e));
         }
 
-        saveData();
-        saveUsersDirectlyToDb();
+        const deleteSaved = await saveUsersDirectlyToDb();
+        if (!deleteSaved) {
+            users.splice(idx, 0, u);
+            window.users = users;
+            renderUsersTable();
+            return showToast("❌ فشل حذف الموظف من قاعدة البيانات!", "error");
+        }
+        saveData('users');
         renderUsersTable();
 
         // تحديث فوري لقائمة المستخدمين في شاشة تسجيل الدخول بدون تسجيل خروج
@@ -2632,11 +2695,8 @@ function checkPermission(action) {
 
     // إعادة التحقق من المستخدم مقابل مصفوفة users الحقيقية من SQLite بمرونة وأمان
     if (typeof users !== 'undefined' && Array.isArray(users) && users.length > 0) {
-        const pin = currentUser.pin;
         const realUser = users.find(u =>
-            (currentUser.id != null && u.id != null && String(u.id) === String(currentUser.id)) ||
-            (u.pin != null && pin != null && String(u.pin).trim() === String(pin).trim()) ||
-            (currentUser.name && u.name && u.name.trim() === currentUser.name.trim())
+            (currentUser.id != null && u.id != null && String(u.id) === String(currentUser.id))
         );
         if (!realUser) {
             // المستخدم غير موجود في قاعدة البيانات → تنبيه وتحويل نظيف لشاشة تسجيل الدخول
@@ -2693,7 +2753,7 @@ function checkPermission(action) {
         }
 
         if (action === 'general_profits' || action === 'profits') {
-            const isProfitsBlocked = realUser.permissions?.general && (realUser.permissions.general.hideProfits === true || realUser.permissions.general.profits === false);
+            const isProfitsBlocked = !(realUser.permissions?.general && realUser.permissions.general.profits === true && realUser.permissions.general.hideProfits !== true);
             if (isProfitsBlocked) {
                 showCustomAlert({
                     type: 'error',
@@ -2706,9 +2766,9 @@ function checkPermission(action) {
         }
 
         if (action === 'docs_navigate' || action === 'navigate' || action === 'pos_navigate') {
-            const isBlocked = (realUser.permissions?.general && realUser.permissions.general.showPosNav === false) ||
-                (realUser.permissions?.general && realUser.permissions.general.hidePosNav === true) ||
-                (realUser.permissions?.docs && realUser.permissions.docs.navigate === false);
+            const isBlocked = !(((realUser.permissions?.general && realUser.permissions.general.showPosNav === true) ||
+                (realUser.permissions?.docs && realUser.permissions.docs.navigate === true)) &&
+                !(realUser.permissions?.general && realUser.permissions.general.hidePosNav === true));
             if (isBlocked) {
                 showCustomAlert({
                     type: 'error',
@@ -2770,7 +2830,7 @@ function checkPermission(action) {
             }
             if (module === 'general' && perm === 'shortcuts') {
                 if (userPerms.shortcuts !== undefined) return !!userPerms.shortcuts && !!userPerms.settings;
-                return !!userPerms.settings;
+                return false; // الاختصارات مقفولة ما لم تُمنح صراحة
             }
             if (userPerms[perm]) return true;
         }
@@ -2798,10 +2858,17 @@ function checkPermission(action) {
         return true;
     }
 
+    if (action === 'general_profits' || action === 'profits') {
+        if (!(currentUser.permissions?.general && currentUser.permissions.general.profits === true && currentUser.permissions.general.hideProfits !== true)) {
+            showCustomAlert({ type: 'error', titleText: '🚫 وصول مرفوض', msg: 'عذراً، تم تعطيل رؤية الأرباح لهذا الحساب.' });
+            return false;
+        }
+        return true;
+    }
     if (action === 'docs_navigate' || action === 'navigate' || action === 'pos_navigate') {
-        const isBlocked = (currentUser.permissions?.general && currentUser.permissions.general.showPosNav === false) ||
-            (currentUser.permissions?.general && currentUser.permissions.general.hidePosNav === true) ||
-            (currentUser.permissions?.docs && currentUser.permissions.docs.navigate === false);
+        const isBlocked = !(((currentUser.permissions?.general && currentUser.permissions.general.showPosNav === true) ||
+            (currentUser.permissions?.docs && currentUser.permissions.docs.navigate === true)) &&
+            !(currentUser.permissions?.general && currentUser.permissions.general.hidePosNav === true));
         if (isBlocked) {
             showCustomAlert({
                 type: 'error',
@@ -2863,7 +2930,7 @@ function checkPermission(action) {
         }
         if (module === 'general' && perm === 'shortcuts') {
             if (userPerms.shortcuts !== undefined) return !!userPerms.shortcuts && !!userPerms.settings;
-            return !!userPerms.settings;
+            return false; // الاختصارات مقفولة ما لم تُمنح صراحة
         }
         if (userPerms[perm]) return true;
     }
@@ -2881,9 +2948,7 @@ function hasPermission(action) {
     // ✅ أمان: التحقق من المستخدم مقابل مصفوفة users من SQLite بمرونة وأمان
     if (typeof users !== 'undefined' && Array.isArray(users) && users.length > 0) {
         const realUser = users.find(u =>
-            (currentUser.id != null && u.id != null && String(u.id) === String(currentUser.id)) ||
-            (u.pin != null && currentUser.pin != null && String(u.pin).trim() === String(currentUser.pin).trim()) ||
-            (currentUser.name && u.name && u.name.trim() === currentUser.name.trim())
+            (currentUser.id != null && u.id != null && String(u.id) === String(currentUser.id))
         );
         if (!realUser) return false;
         if (realUser.isFrozen) return false;
@@ -2968,11 +3033,7 @@ function hasPermission(action) {
         }
 
         if (action === 'general_profits' || action === 'profits') {
-            if (realUser.permissions?.general) {
-                if (realUser.permissions.general.hideProfits === true || realUser.permissions.general.profits === false) return false;
-                return true;
-            }
-            return false;
+            return !!(realUser.permissions?.general && realUser.permissions.general.profits === true && realUser.permissions.general.hideProfits !== true);
         }
 
         if (!realUser.permissions) return false;
@@ -3017,15 +3078,15 @@ function hasPermission(action) {
             }
             if (module === 'general' && perm === 'shortcuts') {
                 if (userPerms.shortcuts !== undefined) return !!userPerms.shortcuts && !!userPerms.settings;
-                return !!userPerms.settings;
+                return false; // الاختصارات مقفولة ما لم تُمنح صراحة
             }
             if (action === 'ui_hide_drawer_balance' || action === 'hide_drawer_balance' || (module === 'general' && (perm === 'ui_hide_drawer_balance' || perm === 'hide_drawer_balance'))) {
                 return !!(userPerms && (userPerms.hideDrawerBalance || userPerms.drawerBalance === false));
             }
             if (action === 'general_drawer_balance' || action === 'drawer_balance' || (module === 'general' && (perm === 'drawer_balance' || perm === 'drawerBalance'))) {
-                if (userPerms.hideDrawerBalance !== undefined) return !userPerms.hideDrawerBalance;
+                if (userPerms.hideDrawerBalance !== undefined) return !userPerms.hideDrawerBalance && userPerms.drawerBalance === true;
                 if (userPerms.drawerBalance !== undefined) return !!userPerms.drawerBalance;
-                return true;
+                return false;
             }
             return !!userPerms[perm];
         }
@@ -3108,6 +3169,9 @@ function hasPermission(action) {
         return false;
     }
 
+    if (action === 'general_profits' || action === 'profits') {
+        return !!(currentUser.permissions?.general && currentUser.permissions.general.profits === true && currentUser.permissions.general.hideProfits !== true);
+    }
     if (!currentUser.permissions) return false;
     const { module, perm } = resolvePermissionKey(action);
     const userPerms = currentUser.permissions[module];
@@ -3150,7 +3214,7 @@ function hasPermission(action) {
         }
         if (module === 'general' && perm === 'shortcuts') {
             if (userPerms.shortcuts !== undefined) return !!userPerms.shortcuts && !!userPerms.settings;
-            return !!userPerms.settings;
+            return false; // الاختصارات مقفولة ما لم تُمنح صراحة
         }
         if (action === 'ui_hide_drawer_balance' || action === 'hide_drawer_balance' || (module === 'general' && (perm === 'ui_hide_drawer_balance' || perm === 'hide_drawer_balance'))) {
             return !!(userPerms && (userPerms.hideDrawerBalance || userPerms.drawerBalance === false));
@@ -3263,6 +3327,7 @@ async function deleteWarehouse(idx) {
             await trashManager.moveToTrash(trashPayload, 'warehouse', `مخزن: ${targetWH.name}`);
         }
 
+        const fallbackWarehouse = (warehouses.find(w => w !== targetWH && w.name === 'المخزن الرئيسي') || warehouses.find(w => w !== targetWH) || {}).name || 'المخزن الرئيسي';
         warehouses.splice(idx, 1);
         // 🗄️ حذف المخزن فعلياً من جدول warehouses في SQLite حتى لا يعود بعد إعادة التشغيل
         try {
@@ -3278,8 +3343,8 @@ async function deleteWarehouse(idx) {
         if (typeof users !== 'undefined' && Array.isArray(users)) {
             users.forEach(u => {
                 if (u.assignedWarehouse === targetWH.name) {
-                    u.warehouseScope = 'all';
-                    u.assignedWarehouse = '';
+                    u.warehouseScope = 'specific';
+                    u.assignedWarehouse = fallbackWarehouse;
                 }
             });
             renderUsersTable();
@@ -3330,6 +3395,11 @@ function saveWarehouse() {
         const w = warehouses[idx];
         if (w) {
             const oldName = w.name;
+            if (warehouses.some((other, otherIdx) => otherIdx !== idx && String(other.name || '').trim().toLowerCase() === name.toLowerCase())) {
+                if (typeof showToast === 'function') showToast("اسم هذا المخزن مسجل بالفعل، لا يمكن إعادة التسمية إليه!", "warning");
+                else alert("اسم المخزن مسجل بالفعل");
+                return;
+            }
             w.name = name;
             w.address = address;
 
