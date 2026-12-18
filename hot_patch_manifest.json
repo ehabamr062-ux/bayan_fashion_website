@@ -1,11 +1,11 @@
 {
   "version": "5.2.27",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-18T01:24:58.369Z",
+  "generatedAt": "2026-12-18T01:27:26.815Z",
   "fileCount": 61,
   "files": {
-    "index.html": "78de7610a9f5522ca6c81e5f3210e14692e81de7315d6a66f4fc1556e3eec6ff",
-    "version.json": "b72894a9a53c217f3b0003337b4f7d6ad8863a0754954f90a5090b2e4fc0adff",
+    "index.html": "e65fa72ea3b8c74401ea375cd26ed8bd79dd44ec6d0b70170574971c3f4ad8e2",
+    "version.json": "2ba2a976b2c9b0d3bda6e57dafe8843624c825819b4defe92908f7a75eadb52b",
     "js/acc_invoices.js": "5be278c00cc2ec94dc1b72739f34335d55d22105884be90207285a5ace24c38e",
     "js/acc_partners.js": "7669df8c7f16431a5834ac1f51cfafb1e7f3a8a8cd3f389d77c4f41cceadf440",
     "js/acc_reports.js": "374b508592f6edbf91b3328f503c73fc2900f750c8d0e30af715838f7879466d",
@@ -44,7 +44,7 @@
     "js/salesperson_manager.js": "8f42953723d6ab27038e8a4116503107d859d8899babf999fc28c46e5ade9299",
     "js/security.js": "a0b5fcfb21e3ffc8b7691e0d1b4884933ad7e9eef7d755b7480e00307cfc54cb",
     "js/settings.js": "4033d62541ed75538076118deb897c64d04114ace9835a3cc3f85b424d09d8cb",
-    "js/sqlite_manager.js": "7173dfce635ba478a2de4e6b5ba296b85989c74aefad00aa31ccdd5623f4025c",
+    "js/sqlite_manager.js": "ba764de47d7beed296dead8e83f891aa48b93dbd49b98c2784b4c92f63e7eea0",
     "js/store.js": "bb4e4be7c34c58f68036c43af7d089af0b026114c819263280bf2a2f9bfe4255",
     "js/supabase_sync.js": "7f5b5b92a73778baab2f1325d67292d147cd7eae62f2a7433885ed947da98364",
     "js/trash.js": "3ba9a7d8874603b4b25a02e7a422cb36815010801672fe3257104ebbcadb8f1e",
