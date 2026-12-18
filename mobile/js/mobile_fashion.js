@@ -2803,6 +2803,20 @@
         renderCartView(true);
     }
 
+    // 🧮 حساب إجماليات سلة الموبايل (دالة نقية قابلة للاختبار)
+    function computeCartTotals(cart, cartDiscount, cartExtra) {
+        const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+        let subtotal = 0;
+        (Array.isArray(cart) ? cart : []).forEach(item => {
+            subtotal += (parseFloat(item && item.price) || 0) * (parseFloat(item && item.qty) || 0);
+        });
+        subtotal = round2(subtotal);
+        const discount = round2(Math.max(0, Math.min(subtotal, parseFloat(cartDiscount) || 0)));
+        const extra = round2(Math.max(0, parseFloat(cartExtra) || 0));
+        const total = round2(Math.max(0, subtotal - discount + extra));
+        return { subtotal, discount, extra, total };
+    }
+
     function renderCartView(skipItemsRebuild = false) {
         const itemsContainer = document.getElementById('cartItemsContainer');
         const subtotalEl = document.getElementById('cartSubtotalAmount');
@@ -2877,9 +2891,11 @@
             });
         }
 
-        const discount = Math.max(0, Math.min(subtotal, parseFloat(State.cartDiscount) || 0));
-        const extra = Math.max(0, parseFloat(State.cartExtra) || 0);
-        const total = Math.max(0, subtotal - discount + extra);
+        const _totals = computeCartTotals(State.cart, State.cartDiscount, State.cartExtra);
+        subtotal = _totals.subtotal;
+        const discount = _totals.discount;
+        const extra = _totals.extra;
+        const total = _totals.total;
 
         if (subtotalEl) subtotalEl.textContent = subtotal.toLocaleString('ar-EG') + ' ج.م';
         const discRow = document.getElementById('cartDiscountSummaryRow');
@@ -7768,6 +7784,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
 
     // Public API
     window.BayanMobile = {
+        computeCartTotals,
         switchTab,
         setCategory: (cat) => { State.selectedCategory = cat; State.productsDisplayLimit = 30; updateCategoriesList(); renderProducts(); },
         loadMoreProducts,
