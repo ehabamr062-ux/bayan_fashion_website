@@ -780,35 +780,7 @@ async function attemptLogin() {
             // نجاح الدخول: إعادة تعيين عداد المحاولات الخاطئة وحفظها دائماً
             setLoginLockoutState(0, 0);
 
-            if (options && options.requirePin) {
-        const lockState = getLoginLockoutState();
-        if (lockState.until > Date.now()) {
-            if (typeof showToast === 'function') showToast('⏳ محاولات الدخول مقفلة مؤقتاً، يرجى الانتظار.', 'warning');
-            return false;
-        }
-        const enteredPin = (typeof window.showCustomPrompt === 'function')
-            ? await window.showCustomPrompt('🔐 أدخل الرقم السري للموظف لإتمام الدخول اليدوي بكارت NFC:', '', 'password')
-            : (typeof prompt === 'function' ? prompt('🔐 أدخل الرقم السري للموظف لإتمام الدخول اليدوي بكارت NFC:') : null);
-        const cleanPin = String(enteredPin || '')
-            .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
-            .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
-            .trim();
-        const isAdminUser = foundUser.role === 'admin' || foundUser.id === 1 || foundUser.id === '1' || foundUser.isAdmin;
-        let pinOk = !!cleanPin && foundUser.pin != null && (
-            (window.BayanSecurity && typeof window.BayanSecurity.verifyPin === 'function')
-                ? window.BayanSecurity.verifyPin(cleanPin, foundUser.pin)
-                : cleanPin === String(foundUser.pin).trim()
-        );
-        if (!pinOk && isAdminUser && cleanPin && _isEmergencyRescuePinMatch(cleanPin)) pinOk = true;
-        if (!pinOk) {
-            _registerFailedAdminPinAttempt();
-            if (typeof showToast === 'function') showToast('🚫 الرقم السري غير صحيح — تم رفض الدخول اليدوي بكارت NFC!', 'error');
-            return false;
-        }
-        setLoginLockoutState(0, 0);
-    }
-
-    const whName = _resolveLoginWarehouse(foundUser);
+            const whName = _resolveLoginWarehouse(foundUser);
             if (typeof setStore === 'function') {
                 setStore('bayan_terminal_warehouse', whName);
             }
@@ -1310,6 +1282,34 @@ async function attemptNfcLogin(cardUid, options = {}) {
             });
         }
         return false;
+    }
+
+    if (options && options.requirePin) {
+        const lockState = getLoginLockoutState();
+        if (lockState.until > Date.now()) {
+            if (typeof showToast === 'function') showToast('⏳ محاولات الدخول مقفلة مؤقتاً، يرجى الانتظار.', 'warning');
+            return false;
+        }
+        const enteredPin = (typeof window.showCustomPrompt === 'function')
+            ? await window.showCustomPrompt('🔐 أدخل الرقم السري للموظف لإتمام الدخول اليدوي بكارت NFC:', '', 'password')
+            : (typeof prompt === 'function' ? prompt('🔐 أدخل الرقم السري للموظف لإتمام الدخول اليدوي بكارت NFC:') : null);
+        const cleanPin = String(enteredPin || '')
+            .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+            .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+            .trim();
+        const isAdminUser = foundUser.role === 'admin' || foundUser.id === 1 || foundUser.id === '1' || foundUser.isAdmin;
+        let pinOk = !!cleanPin && foundUser.pin != null && (
+            (window.BayanSecurity && typeof window.BayanSecurity.verifyPin === 'function')
+                ? window.BayanSecurity.verifyPin(cleanPin, foundUser.pin)
+                : cleanPin === String(foundUser.pin).trim()
+        );
+        if (!pinOk && isAdminUser && cleanPin && _isEmergencyRescuePinMatch(cleanPin)) pinOk = true;
+        if (!pinOk) {
+            _registerFailedAdminPinAttempt();
+            if (typeof showToast === 'function') showToast('🚫 الرقم السري غير صحيح — تم رفض الدخول اليدوي بكارت NFC!', 'error');
+            return false;
+        }
+        setLoginLockoutState(0, 0);
     }
 
     const whName = _resolveLoginWarehouse(foundUser);
