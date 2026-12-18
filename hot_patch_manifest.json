@@ -1,11 +1,11 @@
 {
   "version": "5.2.38",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-18T12:32:17.632Z",
+  "generatedAt": "2026-12-18T12:33:12.675Z",
   "fileCount": 61,
   "files": {
-    "index.html": "c19a08dee0d2936ab83c1f2a0ae02186db49e3b4747eda8318982dc52fc2d927",
-    "version.json": "8a5b3120d313221c7106907cf022597ffdaee8855a5a4527c2306869f3034c07",
+    "index.html": "0549b641febc9720a3def6ed8e749881286a28be40f84b1d8a2fe55128afe3f2",
+    "version.json": "060e4fb306eab0f339bd610946e27624c6c8a4beabe3957204e1a5c0e77df380",
     "js/acc_invoices.js": "5be278c00cc2ec94dc1b72739f34335d55d22105884be90207285a5ace24c38e",
     "js/acc_partners.js": "7669df8c7f16431a5834ac1f51cfafb1e7f3a8a8cd3f389d77c4f41cceadf440",
     "js/acc_reports.js": "374b508592f6edbf91b3328f503c73fc2900f750c8d0e30af715838f7879466d",
@@ -15,7 +15,7 @@
     "js/app_license.js": "f235c7ca2e0caa7a893ee0ea85919e3b9b71e02db82c2e3527dffd19fc98594a",
     "js/app_units_payments.js": "28214ea6dc73981f2865a94da15cbd1ffd97ca7743d59f2632ddfc164c94b338",
     "js/barcode.js": "bcc9dd5006afab716d7e51394d2105ea87852cf2994f8fb9912c7693856d3c75",
-    "js/barcode_print.js": "7cd5a3b4cfe8d842012aacab63d909a32ca58c7d5c48556cf60d21e03668ae0a",
+    "js/barcode_print.js": "32dec81f96dfc538e059815220a8a7aed45ee93271e85e00f6c4c06f2c9d4a38",
     "js/cloud_drive_backup.js": "a304085786960c631a1dfb7e36cadee1e61fcddd0ba857ed93320976e422b9d5",
     "js/cloud_telemetry.js": "3eff12051f7666a25e4a09aacd61300e418adefb2d13daaf696d2ed9cd23c3d5",
     "js/core.js": "fc8a14990493e87417e7f6892d5944bcd74f6045b6de0b5d6aa7d877aa710864",
