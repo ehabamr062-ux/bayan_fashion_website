@@ -1244,17 +1244,19 @@
             State.shopId = currentShopId;
             CONFIG.SHOP_ID = currentShopId;
 
+            // null تعني فشل السحب (ليست قائمة فارغة) حتى لا تُمسح البيانات المحلية عند خطأ شبكة/صلاحيات
             const safeFetchJson = async (url) => {
                 try {
                     const res = await sbFetch(url, { headers: getSupabaseHeaders() });
                     if (!res.ok) {
                         console.warn(`[SupabaseMobile] HTTP ${res.status} on ${url}`);
-                        return [];
+                        return null;
                     }
-                    return await res.json();
+                    const data = await res.json();
+                    return Array.isArray(data) ? data : null;
                 } catch (netErr) {
                     console.warn(`[SupabaseMobile] Network fetch failed:`, netErr.message || netErr);
-                    return [];
+                    return null;
                 }
             };
 
@@ -1264,9 +1266,12 @@
                 for (let offset = 0; offset < maxRows; offset += pageSize) {
                     const sep = baseUrl.includes('?') ? '&' : '?';
                     const page = await safeFetchJson(`${baseUrl}${sep}limit=${pageSize}&offset=${offset}`);
-                    if (!Array.isArray(page) || page.length === 0) break;
+                    if (!Array.isArray(page)) return null;
+                    if (page.length === 0) break;
                     all.push(...page);
                     if (page.length < pageSize) break;
+                    // بلوغ الحد الأقصى مع صفحة ممتلئة يعني سحباً ناقصاً لا يُعتمد
+                    if (offset + pageSize >= maxRows) return null;
                 }
                 return all;
             };
@@ -1289,11 +1294,16 @@
                 safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/warehouses?${shopEq}&select=*&limit=50`),
                 safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/shop_settings?${shopEq}&select=*&limit=5`)
             ]);
-            State._lastPullIso = new Date().toISOString();
+            // لا تتقدم علامة السحب التفاضلي إلا إذا نجح سحب الجداول الأساسية كلها،
+            // وإلا ضاعت التحديثات التي فشل سحبها ولم تُطلب مرة أخرى
+            if (Array.isArray(pRes) && Array.isArray(tRes) && Array.isArray(cRes) && Array.isArray(accRes)) {
+                State._lastPullIso = new Date().toISOString();
+            }
 
             // 🗄️ دمج التفاضلي مع الكاش المحلي حتى لا نعيد تحميل كل البيانات كل مرة (توفير باقة السيرفر)
             const mergeCache = (cacheKey, incoming) => {
                 const prev = Array.isArray(State[cacheKey]) ? State[cacheKey] : [];
+                if (!Array.isArray(incoming)) return prev;
                 if (!isDeltaPull) { State[cacheKey] = incoming; return incoming; }
                 const map = new Map(prev.map(r => [String(r.id), r]));
                 (incoming || []).forEach(r => map.set(String(r.id), r));
@@ -3362,26 +3372,30 @@
                 // إرسال سحابي في الخلفية دون تعطيل الكاشير
                 (async () => {
                     try {
-                        await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
+                        // رد HTTP بالرفض (صلاحيات/بيانات) ليس نجاحاً: يُعامل كفشل حتى تدخل الفاتورة طابور الأوفلاين
+                        const txRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
                             method: 'POST',
                             headers: getSupabaseHeaders(),
                             body: JSON.stringify(txPayload)
                         });
+                        if (!txRes.ok) throw new Error('HTTP ' + txRes.status);
 
                         if (prodBatch.length > 0) {
-                            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
+                            const prodRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
                                 method: 'POST',
                                 headers: getSupabaseHeaders(),
                                 body: JSON.stringify(prodBatch)
-                            }).catch(() => { });
+                            });
+                            if (!prodRes.ok) throw new Error('HTTP ' + prodRes.status);
                         }
 
                         if (custPayload && custPayload.length > 0) {
-                            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+                            const custRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                                 method: 'POST',
                                 headers: getSupabaseHeaders(),
                                 body: JSON.stringify(custPayload)
-                            }).catch(() => { });
+                            });
+                            if (!custRes.ok) throw new Error('HTTP ' + custRes.status);
                         }
 
                         showToast(`✅ تم حفظ الفاتورة #${invoiceId} ومزامنتها سحابياً!`, 'success');
@@ -3435,26 +3449,40 @@
 
         for (const item of queue) {
             try {
-                if (item.txPayload && Array.isArray(item.txPayload) && item.txPayload.length > 0) {
-                    await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
+                // أي رد HTTP بالرفض يُبقي البند في الطابور للمحاولة لاحقاً بدل حذفه وضياعه
+                const postChecked = async (url, payload) => {
+                    const res = await sbFetch(url, {
                         method: 'POST',
                         headers: getSupabaseHeaders(),
-                        body: JSON.stringify(item.txPayload)
+                        body: JSON.stringify(payload)
                     });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                };
+                if (item.txPayload && Array.isArray(item.txPayload) && item.txPayload.length > 0) {
+                    await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, item.txPayload);
                 }
                 if (item.prodBatch && Array.isArray(item.prodBatch) && item.prodBatch.length > 0) {
-                    await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
-                        method: 'POST',
-                        headers: getSupabaseHeaders(),
-                        body: JSON.stringify(item.prodBatch)
-                    });
+                    await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, item.prodBatch);
                 }
                 if (item.custPayload && Array.isArray(item.custPayload) && item.custPayload.length > 0) {
-                    await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
-                        method: 'POST',
-                        headers: getSupabaseHeaders(),
-                        body: JSON.stringify(item.custPayload)
-                    }).catch(() => { });
+                    await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, item.custPayload);
+                }
+                if (item.voidDeleteIds && Array.isArray(item.voidDeleteIds) && item.voidDeleteIds.length > 0) {
+                    const delRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?id=in.(${item.voidDeleteIds.map(v => encodeURIComponent(v)).join(',')})`, {
+                        method: 'DELETE',
+                        headers: getSupabaseHeaders()
+                    });
+                    if (!delRes.ok) throw new Error('HTTP ' + delRes.status);
+                    if (item.voidInvoiceId && item.voidShopId) {
+                        const delRes2 = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(item.voidInvoiceId)}&id=like.${encodeURIComponent(item.voidShopId)}_*`, {
+                            method: 'DELETE',
+                            headers: getSupabaseHeaders()
+                        });
+                        if (!delRes2.ok) throw new Error('HTTP ' + delRes2.status);
+                    }
+                }
+                if (item.voidPayload && Array.isArray(item.voidPayload) && item.voidPayload.length > 0) {
+                    await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, item.voidPayload);
                 }
                 successCount++;
             } catch (err) {
@@ -3985,21 +4013,24 @@
                 }
             }
 
+            let cloudDeleteFailed = false;
+            let deleteProdBatch = [];
             // 3. تحديث المخزون المسترجع بالسحابة (مع علامة isStockAdjustment: true حتى يقبل الديسكتوب الرصيد المسترجع)
             if (updatedProductsList.length > 0) {
                 const currentShopId = State.shopId || CONFIG.SHOP_ID || '';
                 if (!isValidPairedShop(currentShopId)) return;
                 const stockAdjIso = new Date().toISOString();
-                const prodBatch = updatedProductsList.map(p => buildSupabaseProductRow(p, currentShopId, {
+                deleteProdBatch = updatedProductsList.map(p => buildSupabaseProductRow(p, currentShopId, {
                     isStockAdjustment: true,
                     isManualStockUpdate: true,
                     updatedAt: stockAdjIso
                 }));
-                await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
+                const prodRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
                     method: 'POST',
                     headers: getSupabaseHeaders(),
-                    body: JSON.stringify(prodBatch)
-                }).catch(() => { });
+                    body: JSON.stringify(deleteProdBatch)
+                }).catch(() => null);
+                if (!prodRes || !prodRes.ok) cloudDeleteFailed = true;
             }
 
             // 4. حذف الفاتورة من السحابة بالمعرفات المعزولة بالمتجر (يشمل tx.id الأصلي و DESK_ و MOB_)
@@ -4010,15 +4041,18 @@
                 `${currentShopId}_${invId}`,
                 `${currentShopId}_DESK_${invId}`,
                 `${currentShopId}_MOB_${invId}`
-            ].filter(Boolean))).map(v => encodeURIComponent(v)).join(',');
-            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?id=in.(${candidateIds})`, {
+            ].filter(Boolean)));
+            const candidateIdsParam = candidateIds.map(v => encodeURIComponent(v)).join(',');
+            const delRes1 = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?id=in.(${candidateIdsParam})`, {
                 method: 'DELETE',
                 headers: getSupabaseHeaders()
-            }).catch(() => { });
-            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(invId)}&id=like.${encodeURIComponent(currentShopId)}_*`, {
+            }).catch(() => null);
+            if (!delRes1 || !delRes1.ok) cloudDeleteFailed = true;
+            const delRes2 = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(invId)}&id=like.${encodeURIComponent(currentShopId)}_*`, {
                 method: 'DELETE',
                 headers: getSupabaseHeaders()
-            }).catch(() => { });
+            }).catch(() => null);
+            if (!delRes2 || !delRes2.ok) cloudDeleteFailed = true;
 
             // 5. تسجيل حركة الإلغاء في treasury_audit ليعلم الكمبيوتر فورياً
             const voidNowIso = new Date().toISOString();
@@ -4032,11 +4066,25 @@
                 warehouse: targetWh,
                 raw_json: { shop_id: currentShopId, invoiceId: invId, warehouse: targetWh, voidedAt: voidNowIso }
             }];
-            await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+            const voidRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify(voidPayload)
-            }).catch(() => { });
+            }).catch(() => null);
+            if (!voidRes || !voidRes.ok) cloudDeleteFailed = true;
+
+            // فشل الحذف السحابي لا يمر بصمت: يدخل طابور الأوفلاين للمحاولة لاحقاً حتى لا تعود الفاتورة
+            if (cloudDeleteFailed && isValidPairedShop(currentShopId)) {
+                enqueueOfflineItem({
+                    id: 'VOID_' + invId,
+                    prodBatch: deleteProdBatch,
+                    voidDeleteIds: candidateIds,
+                    voidInvoiceId: String(invId),
+                    voidShopId: currentShopId,
+                    voidPayload,
+                    createdAt: new Date().toISOString()
+                });
+            }
 
             // 6. إزالة الفاتورة من القائمة المحلية وتحديث الذاكرة و IndexedDB
             State.transactions = State.transactions.filter(t => String(t.invoiceId || t.id) !== String(invId));
@@ -4049,7 +4097,9 @@
                 renderDashboard();
                 renderProducts();
                 renderCartView();
-                showToast(`✅ تم حذف الفاتورة #${invId} واسترجاع الكميات لمخزن (${targetWh}) بنجاح!`, 'success');
+                showToast(cloudDeleteFailed
+                    ? `💾 حُذفت الفاتورة #${invId} محلياً وستُستكمل إزالتها من السحابة عند توفر الاتصال`
+                    : `✅ تم حذف الفاتورة #${invId} واسترجاع الكميات لمخزن (${targetWh}) بنجاح!`, cloudDeleteFailed ? 'info' : 'success');
             }
             return true;
         } catch (err) {
@@ -7548,6 +7598,16 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             showToast('الفاتورة غير موجودة ⚠️', 'error');
             return;
         }
+        // منع مرتجع مكرر لنفس الفاتورة حتى لا يُسترجع المخزون ويُرد المبلغ أكثر من مرة
+        const alreadyReturned = tx.returned === true || State.transactions.some(t =>
+            String(t.type || '').includes('مرتجع') &&
+            (String(t.returnedFromInvoiceId || '') === String(tx.invoiceId || tx.id) ||
+             String(t.product || '') === `مرتجع فاتورة #${tx.invoiceId || tx.id}`)
+        );
+        if (alreadyReturned) {
+            showToast('⚠️ هذه الفاتورة تم عمل مرتجع لها مسبقاً', 'warning');
+            return;
+        }
         const ok = await openModernConfirm(`هل أنت متأكد من عمل مرتجع كامل للفاتورة #${tx.invoiceId || tx.id}؟\nسيتم إرجاع الكميات للمخزن وتسجيل حركة مرتجع مبيعات.`, '↩️ تأكيد مرتجع فاتورة');
         if (!ok) return;
 
@@ -7605,9 +7665,11 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             cashier: `تابلت (${State.terminalLetter})`,
             warehouse: targetWh,
             items: tx.items || [],
-            isInvoiceHead: true
+            isInvoiceHead: true,
+            returnedFromInvoiceId: String(tx.invoiceId || tx.id)
         };
 
+        tx.returned = true;
         State.transactions.unshift(retTx);
         safelyPersistProducts(State.products);
         try { localStorage.setItem(CONFIG.STORAGE_PREFIX + 'transactions', JSON.stringify(State.transactions)); } catch (_) { }
@@ -7633,10 +7695,18 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         if (!navigator.onLine) {
             enqueueOfflineItem({ id: retId, txPayload, prodBatch, createdAt: nowIso });
         } else {
-            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
-            if (prodBatch.length > 0) {
-                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(prodBatch) }).catch(() => { });
-            }
+            (async () => {
+                try {
+                    const retRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) });
+                    if (!retRes.ok) throw new Error('HTTP ' + retRes.status);
+                    if (prodBatch.length > 0) {
+                        const retProdRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(prodBatch) });
+                        if (!retProdRes.ok) throw new Error('HTTP ' + retProdRes.status);
+                    }
+                } catch (_) {
+                    enqueueOfflineItem({ id: retId, txPayload, prodBatch, createdAt: nowIso });
+                }
+            })();
         }
 
         closeInvoiceDetailsModal();

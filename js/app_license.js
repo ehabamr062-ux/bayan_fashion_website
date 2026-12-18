@@ -1243,6 +1243,17 @@ async function verifyAndActivateLicense() {
         setStore('bayan_expiry_date', legacyExpiry);
         setStore('bayan_activation_date', new Date().toISOString());
 
+        // الأكواد القديمة باقات أوفلاين: إلغاء أي ترخيص سحابي سابق حتى لا تستمر المزامنة بلا باقة سحابية
+        setStore('bayan_cloud_sync_licensed', 'false');
+        if (typeof removeStore === 'function') removeStore('bayan_cloud_server_expiry');
+        else localStorage.removeItem('bayan_cloud_server_expiry');
+
+        // 🔒 استهلاك الكود القديم نهائياً (مثل الأكواد الجديدة) حتى لا يُعاد تفعيله مجاناً بعد انتهاء الباقة
+        if (!usedCodes.includes(code)) {
+            usedCodes.push(code);
+            setStore('bayan_used_license_codes', JSON.stringify(usedCodes));
+        }
+
         if (typeof LicenseService !== 'undefined' && LicenseService.saveLicenseLocally) {
             await LicenseService.saveLicenseLocally(matchedPlan, legacyExpiry, code, INTERNAL_CLOUD_AUTH_SYMBOL);
         }
@@ -1499,9 +1510,10 @@ window.isSubscriptionValid = function (actionType = 'invoice') {
                               (typeof window.getBayanExpiry === 'function' ? window.getBayanExpiry() : null) || 
                               (typeof getStore === 'function' ? getStore('bayan_expiry_date') : null);
 
-        if (expiryDateStr) {
+        // تاريخ انتهاء فاسد/غير صالح لا يمنح صلاحية مفتوحة: يسقط لفحص مدة الباقة من تاريخ التفعيل بالأسفل
+        if (expiryDateStr && !isNaN(new Date(expiryDateStr).getTime())) {
             const expDate = new Date(expiryDateStr);
-            if (!isNaN(expDate.getTime()) && nowTime > expDate.getTime()) {
+            if (nowTime > expDate.getTime()) {
                 return false; // انتهت صلاحية الفترة الزمنية للباقة
             }
             return true; // سارية ونشطة وفواتيرها غير محدودة

@@ -327,7 +327,7 @@
         function computeAndRender() {
             const fromVal = overlay.querySelector('#spRepFrom').value || '';
             const toVal = overlay.querySelector('#spRepTo').value || '';
-            const commPct = Math.max(0, parseFloat(overlay.querySelector('#spRepCommPct')?.value) || 0);
+            const commPct = Math.min(100, Math.max(0, parseFloat(overlay.querySelector('#spRepCommPct')?.value) || 0));
             saveCommPct(commPct);
             let txs = Array.isArray(window.transactions) ? window.transactions : [];
             if (window.BayanSQLite && window.BayanSQLite.db) {
@@ -359,8 +359,9 @@
                     }
                     stmt.free();
                     if (sqlRows.length > 0 || txs.length === 0) {
-                        const hasHeads = sqlRows.some(r => r.isInvoiceHead);
-                        txs = hasHeads ? sqlRows.filter(r => r.isInvoiceHead) : sqlRows;
+                        // رأس الفاتورة هو أول بند فقط وإجماليه إجمالي بند واحد،
+                        // لذا نجمع كل البنود (التجميع بالفاتورة بالأسفل يمنع التكرار)
+                        txs = sqlRows;
                     }
                 } catch (_) { }
             }
