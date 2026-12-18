@@ -3,9 +3,9 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.30';
-const STATIC_CACHE = 'bayan-static-v5.2.30';
-const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.30';
+const CACHE_NAME = 'bayan-pos-v5.2.31';
+const STATIC_CACHE = 'bayan-static-v5.2.31';
+const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.31';
 
 // كافة ملفات النظام الأساسية المتوفرة محلياً (بدون تكرار لتفادي خطأ Entry already exists على GitHub Pages)
 const STATIC_FILES = [
@@ -101,21 +101,31 @@ const STATIC_FILES = [
 
 // تثبيت السيرفس ووركر وتخزين الملفات الأساسية بأمان دون توقف
 self.addEventListener('install', (event) => {
+    // ⚡ تنشيط فوري + تحميل متوازي: التحديث يوصل في ثوانٍ بدل تحميل الملفات واحداً تلو الآخر
     event.waitUntil(
-        caches.open(STATIC_CACHE).then(async (cache) => {
-            console.log('[SW] 🚀 جاري تخزين الملفات الأساسية للعمل أوفلاين...');
-            for (const file of STATIC_FILES) {
-                try {
-                    const response = await fetch(file, { cache: 'no-cache' });
-                    if (response && response.status === 200) {
-                        await cache.put(file, response);
-                    }
-                } catch (err) {
-                    // تجاهل الملفات غير المتوفرة بهدوء
+        Promise.all([
+            self.skipWaiting(),
+            caches.open(STATIC_CACHE).then(async (cache) => {
+                console.log('[SW] 🚀 جاري تخزين الملفات الأساسية للعمل أوفلاين (بالتوازي)...');
+                const BATCH = 12;
+                for (let i = 0; i < STATIC_FILES.length; i += BATCH) {
+                    await Promise.allSettled(STATIC_FILES.slice(i, i + BATCH).map(async (file) => {
+                        const response = await fetch(file, { cache: 'no-cache' });
+                        if (response && response.status === 200) {
+                            await cache.put(file, response);
+                        }
+                    }));
                 }
-            }
-        }).then(() => self.skipWaiting())
+            })
+        ])
     );
+});
+
+// ⚡ طلب تنشيط فوري من الصفحة عند اكتشاف تحديث
+self.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    }
 });
 
 // تفعيل السيرفس ووركر وحذف الكاش القديم
@@ -165,6 +175,25 @@ self.addEventListener('fetch', (event) => {
                     return caches.match('./index.html').then(r => r || caches.match('./'));
                 });
             })
+        );
+        return;
+    }
+
+    // ⚡ ملفات الكود (JS/CSS): الشبكة أولاً لوصول التحديث فوراً، والكاش احتياط أوفلاين
+    const isCodeAsset = /\.(?:js|css|json)$/.test(url.pathname);
+    if (isCodeAsset) {
+        event.respondWith(
+            fetch(request, { cache: 'no-cache' }).then((networkResponse) => {
+                if (networkResponse && networkResponse.status === 200) {
+                    const responseToCache = networkResponse.clone();
+                    caches.open(DYNAMIC_CACHE).then((cache) => {
+                        cache.put(request, responseToCache).catch(() => { });
+                    }).catch(() => { });
+                }
+                return networkResponse;
+            }).catch(() => caches.match(request, { ignoreSearch: true }).then((cached) => {
+                return cached || new Response('', { status: 408, statusText: 'Offline mode active' });
+            }))
         );
         return;
     }

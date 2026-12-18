@@ -281,13 +281,28 @@ window.syncParentProductStock = function(product, activeWH) {
 
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !navigator.userAgent.includes('Electron')) {
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register('service-worker.js')
+        navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
             .then(reg => {
                 console.log('Service Worker: Registered ✅');
-                // فحص وجود تحديثات جديدة بشكل دوري تلقائي
-                setInterval(() => {
-                    reg.update();
-                }, 1000 * 60 * 30); // كل 30 دقيقة
+                // ⚡ فحص تحديث فوري: عند الفتح، وعند العودة للتطبيق، وكل 5 دقائق
+                const checkForUpdate = () => { reg.update().catch(() => { }); };
+                checkForUpdate();
+                setInterval(checkForUpdate, 1000 * 60 * 5);
+                document.addEventListener('visibilitychange', () => {
+                    if (document.visibilityState === 'visible') checkForUpdate();
+                });
+                window.addEventListener('focus', checkForUpdate);
+                window.addEventListener('online', checkForUpdate);
+                // تنشيط أي نسخة منتظرة فوراً
+                reg.addEventListener('updatefound', () => {
+                    const installing = reg.installing;
+                    if (!installing) return;
+                    installing.addEventListener('statechange', () => {
+                        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                            installing.postMessage({ type: 'SKIP_WAITING' });
+                        }
+                    });
+                });
             })
             .catch(err => console.log('Service Worker: Failed ❌', err));
     });
