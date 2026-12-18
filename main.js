@@ -1637,13 +1637,6 @@ ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
             return { success: false, error: 'ملف النسخة الاحتياطية غير موجود على القرص أو تعذر قراءته' };
         }
 
-        if (fs.existsSync(sqliteOriginalPath)) {
-            try {
-                await fs.promises.copyFile(sqliteOriginalPath, sqliteOriginalPath + '.before_restore.bak');
-            } catch (bakErr) { }
-        }
-
-        await new Promise(resolve => setTimeout(resolve, 150));
         const walPath = sqliteOriginalPath + '-wal';
         const shmPath = sqliteOriginalPath + '-shm';
         const safeUnlink = async (filePath) => {
@@ -1656,8 +1649,12 @@ ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
                 }
             }
         };
-        await safeUnlink(walPath);
-        await safeUnlink(shmPath);
+        // نسخة أمان كاملة (القاعدة + WAL + SHM) قبل أي حذف؛ فشلها يوقف الاستعادة
+        if (fs.existsSync(sqliteOriginalPath)) {
+            await fs.promises.copyFile(sqliteOriginalPath, sqliteOriginalPath + '.before_restore.bak');
+            if (fs.existsSync(walPath)) await fs.promises.copyFile(walPath, walPath + '.before_restore.bak');
+            if (fs.existsSync(shmPath)) await fs.promises.copyFile(shmPath, shmPath + '.before_restore.bak');
+        }
 
         const rawRestoreTempPath = sqliteOriginalPath + '.raw_tmp_' + Date.now();
         const sqliteTempRestorePath = sqliteOriginalPath + '.restore_tmp_' + Date.now();
@@ -1745,6 +1742,24 @@ ipcMain.handle('restore-sqlite-direct-backup', async (_e, src) => {
                 throw new Error('الملف المختار ليس قاعدة بيانات SQLite سليمة (تم إلغاء الاستعادة وحماية بياناتك الحالية).');
             }
 
+            // فحص سلامة فعلي ووجود الجداول الأساسية قبل حذف WAL أو استبدال القاعدة
+            if (!betterSqlite3) {
+                throw new Error('تعذر فحص سلامة ملف الاستعادة، تم إلغاء العملية حمايةً لبياناتك الحالية.');
+            }
+            const checkDb = new betterSqlite3(sqliteTempRestorePath, { readonly: true, fileMustExist: true });
+            try {
+                const integrity = checkDb.pragma('integrity_check', { simple: true });
+                if (integrity !== 'ok') throw new Error('فحص سلامة قاعدة البيانات المستعادة فشل: ' + integrity);
+                const tables = new Set(checkDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name));
+                const coreTables = ['products', 'transactions', 'accounts', 'users', 'warehouses', 'settings'];
+                const missing = coreTables.filter(t => !tables.has(t));
+                if (missing.length > 0) throw new Error('ملف الاستعادة ناقص، جداول أساسية مفقودة: ' + missing.join(', '));
+            } finally {
+                checkDb.close();
+            }
+
+            await safeUnlink(walPath);
+            await safeUnlink(shmPath);
             await fs.promises.rename(sqliteTempRestorePath, sqliteOriginalPath);
 
             // استعادة صور الأصناف المدمجة إلى .bayan_pos/product_images بأمان بعد نجاح التحقق من القاعدة
