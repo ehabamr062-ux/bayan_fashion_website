@@ -809,13 +809,16 @@ async function saveAdjustment() {
     const saveBtns = document.querySelectorAll('#adjustment-section .btn-save, #adjustment-section .action-btn');
     saveBtns.forEach(b => { b.disabled = true; b.style.pointerEvents = 'none'; b.style.opacity = '0.6'; });
 
+    // معرّفة خارج try حتى يصل إليها catch للتراجع واستعادة القائمة عند أي خطأ
+    let isEditing = false;
+    let itemsToProcess = [];
     try {
         if (!window.adjCart || window.adjCart.length === 0) {
             alert("⚠️ قائمة التسوية فارغة! لا يمكن الحفظ.");
             return false;
         }
 
-        const isEditing = Boolean((typeof isEditMode !== 'undefined' && isEditMode) || (typeof window.isEditMode !== 'undefined' && window.isEditMode));
+        isEditing = Boolean((typeof isEditMode !== 'undefined' && isEditMode) || (typeof window.isEditMode !== 'undefined' && window.isEditMode));
         const editId = (typeof editingInvoiceId !== 'undefined' && editingInvoiceId) || (typeof window.editingInvoiceId !== 'undefined' && window.editingInvoiceId) || null;
         const editType = (typeof editingInvoiceType !== 'undefined' && editingInvoiceType) || (typeof window.editingInvoiceType !== 'undefined' && window.editingInvoiceType) || 'تسوية مخزن ⚖️';
 
@@ -846,8 +849,12 @@ async function saveAdjustment() {
 
         const activeWH = (typeof currentUser !== 'undefined' && currentUser && currentUser.warehouseName) ? currentUser.warehouseName : 'المخزن الرئيسي';
 
-        const itemsToProcess = [...(window.adjCart || [])];
+        itemsToProcess = [...(window.adjCart || [])];
         window.adjCart = []; // تفريغ فوري لمنع المعالجة المكررة
+
+        // تحقق مسبق: أي صنف غير موجود يوقف الحفظ كله بدل تخطيه بصمت واعتبار التسوية ناجحة
+        const missingAdjItem = itemsToProcess.find(item => !productsDB.find(x => x.id === item.id || x.name === item.name));
+        if (missingAdjItem) throw new Error('صنف غير موجود في قاعدة البيانات: ' + (missingAdjItem.name || missingAdjItem.id || 'غير معروف'));
 
         const affectedProducts = [];
         itemsToProcess.forEach(item => {
@@ -923,7 +930,7 @@ async function saveAdjustment() {
                     color: item.selectedColor || item.color || '',
                     qty: diffStock,
                     price: item.price,
-                    total: Math.abs(lineTotal),
+                    total: lineTotal,
                     partner: 'جرد',
                     warehouse: activeWH,
                     user: (typeof currentUser !== 'undefined' && currentUser) ? currentUser.name : '-',

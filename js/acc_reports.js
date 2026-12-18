@@ -1471,17 +1471,17 @@
             } else {
                 // 🔄 المسار الاحتياطي للذاكرة المخبأة أو Dexie
                 if (isAlreadyLoadedInMemory && Array.isArray(window.transactions) && window.transactions.length > 0) {
-                    periodAllRaw = window.transactions.filter(t => t && t.dateISO && t.dateISO >= fromDate && t.dateISO <= toDate);
+                    periodAllRaw = window.transactions.filter(t => t && String(t.status || '').toLowerCase() !== 'void' && t.dateISO && t.dateISO >= fromDate && t.dateISO <= toDate);
                 }
                 if ((!periodAllRaw || periodAllRaw.length === 0) && window.BayanSQLite && typeof window.BayanSQLite.getTransactionsForPeriod === 'function') {
                     periodAllRaw = window.BayanSQLite.getTransactionsForPeriod(fromDate, toDate, 15000, selectedWarehouse, 'all');
                 }
                 if (!periodAllRaw || periodAllRaw.length === 0) {
                     periodAllRaw = (typeof transactions !== 'undefined' && Array.isArray(transactions)) 
-                        ? transactions.filter(t => t && t.dateISO && t.dateISO >= fromDate && t.dateISO <= toDate)
+                        ? transactions.filter(t => t && String(t.status || '').toLowerCase() !== 'void' && t.dateISO && t.dateISO >= fromDate && t.dateISO <= toDate)
                         : [];
                 }
-                periodAllRaw = periodAllRaw.filter(t => matchesSelectedWarehouse(t) && matchesSelectedUser(t));
+                periodAllRaw = periodAllRaw.filter(t => String(t.status || '').toLowerCase() !== 'void' && matchesSelectedWarehouse(t) && matchesSelectedUser(t));
                 const periodAllGrouped = getGroupedTransactions(periodAllRaw);
 
                 currentRaw = (selectedTreasury === 'all') 
@@ -2235,7 +2235,7 @@
                 returnSalesProfitLost = 0;
 
                 currentRaw.forEach(t => {
-                    if (t.invoiceId && t.profit !== undefined && t.profit !== '-') {
+                    if (t && t.type && String(t.status || '').toLowerCase() !== 'void' && t.invoiceId && t.profit !== undefined && t.profit !== '-') {
                         const pVal = parseFloat(t.profit) || 0;
                         if (t.type.includes('بيع') && !t.type.includes('مرتجع')) {
                             if (t.priceLevel === 'wholesale') {
@@ -7218,6 +7218,7 @@
             }
             let data = basePool.filter(t => {
                 if (!t || !t.type) return false;
+                if (String(t.status || '').toLowerCase() === 'void') return false;
                 const isSaleOrReturn = t.type.includes('بيع') || t.type.includes('مرتجع بيع');
                 if (!isSaleOrReturn) return false;
 

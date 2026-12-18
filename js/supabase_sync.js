@@ -88,6 +88,22 @@
             }
         },
 
+        // 🔄 تحديث الأرقام بعد وصول بيانات من المزامنة: مسح كاش الرصيد السابق وتحديث
+        // تقرير الحركة اليومية (مكان الإحصائيات الحالي) فوراً إن كان ظاهراً، أو تعليمه
+        // لإعادة التوليد عند فتحه حتى لا تظهر أرقام قديمة بعد المزامنة
+        _refreshStatsAfterSync: function () {
+            try {
+                window._cachedDailyReportPriorBalance = null;
+                window._dailyReportNeedsRefresh = true;
+                if (typeof updateDashboard === 'function') updateDashboard();
+                const reportSection = document.getElementById('daily-report-section');
+                const reportVisible = reportSection && !reportSection.classList.contains('hidden');
+                if (reportVisible && typeof generateDailyReport === 'function') {
+                    generateDailyReport(false);
+                }
+            } catch (_) { }
+        },
+
         // 🛡️ دالة اتصال آمنة وذكية مزودة بـ AbortController ومهلة زمنية لمنع تجميد أو رمي أخطاء حمراء بالكونسول
         _safeFetch: async function (url, options = {}, timeoutMs = 15000) {
             if (!navigator.onLine) {
@@ -1010,8 +1026,9 @@
 
                     // 4. توحيد طلبات الخزينة المكررة في الدفعة لطلب واحد فقط
                     if (!networkFailed && treasuryIds.length > 0) {
+                        // 0 تعني لا جديد للإرسال (نجاح)، و-1 فشل شبكة فقط يستحق إعادة المحاولة
                         const ok = await this.syncTreasuryAudit();
-                        if (ok) {
+                        if (ok >= 0) {
                             succeededIds.push(...treasuryIds);
                             processed += treasuryIds.length;
                         } else {
@@ -1383,7 +1400,7 @@
                                 try { window.sqliteManager.schedulePersist(400); } catch (_) { }
                             }
                             if (typeof renderProductsTable === 'function') renderProductsTable();
-                            if (typeof updateDashboardStats === 'function') updateDashboardStats();
+                            this._refreshStatsAfterSync();
                         }
                     }
                 }
@@ -1455,7 +1472,7 @@
 
             try {
                 const remoteRows = [];
-                let fetchedProdOk = false;
+                let fetchedProdComplete = false;
                 const PAGE_SIZE = 1000;
                 const lastProdTsRaw = Number(this._readMeta('bayan_sb_last_prod_sync_time') || 0);
                 const useDeltaProd = (!forceAll && lastProdTsRaw > 0 && pList.length > 0);
@@ -1471,16 +1488,13 @@
                         'Range-Unit': 'items'
                     });
                     const remoteRes = await this._safeFetch(prodUrl, { headers: pageHeaders });
-                    if (remoteRes.status === 416) { fetchedProdOk = true; break; }
+                    if (remoteRes.status === 416) { fetchedProdComplete = true; break; }
                     if (!remoteRes.ok) break;
-                    fetchedProdOk = true;
                     const batchRows = await remoteRes.json();
-                    if (!Array.isArray(batchRows) || batchRows.length === 0) break;
+                    if (!Array.isArray(batchRows)) break;
+                    if (batchRows.length === 0) { fetchedProdComplete = true; break; }
                     remoteRows.push(...batchRows);
-                    if (batchRows.length < PAGE_SIZE) break;
-                }
-                if (fetchedProdOk) {
-                    this._writeMeta('bayan_sb_last_prod_sync_time', String(Date.now()));
+                    if (batchRows.length < PAGE_SIZE) { fetchedProdComplete = true; break; }
                 }
 
                 if (remoteRows.length > 0) {
@@ -1620,11 +1634,15 @@
 
                     if (hasUpdatedLocalProducts) {
                         if (typeof renderProductsTable === 'function') renderProductsTable();
-                        if (typeof updateDashboardStats === 'function') updateDashboardStats();
+                        this._refreshStatsAfterSync();
                         if (typeof showToast === 'function' && (newImportedCount > 0 || updatedLocalCount > 0)) {
                             showToast(`👗 مزامنة الأصناف: تم استلام (${newImportedCount}) جديد وتحديث (${updatedLocalCount}) صنف بنجاح!`, 'info');
                         }
                     }
+                }
+                // تقدم العلامة فقط بعد سحب كامل واستيراد ناجح حتى لا تضيع أصناف لم تصل
+                if (fetchedProdComplete) {
+                    this._writeMeta('bayan_sb_last_prod_sync_time', String(Date.now()));
                 }
             } catch (importErr) {
                 // تجاهل أخطاء الشبكة بهدوء دون تعطيل البرنامج
@@ -1675,7 +1693,7 @@
                 this._lastLocalPushAt = Date.now();
                 return toSend.length;
             }
-            return 0;
+            return -1;
         },
 
         // 📥 4. سحب ومزامنة الحركات السحابية ثنائية الاتجاه لكافة أجهزة المتجر (_MOB_ و _DESK_)
@@ -1699,7 +1717,9 @@
                 const TX_PAGE_SIZE = 500;
                 const maxPages = useDeltaTx ? 4 : 20;
                 let remoteList = [];
-                let fetchedOk = false;
+                // لا تتقدم علامة المزامنة التفاضلية إلا بعد سحب كامل ومعالجة ناجحة،
+                // وإلا ضاعت الحركات التي لم تصل في الصفحات التالية نهائياً
+                let fetchedComplete = false;
 
                 for (let page = 0; page < maxPages; page++) {
                     const from = page * TX_PAGE_SIZE;
@@ -1709,17 +1729,13 @@
                         'Range-Unit': 'items'
                     });
                     const res = await this._safeFetch(txUrl, { method: 'GET', headers: pageHeaders });
-                    if (res.status === 416) { fetchedOk = true; break; }
+                    if (res.status === 416) { fetchedComplete = true; break; }
                     if (!res.ok) break;
-                    fetchedOk = true;
                     const batch = await res.json();
-                    if (!Array.isArray(batch) || batch.length === 0) break;
+                    if (!Array.isArray(batch)) break;
+                    if (batch.length === 0) { fetchedComplete = true; break; }
                     remoteList.push(...batch);
-                    if (batch.length < TX_PAGE_SIZE) break;
-                }
-
-                if (fetchedOk) {
-                    this._writeMeta('bayan_sb_last_tx_sync_time', String(Date.now()));
+                    if (batch.length < TX_PAGE_SIZE) { fetchedComplete = true; break; }
                 }
                 if (!Array.isArray(remoteList)) remoteList = [];
 
@@ -2062,8 +2078,7 @@
 
                     if (typeof renderInvoicesTable === 'function') renderInvoicesTable();
                     if (typeof debouncedRenderInvoicesTable === 'function') debouncedRenderInvoicesTable(50);
-                    if (typeof renderDailyReportTable === 'function') renderDailyReportTable();
-                    if (typeof updateDashboardStats === 'function') updateDashboardStats();
+                    this._refreshStatsAfterSync();
                     if (typeof renderProductsTable === 'function') renderProductsTable();
                     if (typeof renderAccountsTable === 'function') renderAccountsTable();
 
@@ -2162,13 +2177,15 @@
                             }
                             if (hasVoidChanges) {
                                 if (typeof renderInvoicesTable === 'function') renderInvoicesTable();
-                                if (typeof renderDailyReportTable === 'function') renderDailyReportTable();
-                                if (typeof updateDashboardStats === 'function') updateDashboardStats();
+                                this._refreshStatsAfterSync();
                             }
                         }
                     }
                 } catch (voidErr) { }
 
+                if (fetchedComplete) {
+                    this._writeMeta('bayan_sb_last_tx_sync_time', String(Date.now()));
+                }
                 return newTransactionRows.length;
             } catch (err) {
                 return 0;
@@ -2188,15 +2205,17 @@
                 const scopedDeskId = `${shopId}_DESK_${invStr}`;
                 const scopedMobId = `${shopId}_${invStr}`;
 
-                await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?id=in.(${encodeURIComponent(scopedDeskId)},${encodeURIComponent(scopedMobId)})`, {
+                const delRes1 = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?id=in.(${encodeURIComponent(scopedDeskId)},${encodeURIComponent(scopedMobId)})`, {
                     method: 'DELETE',
                     headers: this._getHeaders()
                 });
+                if (!delRes1.ok) return false;
 
-                await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(invStr)}&id=like.${encodeURIComponent(shopId)}_*`, {
+                const delRes2 = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(invStr)}&id=like.${encodeURIComponent(shopId)}_*`, {
                     method: 'DELETE',
                     headers: this._getHeaders()
                 });
+                if (!delRes2.ok) return false;
 
                 const voidPayload = [{
                     id: `${shopId}_VOID_${invStr}`,
@@ -2215,11 +2234,13 @@
                     }
                 }];
 
-                await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/treasury_audit?on_conflict=id`, {
+                const voidRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/treasury_audit?on_conflict=id`, {
                     method: 'POST',
                     headers: this._getHeaders(),
                     body: JSON.stringify(voidPayload)
                 });
+                // فشل أي خطوة يعني بقاء العملية في الطابور للمحاولة لاحقاً بدل عودة الفاتورة المحذوفة
+                if (!voidRes.ok) return false;
 
                 return true;
             } catch (err) {
@@ -2985,7 +3006,7 @@
                                 });
                                 if (hasLocalMerge) {
                                     if (typeof renderAccountsTable === 'function') renderAccountsTable();
-                                    if (typeof updateDashboardStats === 'function') updateDashboardStats();
+                                    this._refreshStatsAfterSync();
                                 }
                             } else if (tableName === 'warehouses') {
                                 const existingNames = new Set(localArr.map(w => String(typeof w === 'string' ? w : (w && w.name || '')).trim().toLowerCase()));
