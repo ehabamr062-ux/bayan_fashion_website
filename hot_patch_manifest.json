@@ -1,11 +1,11 @@
 {
   "version": "5.2.27",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-18T01:30:00.059Z",
+  "generatedAt": "2026-12-18T01:32:51.941Z",
   "fileCount": 61,
   "files": {
-    "index.html": "94a00b15497fa5c7a3e87b4b631f92b404654b8c6920808cce10f1b84bb9ba9d",
-    "version.json": "9e1e32a5569a55f627505498cfbfad0cf139f4403d93f49a453eb0e534707301",
+    "index.html": "9909e2f6d39698f7bef57b2850fcf580e2c45c25e06c25cb7a9a4148c1722749",
+    "version.json": "94521ac295f924e19d2e80e3c5602bfe86b2388ed2b06d0011f2da1cb12fcadc",
     "js/acc_invoices.js": "5be278c00cc2ec94dc1b72739f34335d55d22105884be90207285a5ace24c38e",
     "js/acc_partners.js": "7669df8c7f16431a5834ac1f51cfafb1e7f3a8a8cd3f389d77c4f41cceadf440",
     "js/acc_reports.js": "374b508592f6edbf91b3328f503c73fc2900f750c8d0e30af715838f7879466d",
