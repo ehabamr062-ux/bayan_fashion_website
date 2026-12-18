@@ -1275,7 +1275,7 @@ async function renderWarehouseReportTable(isSearchTrigger = false) {
     }
 
     if (!window.wrRenderState || isSearchTrigger) {
-        window.wrRenderState = { limit: 100 };
+        window.wrRenderState = { limit: 300 };
     }
 
     const cleanAr = (typeof window.cleanAr === 'function') ? window.cleanAr : (text) => {
