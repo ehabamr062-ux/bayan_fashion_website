@@ -2516,7 +2516,7 @@ window.acceptTransferFromNotify = async function (invId) {
                 }
             }
 
-            if (!wTo) return;
+            if (!wTo) throw new Error('مخزن الوجهة غير معروف، لم يتم قبول التحويل');
 
             // مطابقة ذكية للصنف بالمعرف أو الاسم أو الباركود
             const itemProdName = (item.product || item.name || '').trim();
@@ -2579,15 +2579,9 @@ window.acceptTransferFromNotify = async function (invId) {
                         targetVar = p.variants[0];
                     }
 
-                    // 3. Fallback: إذا لم يتطابق، نأخذ التشكيلة التي تمتلك رصيداً في المخزن المصدر
+                    // 3. المقاس/اللون غير موجود: نوقف القبول بدل الخصم من تشكيلة تانية
                     if (!targetVar) {
-                        targetVar = p.variants.find(v => {
-                            const st = window.FashionStockEngine ? window.FashionStockEngine.getVariantStock(v, wFrom) : 0;
-                            return st >= baseQty;
-                        }) || p.variants.find(v => {
-                            const st = window.FashionStockEngine ? window.FashionStockEngine.getVariantStock(v, wFrom) : 0;
-                            return st > 0;
-                        }) || p.variants[0];
+                        throw new Error(`المقاس/اللون (${item.size || item.selectedSize || '-'} / ${item.color || item.selectedColor || '-'}) غير موجود للصنف ${p.name}، لم يتم قبول التحويل`);
                     }
 
                     // تطبيق الخصم والإضافة على التشكيلة المحددة بدقة
@@ -2673,6 +2667,8 @@ window.acceptTransferFromNotify = async function (invId) {
                         p.stock = Object.values(p.warehouseStocks).reduce((sum, q) => sum + (parseFloat(q) || 0), 0);
                     }
                 }
+            } else {
+                throw new Error(`الصنف (${itemProdName}) غير موجود، لم يتم قبول التحويل`);
             }
         });
 

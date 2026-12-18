@@ -2892,7 +2892,7 @@ async function savePriceAdjustments() {
                     : ((typeof getStore === 'function' ? getStore('activeWarehouse') : null) || 'المخزن الرئيسي')).trim();
 
                 // ⚡ تحديث الرصيد الكلي في المخزن الرئيسي وحساب الأرصدة
-                if (item._stockModified || (item.stock !== undefined && item.stock !== null && item.stock !== '')) {
+                if (item._stockModified) { // لا نلمس الرصيد إلا لو المستخدم عدّله بنفسه
                     const newStock = parseFloat(item.stock) || 0;
                     p.stock = newStock;
                     if (!p.warehouseStocks || typeof p.warehouseStocks !== 'object') p.warehouseStocks = {};
@@ -2912,7 +2912,7 @@ async function savePriceAdjustments() {
                             targetVar.cost = (targetVar.cost !== undefined && targetVar.cost !== null && targetVar.cost > 0) ? targetVar.cost : (parseFloat(v.cost) || 0);
                             targetVar.minPrice = parseFloat(v.minPrice) || 0;
                             if (v.barcode) targetVar.barcode = String(v.barcode).trim();
-                            if (v.stock !== undefined && v.stock !== null && v.stock !== '') {
+                            if (item._stockModified && v.stock !== undefined && v.stock !== null && v.stock !== '') {
                                 const vStk = parseFloat(v.stock) || 0;
                                 targetVar.stock = vStk;
                                 if (!targetVar.warehouseStocks || typeof targetVar.warehouseStocks !== 'object') {
@@ -2924,7 +2924,7 @@ async function savePriceAdjustments() {
                     });
 
                     // مزامنة الرصيد الكلي مع مجموع أرصدة التشكيلات إذا تم تعديلها
-                    if (item._stockModified || item.variants.some(v => v.stock !== undefined)) {
+                    if (item._stockModified) {
                         if (!p.warehouseStocks || typeof p.warehouseStocks !== 'object') p.warehouseStocks = {};
                         if (!p.warehouseStock || typeof p.warehouseStock !== 'object') p.warehouseStock = {};
                         if (window.FashionStockEngine && typeof FashionStockEngine.syncProductTotals === 'function') {
