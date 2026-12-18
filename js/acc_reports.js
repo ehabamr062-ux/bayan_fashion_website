@@ -2049,7 +2049,7 @@
 
             let auditBadgeHtml = '';
             if (liveActual === null) {
-                auditBadgeHtml = `<span id="opsRowAuditStatusBadge" style="background:rgba(255,255,255,0.18); color:#f8fafc; border:1px solid rgba(255,255,255,0.3); padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:800;">⏳ بانتظار العد</span>`;
+                auditBadgeHtml = `<span id="opsRowAuditStatusBadge" style="background:#e2e8f0; color:#475569; border:1px solid #cbd5e1; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:800;">⏳ بانتظار العد</span>`;
             } else {
                 const currentExpected = window.currentDrawerClosingState?.includePrevBalance ? (previousBalance + dailyTotal) : dailyTotal;
                 const diff = liveActual - Number(currentExpected || 0);
@@ -2090,14 +2090,14 @@
 
             if (opsCfg.allOpsTotal !== false) {
                 opsHtml += `
-                <tr class="all-ops-grand-total-row" id="opsRowDrawerAudit" style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #ffffff; font-weight: 900; border-top: 3px solid #3b82f6; box-shadow: 0 4px 12px rgba(15,23,42,0.25);">
+                <tr class="all-ops-grand-total-row" id="opsRowDrawerAudit" style="background: #f8fafc; color: #1e293b; font-weight: 900; border-top: 3px solid #3b82f6;">
                     <td style="padding: 10px 8px;">
                         <span style="display:inline-flex; align-items:center; justify-content:space-between; width:100%; gap:8px; flex-wrap:wrap;">
                             <span style="display:inline-flex; align-items:center; gap:8px;">
                                 <span style="font-size:1.15rem;">🎯</span>
-                                <span style="color:#ffffff; font-weight:900; font-size:0.95rem;">صافي نقدية اليومية (المطلوب بالدرج)</span>
+                                <span style="color:#1e293b; font-weight:900; font-size:0.95rem;">صافي نقدية اليومية (المطلوب بالدرج)</span>
                                 <button type="button" onclick="showDailyTotalBreakdown()"
-                                    style="background:rgba(255,255,255,0.2); color:#ffffff; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:800; border:1px solid rgba(255,255,255,0.38); cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:0.2s;"
+                                    style="background:#e2e8f0; color:#1e293b; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:800; border:1px solid rgba(255,255,255,0.38); cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:0.2s;"
                                     onmouseover="this.style.background='rgba(255,255,255,0.35)'"
                                     onmouseout="this.style.background='rgba(255,255,255,0.2)'"
                                     title="عرض تفاصيل احتساب صافي نقدية اليومية والدرج">
