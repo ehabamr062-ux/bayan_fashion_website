@@ -111,7 +111,7 @@ async function saveAccount(isNew) {
 
     }
 
-    const accountData = {
+    let accountData = {
 
         id: editId ? parseInt(editId) : Date.now(),
 
@@ -166,12 +166,15 @@ async function saveAccount(isNew) {
 
         if (idx !== -1) {
             oldName = accounts[idx].name;
+            // الحفاظ على أي بيانات قديمة مش موجودة في شاشة التعديل (رصيد افتتاحي بصيغة قديمة وغيره)
+            accountData = Object.assign({}, accounts[idx], accountData);
             accounts[idx] = accountData;
         } else {
             // إذا لم نجد الحساب في المصفوفة لسبب ما، نبحث عنه بالاسم كبديل
             const idxByName = accounts.findIndex(a => a.name === accountData.name);
             if (idxByName !== -1) {
                 oldName = accounts[idxByName].name;
+                accountData = Object.assign({}, accounts[idxByName], accountData);
                 accounts[idxByName] = accountData;
             }
         }

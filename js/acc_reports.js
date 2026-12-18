@@ -7845,6 +7845,16 @@
                 sortedCustomers = Object.values(custGroups).sort((a, b) => b.netPurchases - a.netPurchases);
             }
 
+            // المديونية من رصيد الحساب الحقيقي (بعد سندات القبض والمرتجعات) مش من الفواتير بس
+            sortedCustomers.forEach(c => {
+                try {
+                    if (typeof getAccountBalance === 'function' && c.name && c.name !== 'عميل نقدي') {
+                        const bal = parseFloat(getAccountBalance(c.name)) || 0;
+                        c.remaining = Math.max(0, bal);
+                    }
+                } catch (e) {}
+            });
+
             const rowsHtml = [];
             sortedCustomers.forEach((c, idx) => {
                 const isSelected = idx === 0;
