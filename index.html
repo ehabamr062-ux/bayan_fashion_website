@@ -167,7 +167,7 @@
     <link rel="stylesheet" href="css/sales_pos.css?v=5.2.15">
     <link rel="stylesheet" href="css/inventory_products.css?v=5.2.1">
     <link rel="stylesheet" href="css/accounts_reports.css?v=5.2.1">
-    <link rel="stylesheet" href="css/ui_modals.css?v=5.2.28">
+    <link rel="stylesheet" href="css/ui_modals.css?v=5.2.29">
     <link rel="stylesheet" href="css/scrollbars.css?v=5.2.15">
     <link rel="stylesheet" href="css/treasury_audit.css?v=5.2.1">
     <link rel="stylesheet" href="css/barcode_print.css?v=5.2.1">
@@ -214,7 +214,7 @@
     <script src="js/history_enhancements.js?v=5.2.1" defer></script>
     <script src="js/barcode.js?v=5.2.15" defer></script>
     <script src="js/cloud_drive_backup.js?v=5.2.1" defer></script>
-    <script src="js/supabase_sync.js?v=5.2.1" defer></script>
+    <script src="js/supabase_sync.js?v=5.2.29" defer></script>
     <script src="js/online_orders.js?v=5.2.1" defer></script>
     <script src="js/login_update_card.js?v=5.2.1" defer></script>
 
@@ -8544,6 +8544,11 @@
                                                     onclick="if(window.BayanSupabaseSync){window.BayanSupabaseSync.testConnection().then(res => { if(typeof showToast==='function') showToast(res.message, res.success ? 'success' : 'error'); else if(typeof showCustomAlert==='function') showCustomAlert({ type: res.success ? 'success' : 'error', msg: res.message }); else alert(res.message); });}"
                                                     style="background: #059669; color: #ffffff; border: 1.5px solid #047857; border-radius: 10px; padding: 8px 18px; font-size: 0.88rem; font-weight: 900; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(5,150,105,0.25); transition: 0.2s;">
                                                     <span>⚡</span> اختبار الاتصال بالسحابة
+                                                </button>
+                                                <button type="button"
+                                                    onclick="if(window.BayanSupabaseSync && typeof window.BayanSupabaseSync.promptShopCredentials==='function'){window.BayanSupabaseSync.promptShopCredentials();}"
+                                                    style="background: #7c3aed; color: #ffffff; border: 1.5px solid #6d28d9; border-radius: 10px; padding: 8px 18px; font-size: 0.88rem; font-weight: 900; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(124,58,237,0.25); transition: 0.2s;">
+                                                    <span>🔐</span> حساب المحل السحابي
                                                 </button>
                                                 <button type="button"
                                                     onclick="if(window.BayanSupabaseSync){window.BayanSupabaseSync.runFullSync(true);}"

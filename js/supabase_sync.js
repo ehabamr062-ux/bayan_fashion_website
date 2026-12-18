@@ -99,6 +99,15 @@
                     text: async () => 'offline'
                 };
             }
+            // 🔐 حقن توكن حساب المحل في طلبات REST عند توفر بيانات الدخول
+            try {
+                if (typeof url === 'string' && url.includes('/rest/v1/') && !(options && options.__skipAuth)) {
+                    const token = await this._ensureAuthToken();
+                    if (token) {
+                        options = { ...options, headers: { ...(options.headers || {}), 'Authorization': `Bearer ${token}` } };
+                    }
+                }
+            } catch (_) { }
             const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
             let timeoutId = null;
             if (controller) {
@@ -408,6 +417,8 @@
                 supabaseUrl: (saved.supabaseUrl || DEFAULT_CONFIG.supabaseUrl).replace(/\/+$/, ''),
                 supabaseKey: saved.supabaseKey || DEFAULT_CONFIG.supabaseKey,
                 shopId: saved.shopId || this.getShopId(),
+                shopEmail: saved.shopEmail || '',
+                shopPassword: saved.shopPassword || '',
                 autoSyncEnabled: saved.autoSyncEnabled !== undefined ? Boolean(saved.autoSyncEnabled) : DEFAULT_CONFIG.autoSyncEnabled,
                 syncIntervalSeconds: parseInt(saved.syncIntervalSeconds, 10) || 45
             };
@@ -433,6 +444,94 @@
                 'Content-Type': 'application/json',
                 'Prefer': 'resolution=merge-duplicates'
             };
+        },
+
+        // 🔐 جلسة حساب المحل (Supabase Auth) — توكن لكل محل لعزل البيانات بسياسات RLS
+        _authSession: null,
+        _authInFlight: null,
+
+        _loadAuthSession: function () {
+            if (this._authSession) return this._authSession;
+            try {
+                const raw = this._readMeta('bayan_sb_auth_session');
+                if (raw) this._authSession = JSON.parse(raw);
+            } catch (_) { }
+            return this._authSession;
+        },
+
+        _saveAuthSession: function (session) {
+            this._authSession = session || null;
+            try { this._writeMeta('bayan_sb_auth_session', session ? JSON.stringify(session) : ''); } catch (_) { }
+        },
+
+        setShopCredentials: async function (email, password) {
+            const cleanEmail = String(email || '').trim().toLowerCase();
+            const cleanPassword = String(password || '');
+            if (!cleanEmail || !cleanPassword) return { success: false, message: 'بيانات دخول المحل غير مكتملة' };
+            this.saveConfig({ shopEmail: cleanEmail, shopPassword: cleanPassword });
+            this._saveAuthSession(null);
+            const token = await this._ensureAuthToken(true);
+            return token
+                ? { success: true, message: '✅ تم تسجيل دخول حساب المحل سحابياً بنجاح' }
+                : { success: false, message: '⚠️ تعذر تسجيل دخول حساب المحل — تحقق من البريد وكلمة السر' };
+        },
+
+        promptShopCredentials: async function () {
+            const cfg = this.getConfig();
+            const ask = async (msg, def) => {
+                if (typeof showCustomPrompt === 'function') return await showCustomPrompt(msg, def || '');
+                return prompt(msg, def || '');
+            };
+            const email = await ask('🔐 أدخل بريد حساب المحل السحابي:', cfg.shopEmail || '');
+            if (!email) return;
+            const password = await ask('🔐 أدخل كلمة سر حساب المحل السحابي:', '');
+            if (!password) return;
+            const res = await this.setShopCredentials(email, password);
+            if (typeof showToast === 'function') showToast(res.message, res.success ? 'success' : 'error');
+            else alert(res.message);
+        },
+
+        _ensureAuthToken: async function (force) {
+            const cfg = this.getConfig();
+            if (!cfg.shopEmail || !cfg.shopPassword || !cfg.supabaseUrl || !cfg.supabaseKey) return null;
+            const nowSec = Math.floor(Date.now() / 1000);
+            const session = this._loadAuthSession();
+            if (!force && session && session.access_token && Number(session.expires_at || 0) > nowSec + 60) {
+                return session.access_token;
+            }
+            if (this._authInFlight) return this._authInFlight;
+
+            const doAuth = async () => {
+                const headers = { 'apikey': cfg.supabaseKey, 'Content-Type': 'application/json' };
+                // تجديد الجلسة أولاً إن وُجد refresh token
+                if (!force && session && session.refresh_token) {
+                    const res = await this._safeFetch(`${cfg.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+                        method: 'POST', headers, __skipAuth: true,
+                        body: JSON.stringify({ refresh_token: session.refresh_token })
+                    });
+                    if (res.ok) {
+                        const data = await res.json().catch(() => null);
+                        if (data && data.access_token) {
+                            this._saveAuthSession(data);
+                            return data.access_token;
+                        }
+                    }
+                }
+                const res = await this._safeFetch(`${cfg.supabaseUrl}/auth/v1/token?grant_type=password`, {
+                    method: 'POST', headers, __skipAuth: true,
+                    body: JSON.stringify({ email: cfg.shopEmail, password: cfg.shopPassword })
+                });
+                if (!res.ok) return null;
+                const data = await res.json().catch(() => null);
+                if (data && data.access_token) {
+                    this._saveAuthSession(data);
+                    return data.access_token;
+                }
+                return null;
+            };
+
+            this._authInFlight = doAuth().catch(() => null).finally(() => { this._authInFlight = null; });
+            return this._authInFlight;
         },
 
         // ⚡ اختبار الاتصال بمشروع Supabase السحابي
@@ -738,6 +837,7 @@
 
             return {
                 id: `${shopId}_DESK_${localInvId}`,
+                shop_id: shopId,
                 invoice_id: localInvId,
                 date_iso: headRow.dateISO || headRow.date || new Date().toISOString(),
                 time: headRow.time || headRow.timeISO || '',
@@ -771,6 +871,7 @@
             const localProdId = String(p.id || p.barcode || Math.random().toString(36).substring(2, 9));
             return {
                 id: `${shopId}_PROD_${localProdId}`,
+                shop_id: shopId,
                 name: p.name || 'صنف',
                 barcode: p.barcode || '',
                 category: p.category || 'عام',
@@ -1003,6 +1104,7 @@
 
                 const payload = [{
                     id: `${shopId}_DESK_${localInvId}`,
+                    shop_id: shopId,
                     invoice_id: localInvId,
                     date_iso: headRow.dateISO || headRow.date || new Date().toISOString(),
                     time: headRow.time || headRow.timeISO || '',
@@ -1045,6 +1147,7 @@
                 const localProdId = String(p.id || p.barcode || Math.random().toString(36).substring(2, 9));
                 const payload = [{
                     id: `${shopId}_PROD_${localProdId}`,
+                    shop_id: shopId,
                     name: p.name || 'صنف',
                     barcode: p.barcode || '',
                     category: p.category || 'عام',
@@ -1178,6 +1281,7 @@
 
                 toSend.push({
                     id: `${shopId}_DESK_${localInvId}`,
+                    shop_id: shopId,
                     invoice_id: localInvId,
                     date_iso: headRow.dateISO || headRow.date || new Date().toISOString(),
                     updated_at: new Date().toISOString(),
@@ -1305,6 +1409,7 @@
                     const localProdId = String(p.id || p.barcode || Math.random().toString(36).substring(2, 9));
                     return {
                         id: `${shopId}_PROD_${localProdId}`,
+                        shop_id: shopId,
                         name: p.name || 'صنف',
                         barcode: p.barcode || '',
                         category: p.category || 'عام',
@@ -1549,6 +1654,7 @@
                 const rawAuditId = String(a.id || `${a.date}_${a.category}_${a.amount}_${Math.random()}`);
                 return {
                     id: `${shopId}_AUDIT_${rawAuditId}`,
+                    shop_id: shopId,
                     date: a.date || new Date().toISOString(),
                     category: a.category || 'إيداع',
                     amount: parseFloat(a.amount) || 0,
@@ -2094,6 +2200,7 @@
 
                 const voidPayload = [{
                     id: `${shopId}_VOID_${invStr}`,
+                    shop_id: shopId,
                     date: new Date().toISOString(),
                     category: 'void_tx',
                     amount: parseFloat(total || 0),
@@ -2702,6 +2809,7 @@
                         headers: this._getHeaders(),
                         body: JSON.stringify([{
                             id: `${shopId}_VOIDPROD_${cleanId}`,
+                            shop_id: shopId,
                             date: nowIso,
                             created_at: nowIso,
                             category: 'void_prod',
