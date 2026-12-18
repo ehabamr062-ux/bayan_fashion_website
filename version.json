@@ -1,8 +1,8 @@
 {
-  "version": "5.2.61",
-  "cacheVersion": "v5.2.61",
+  "version": "5.2.62",
+  "cacheVersion": "v5.2.62",
   "hotPatch": true,
-  "minNativeVersion": "5.2.61",
+  "minNativeVersion": "5.2.1",
   "releaseDate": "2026-12-11",
   "appName": "Bayan POS Fashion"
 }
