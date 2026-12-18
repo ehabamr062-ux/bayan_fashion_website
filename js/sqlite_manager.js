@@ -791,9 +791,36 @@
             }
         }
 
+        // 🏷️ كشف الباركود المكرر بين الأصناف وتنبيه المستخدم دون حذف أو تغيير أي بيانات
+        _checkDuplicateBarcodes() {
+            try {
+                if (!this.db) return;
+                const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+                const last = parseInt((typeof localStorage !== 'undefined' && localStorage.getItem('bayan_last_dup_barcode_ts')) || '0', 10);
+                if (Date.now() - last < WEEK_MS) return;
+                const res = this.db.exec("SELECT barcode, COUNT(*) AS c FROM products WHERE barcode IS NOT NULL AND TRIM(barcode) <> '' GROUP BY barcode HAVING c > 1 ORDER BY c DESC LIMIT 20;");
+                const rows = (res && res[0] && res[0].values) ? res[0].values : [];
+                if (typeof localStorage !== 'undefined') {
+                    localStorage.setItem('bayan_last_dup_barcode_ts', String(Date.now()));
+                    localStorage.setItem('bayan_dup_barcodes', JSON.stringify(rows.map(r => ({ barcode: r[0], count: r[1] }))));
+                }
+                if (rows.length) {
+                    console.warn('🏷️ [SQLite] باركود مكرر بين الأصناف:', rows);
+                    if (typeof showToast === 'function') {
+                        showToast(`⚠️ تنبيه: يوجد ${rows.length} باركود مكرر بين الأصناف، راجعها من قسم البضاعة`, 'error', 10000);
+                    }
+                } else {
+                    console.log('🏷️ [SQLite] فحص تكرار الباركود: لا يوجد تكرار ✅');
+                }
+            } catch (e) {
+                console.warn('[SQLite] Duplicate barcode check notice:', e.message);
+            }
+        }
+
         async _runPostInitTasks() {
             // 🩺 فحص السلامة الأسبوعي أولاً بهدوء
             try { this._runIntegrityCheck(); } catch (_) { }
+            try { this._checkDuplicateBarcodes(); } catch (_) { }
 
             // 🚚 صمام الأمان: إذا كانت قاعدة بيانات SQLite فارغة تماماً، يتم ترحيل بيانات العميل القديمة من IndexedDB
             try {
