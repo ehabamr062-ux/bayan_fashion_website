@@ -965,7 +965,7 @@
                             END
                         ), 0) AS balance
                         FROM transactions 
-                        WHERE dateISO < ?
+                        WHERE dateISO < ? AND COALESCE(LOWER(status), '') != 'void'
                     `;
                     const params = [fromDate];
                     if (selectedWarehouse && selectedWarehouse !== 'all') {
@@ -1063,7 +1063,7 @@
 
             // صمام أمان احتياطي فقط في حال عدم توفر SQLite
             if (!dbPriorCalculated && typeof transactions !== 'undefined' && Array.isArray(transactions)) {
-                const priorRaw = transactions.filter(t => t.dateISO && t.dateISO < fromDate && matchesSelectedWarehouse(t) && matchesSelectedTreasury(t) && matchesSelectedUser(t));
+                const priorRaw = transactions.filter(t => t.dateISO && t.dateISO < fromDate && String(t.status || '').toLowerCase() !== 'void' && matchesSelectedWarehouse(t) && matchesSelectedTreasury(t) && matchesSelectedUser(t));
                 const priorGrouped = getGroupedTransactions(priorRaw);
                 priorGrouped.forEach(g => {
                     const paid = g.paid || 0;
