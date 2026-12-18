@@ -25,7 +25,7 @@
         wallpapers: new Set(['id', 'name']),
         settings: new Set(['id', 'value']),
         auditLogs: new Set(['id', 'timestamp', 'action']),
-        treasuryAudit: new Set(['id', 'date', 'category']),
+        treasuryAudit: new Set(['id', 'date', 'category', 'amount', 'user_name', 'warehouse']),
         syncQueue: new Set(['id', 'timestamp', 'action', 'type', 'status'])
     };
 

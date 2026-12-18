@@ -1416,7 +1416,7 @@
                 CREATE TABLE IF NOT EXISTS auditLogs (id INTEGER PRIMARY KEY, timestamp TEXT, action TEXT, raw_json TEXT);
                 CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON auditLogs(timestamp DESC);
                 CREATE INDEX IF NOT EXISTS idx_audit_action_time ON auditLogs(action, timestamp DESC);
-                CREATE TABLE IF NOT EXISTS treasuryAudit (id INTEGER PRIMARY KEY, date TEXT, category TEXT, raw_json TEXT);
+                CREATE TABLE IF NOT EXISTS treasuryAudit (id INTEGER PRIMARY KEY, date TEXT, category TEXT, amount REAL DEFAULT 0, user_name TEXT, warehouse TEXT, raw_json TEXT);
                 CREATE INDEX IF NOT EXISTS idx_ta_date ON treasuryAudit(date);
                 CREATE INDEX IF NOT EXISTS idx_ta_cat_date ON treasuryAudit(category, date);
                 CREATE TABLE IF NOT EXISTS wallpapers (id INTEGER PRIMARY KEY, name TEXT, raw_json TEXT);
@@ -1426,6 +1426,21 @@
                 CREATE INDEX IF NOT EXISTS idx_sync_queue_time ON syncQueue(timestamp);
                 CREATE INDEX IF NOT EXISTS idx_trash_type ON trash(type);
             `);
+
+            // 🏦 أعمدة الخزينة الصريحة (مبلغ/مستخدم/مخزن) لتسريع تقارير مراجعة الخزينة والحركة اليومية
+            try {
+                ['amount REAL DEFAULT 0', 'user_name TEXT', 'warehouse TEXT'].forEach(colDef => {
+                    try { this.db.run(`ALTER TABLE treasuryAudit ADD COLUMN ${colDef};`); } catch (_) { }
+                });
+                this.db.run(`UPDATE treasuryAudit SET
+                    amount = COALESCE(json_extract(raw_json, '$.amount'), 0),
+                    user_name = COALESCE(json_extract(raw_json, '$.user'), json_extract(raw_json, '$.userName'), json_extract(raw_json, '$.user_name'), ''),
+                    warehouse = COALESCE(json_extract(raw_json, '$.warehouse'), '')
+                    WHERE amount IS NULL OR amount = 0 OR user_name IS NULL OR warehouse IS NULL;`);
+                this.db.run("CREATE INDEX IF NOT EXISTS idx_ta_wh_date ON treasuryAudit(warehouse, date);");
+                this.db.run("CREATE INDEX IF NOT EXISTS idx_ta_user_date ON treasuryAudit(user_name, date);");
+                this.db.run("CREATE INDEX IF NOT EXISTS idx_ta_cat_wh_date ON treasuryAudit(category, warehouse, date);");
+            } catch (_) { }
 
             // ترقية وتأكيد وجود عمود وفهرس سلة المحذوفات idx_trash_date
             try {
@@ -2732,6 +2747,19 @@
                     const rawJson = JSON.stringify(wpToStore);
                     const stmt = this.db.prepare(`INSERT OR REPLACE INTO wallpapers (id, name, raw_json) VALUES (?, ?, ?);`);
                     stmt.run(this._safeBind([item.id || null, item.name || '', rawJson]));
+                    stmt.free();
+                } else if (tableName === 'treasuryAudit') {
+                    const rawJson = JSON.stringify(item);
+                    const stmt = this.db.prepare(`INSERT OR REPLACE INTO treasuryAudit (id, date, category, amount, user_name, warehouse, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?);`);
+                    stmt.run(this._safeBind([
+                        item.id || null,
+                        item.date || item.dateISO || '',
+                        item.category || '',
+                        parseFloat(item.amount) || 0,
+                        item.user || item.userName || item.user_name || '',
+                        item.warehouse || '',
+                        rawJson
+                    ]));
                     stmt.free();
                 } else {
                     const rawJson = JSON.stringify(item);
