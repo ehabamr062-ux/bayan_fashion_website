@@ -3372,6 +3372,25 @@ function saveWarehouse() {
                     }
                 });
             }
+
+            // نقل أرصدة الأصناف والمقاسات من اسم المخزن القديم للجديد
+            // (الأرصدة محفوظة بمفتاح اسم المخزن داخل warehouseStocks)
+            if (oldName !== name && typeof productsDB !== 'undefined' && Array.isArray(productsDB)) {
+                const moveStockKey = (obj) => {
+                    if (!obj || typeof obj !== 'object') return;
+                    const stocks = obj.warehouseStocks;
+                    if (stocks && typeof stocks === 'object' && Object.prototype.hasOwnProperty.call(stocks, oldName)) {
+                        const qty = parseFloat(stocks[oldName]) || 0;
+                        stocks[name] = (parseFloat(stocks[name]) || 0) + qty;
+                        delete stocks[oldName];
+                    }
+                    if (obj.warehouse === oldName) obj.warehouse = name;
+                };
+                productsDB.forEach(p => {
+                    moveStockKey(p);
+                    if (Array.isArray(p.variants)) p.variants.forEach(moveStockKey);
+                });
+            }
         }
     } else {
         // فحص هل الاسم مكرر
