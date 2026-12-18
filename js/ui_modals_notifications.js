@@ -1,3 +1,24 @@
+
+window.sendAlertsWhatsApp = function () {
+    const stats = (typeof window.getSystemNotificationsStats === 'function') ? window.getSystemNotificationsStats() : {};
+    const low = stats.activeLowStock || [];
+    const exp = stats.activeExpiring || [];
+    let msg = '🔔 تنبيهات بيان POS\n';
+    if (low.length) {
+        msg += '\n⚠️ نواقص البضاعة (' + low.length + '):\n';
+        low.slice(0, 30).forEach(p => { msg += '- ' + (p.name || '') + ' | الرصيد: ' + (p.stock ?? p.qty ?? 0) + '\n'; });
+    }
+    if (exp.length) {
+        msg += '\n⏰ صلاحيات قريبة/منتهية (' + exp.length + '):\n';
+        exp.slice(0, 30).forEach(p => { msg += '- ' + (p.name || '') + ' | الصلاحية: ' + (p.expiry || '') + '\n'; });
+    }
+    if (!low.length && !exp.length) msg += '\n✅ لا توجد نواقص أو صلاحيات قريبة حالياً.';
+    const phoneRaw = document.getElementById('shopPhone1')?.value || document.getElementById('shopPhone')?.value || '';
+    let digits = String(phoneRaw).replace(/\D/g, '');
+    if (digits.startsWith('0')) digits = '20' + digits.slice(1);
+    const url = digits ? ('https://wa.me/' + digits + '?text=' + encodeURIComponent(msg)) : ('https://wa.me/?text=' + encodeURIComponent(msg));
+    window.open(url, '_blank');
+};
 // ============================================================
 //  النوافذ المنبثقة، الإشعارات، ومعاينة الفواتير (Modals & Notifications)
 // ============================================================
@@ -141,6 +162,9 @@ window.showNotificationsModal = function (activeTab = null) {
 
     // دوال مساعدة لإنشاء صفوف الجداول بتصميم حديث وفخم وحماية تامة ضد أخطاء الرموز والأسطر
     const escapeStr = (str) => String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
         .replace(/\\/g, '\\\\')
         .replace(/'/g, "\\'")
         .replace(/"/g, '&quot;')
@@ -175,7 +199,7 @@ window.showNotificationsModal = function (activeTab = null) {
                                     <span>✔️</span> استلام وتوثيق الكل
                                 </button>
                             ` : ''}
-                            <button onclick="window.closeNotifyModal()" style="background: rgba(255, 255, 255, 0.2); border: 1px solid rgba(255, 255, 255, 0.35); color: #ffffff; width: 36px; height: 36px; border-radius: 50%; cursor: pointer; font-size: 1.35rem; display: flex; align-items: center; justify-content: center; font-weight: bold; transition: all 0.2s; backdrop-filter: blur(4px); box-shadow: 0 2px 8px rgba(0,0,0,0.15);" onmouseover="this.style.background='rgba(239, 68, 68, 0.85)'; this.style.borderColor='rgba(239, 68, 68, 1)'; this.style.transform='scale(1.08)';" onmouseout="this.style.background='rgba(255, 255, 255, 0.2)'; this.style.borderColor='rgba(255, 255, 255, 0.35)'; this.style.transform='none';">&times;</button>
+                            <button onclick="window.sendAlertsWhatsApp()" style="background:#25D366; border:none; color:#fff; padding:8px 16px; border-radius:10px; cursor:pointer; font-weight:900; margin-left:8px;">📱 إرسال واتساب</button><button onclick="window.closeNotifyModal()" style="background: rgba(255, 255, 255, 0.2); border: 1px solid rgba(255, 255, 255, 0.35); color: #ffffff; width: 36px; height: 36px; border-radius: 50%; cursor: pointer; font-size: 1.35rem; display: flex; align-items: center; justify-content: center; font-weight: bold; transition: all 0.2s; backdrop-filter: blur(4px); box-shadow: 0 2px 8px rgba(0,0,0,0.15);" onmouseover="this.style.background='rgba(239, 68, 68, 0.85)'; this.style.borderColor='rgba(239, 68, 68, 1)'; this.style.transform='scale(1.08)';" onmouseout="this.style.background='rgba(255, 255, 255, 0.2)'; this.style.borderColor='rgba(255, 255, 255, 0.35)'; this.style.transform='none';">&times;</button>
                         </div>
                     </div>
 
