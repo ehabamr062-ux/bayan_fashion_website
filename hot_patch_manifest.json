@@ -1,11 +1,11 @@
 {
   "version": "5.2.38",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-18T12:05:03.009Z",
+  "generatedAt": "2026-12-18T12:07:43.877Z",
   "fileCount": 61,
   "files": {
-    "index.html": "85a1997edc6d7dbdadfb2b4c9e85b0165eb1a8bae6e417eb1b2abaed5bee1938",
-    "version.json": "58bebf8856672c0a83634a87abdd1fecb9cc8c47703e4c8b869adcc4c88aba99",
+    "index.html": "2bf17c37f6bb8dcf3754f15a21242a47acd67a3457d66f4aeb9b68b5a61502c1",
+    "version.json": "980b4b5924422af430fa173281ac86bb800f8d63def8c6e9230d578e3386fe3e",
     "js/acc_invoices.js": "5be278c00cc2ec94dc1b72739f34335d55d22105884be90207285a5ace24c38e",
     "js/acc_partners.js": "7669df8c7f16431a5834ac1f51cfafb1e7f3a8a8cd3f389d77c4f41cceadf440",
     "js/acc_reports.js": "374b508592f6edbf91b3328f503c73fc2900f750c8d0e30af715838f7879466d",
@@ -25,7 +25,7 @@
     "js/history_enhancements.js": "715dd2e35036a630f833d01fd5a8feaecac09642e0ad968f6f06fb53ddfbcdb7",
     "js/init.js": "db58ee318506177a3e5534f90be3d580bf82087ed9b44311d9c7a2c75824bd69",
     "js/inv_adjustments.js": "45f64e2ded5afe3360928b6718db67ce3dbad50e26ea7272a7c3a7de365103ba",
-    "js/inv_core.js": "138316c0690911cd00f4d07c4434cf5a9cf4ef3c8af70c20b3216f3d2028d686",
+    "js/inv_core.js": "6e65d0a1e31de4a476aee2e00b5606419ae59dc42daa2b4d29a9a75f69d3424e",
     "js/inv_products.js": "c4505112c25f9bc941953992d83f23e149e546357373f250dc9650a297d75230",
     "js/inv_transfers.js": "a54f4439148af110b7ac8d2c00b0ca69df4de0c2382044dd8346a1e905a210ba",
     "js/inv_variants.js": "333c048cde1d5bc3f1e7915e0194bd0e5fd05b7b99ab2199359275a730d2c174",
