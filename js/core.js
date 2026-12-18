@@ -284,10 +284,10 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
         navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
             .then(reg => {
                 console.log('Service Worker: Registered ✅');
-                // ⚡ فحص تحديث فوري: عند الفتح، وعند العودة للتطبيق، وكل دقيقة
+                // ⚡ فحص تحديث فوري: عند الفتح، وعند العودة للتطبيق، وكل 15 ثانية
                 const checkForUpdate = () => { reg.update().catch(() => { }); };
                 checkForUpdate();
-                setInterval(checkForUpdate, 1000 * 60);
+                setInterval(checkForUpdate, 1000 * 15);
                 document.addEventListener('visibilitychange', () => {
                     if (document.visibilityState === 'visible') checkForUpdate();
                 });
