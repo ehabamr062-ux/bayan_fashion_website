@@ -1,11 +1,11 @@
 {
   "version": "5.2.27",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-18T00:42:03.616Z",
+  "generatedAt": "2026-12-18T00:43:57.286Z",
   "fileCount": 61,
   "files": {
-    "index.html": "84d9aa394c76a6ccefc4c61973f862f8d053d132465a30ac129b8ca2d48e427e",
-    "version.json": "acd1d02684fb3de385694f88f05466e0585b37c051fb29f5697183d7c3a52808",
+    "index.html": "cc2ef81d23f6b19bfbcd2b86060432afa67a1037f652de8a6f03a2551c55d02f",
+    "version.json": "03300113521e5fb169d47366f867ffe492a3a58e5af34341c4e893a25cf60a30",
     "js/acc_invoices.js": "5be278c00cc2ec94dc1b72739f34335d55d22105884be90207285a5ace24c38e",
     "js/acc_partners.js": "7669df8c7f16431a5834ac1f51cfafb1e7f3a8a8cd3f389d77c4f41cceadf440",
     "js/acc_reports.js": "374b508592f6edbf91b3328f503c73fc2900f750c8d0e30af715838f7879466d",
@@ -18,7 +18,7 @@
     "js/barcode_print.js": "9b3e2b24d2fbc1f3c2f68e203d039c22abfe601e50dbcb3bfa9942130cb898e0",
     "js/cloud_drive_backup.js": "a304085786960c631a1dfb7e36cadee1e61fcddd0ba857ed93320976e422b9d5",
     "js/cloud_telemetry.js": "3eff12051f7666a25e4a09aacd61300e418adefb2d13daaf696d2ed9cd23c3d5",
-    "js/core.js": "33befb5b83f4b0a6dd67fe879ac1bea7d9ca41d67bbbbbb7b1295902b7bff688",
+    "js/core.js": "3b653f79444a6465979127665f3b46c4f67856d685356a5277d6c88500ed952a",
     "js/db_adapter.js": "0bfed2328612dd1006d1f8f9cbb4119d974a605a89b4413134979b8d02eb3eff",
     "js/engine_invoices.js": "1b08011a25e1059b1b9d199582f82f1e2fd137c2f5b3a9ac68bc34441c97cb70",
     "js/fraud_radar.js": "97ce59cabf75e760ec36bdc5faa32796a6c946cb8f03218bec17041a8f0465bd",
