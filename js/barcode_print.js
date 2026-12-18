@@ -1143,7 +1143,7 @@
             grid.classList.remove('preview-hidden');
             if (toggleBtn) toggleBtn.classList.add('active');
             if (iconEl) iconEl.textContent = '👁️‍🗨️';
-            if (textEl) textEl.textContent = 'المعاينة الحية: إخفاء';
+            if (textEl) textEl.textContent = 'المعاينة الحية: ظاهرة';
             if (typeof setStore === 'function') setStore('bayan_bp_preview_visible', 'true');
             // رسم المعاينة فور إظهارها
             renderBpPreview(true);
@@ -1152,7 +1152,7 @@
             grid.classList.add('preview-hidden');
             if (toggleBtn) toggleBtn.classList.remove('active');
             if (iconEl) iconEl.textContent = '👁️';
-            if (textEl) textEl.textContent = 'المعاينة الحية: إظهار';
+            if (textEl) textEl.textContent = 'المعاينة الحية: مخفية';
             if (typeof setStore === 'function') setStore('bayan_bp_preview_visible', 'false');
         }
     }
@@ -1200,7 +1200,7 @@
             const priceFormatted = (parseFloat(item.price) || 0).toFixed(2);
 
             previewHtml += `
-                <div class="bp-live-sticker" style="width: ${previewW}px; height: ${previewH}px; min-height: ${previewH}px; padding: 3px 6px;">
+                <div class="bp-live-sticker" style="width: ${previewW}px; min-height: ${previewH}px; height: auto; padding: 6px;">
                     ${(bpCurrentSettings.showShopName && currentShopName) ? `<div class="bp-stk-shop" style="font-weight:900; font-size: 14.5px; letter-spacing: 0.4px;">${currentShopName}</div>` : ''}
                     <div style="width: 100%; border-bottom: 1.8px solid #000000; margin: 1px 0 2px 0;"></div>
                     ${bpCurrentSettings.showItemName ? `<div class="bp-stk-item" style="font-weight:900; font-size: 16px; margin: 0 0 2px 0; line-height: 1.1;" title="${item.name}">${item.name}</div>` : ''}
@@ -1507,6 +1507,47 @@
     // تصدير الدوال إلى النطاق العام (window) لتتفاعل مع الـ HTML
     // تصدير الدوال إلى النطاق العام (window) لتتفاعل مع الـ HTML
     window.initBarcodePrintSection = initBarcodePrintSection;
+
+    async function bpLabelPngBlob() {
+        const sticker = document.querySelector('.bp-live-sticker');
+        if (!sticker) return null;
+        const svg = sticker.querySelector('svg');
+        const shop = (sticker.querySelector('.bp-stk-shop') || {}).textContent || '';
+        const bottom = (sticker.querySelector('.bp-stk-bottom-row') || {}).textContent || '';
+        const canvas = document.createElement('canvas');
+        canvas.width = 600; canvas.height = 320;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,600,320);
+        ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.strokeRect(4,4,592,312);
+        ctx.fillStyle = '#000'; ctx.textAlign = 'center';
+        ctx.font = '900 34px Arial'; ctx.fillText(shop, 300, 48);
+        ctx.fillRect(30, 62, 540, 3);
+        if (svg) {
+            const xml = new XMLSerializer().serializeToString(svg);
+            const img = new Image();
+            await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml); });
+            ctx.drawImage(img, 60, 80, 480, 160);
+        }
+        ctx.font = '900 36px Arial'; ctx.fillText(bottom.trim().replace(/\s+/g,'  '), 300, 292);
+        return new Promise(res => canvas.toBlob(res, 'image/png'));
+    }
+    async function downloadBpLabel() {
+        const blob = await bpLabelPngBlob();
+        if (!blob) { if (typeof showToast==='function') showToast('أضف صنفاً للمعاينة أولاً','warning'); return; }
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = 'bayan-label.png'; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+    async function shareBpLabel() {
+        const blob = await bpLabelPngBlob();
+        if (!blob) { if (typeof showToast==='function') showToast('أضف صنفاً للمعاينة أولاً','warning'); return; }
+        const file = new File([blob], 'bayan-label.png', { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], title: 'ملصق بيان' });
+        } else { downloadBpLabel(); }
+    }
+    window.downloadBpLabel = downloadBpLabel;
+    window.shareBpLabel = shareBpLabel;
     window.toggleBpPreviewColumn = toggleBpPreviewColumn;
     window.getMerchantStoreName = getMerchantStoreName;
     window.onBpSearchInput = onBpSearchInput;

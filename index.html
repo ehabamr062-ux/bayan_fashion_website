@@ -3789,7 +3789,7 @@
                 <div style="position: relative; flex: 1; min-width: 180px; max-width: 450px; flex-shrink: 1;">
                     <input type="text" id="wrSearchInput"
                         style="width: 100%; height: 42px; border-radius: 10px; border: 2px solid #cbd5e1; background: #ffffff; color: #1e293b; font-weight: 800; font-size: 0.9rem; padding: 0 38px 0 40px; outline: none; transition: all 0.2s ease; text-align: right; box-shadow: 0 2px 6px rgba(0,0,0,0.03);"
-                        placeholder="🔍 ابحث عن اسم الصنف، الكود أو الباركود..."
+                        placeholder="ابحث عن اسم الصنف، الكود أو الباركود..."
                         oninput="document.getElementById('wrClearBtn').style.display = this.value.trim() ? 'flex' : 'none'; if(typeof debouncedRenderWarehouseReport==='function') debouncedRenderWarehouseReport(150); else renderWarehouseReportTable(true);">
                     <div
                         style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 1rem; opacity: 0.5; pointer-events: none;">
@@ -13729,7 +13729,7 @@
             <div class="bp-header-title-wrap">
                 <button type="button" class="btn-back-home" onclick="switchSection('dashboard')"
                     title="العودة للشاشة الرئيسية"
-                    style="margin: 0; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #fff; padding: 7px 14px; border-radius: 10px; font-weight: 800; cursor: pointer; transition: 0.2s; display: inline-flex; align-items: center; gap: 6px;"
+                    style="margin: 0; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #ffffff !important; padding: 7px 14px; border-radius: 10px; font-weight: 800; cursor: pointer; transition: 0.2s; display: inline-flex; align-items: center; gap: 6px;"
                     onmouseover="this.style.background='rgba(255,255,255,0.2)';"
                     onmouseout="this.style.background='rgba(255,255,255,0.1)';">
                     ↩️ الرئيسية
@@ -13895,6 +13895,10 @@
 
                     <div id="bpLivePreviewWrapper" class="bp-preview-wrapper">
                         <!-- يتم رسم ملصقات المعاينة هنا -->
+                    </div>
+                    <div style="display:flex; gap:8px; margin-top:10px;">
+                        <button type="button" onclick="window.downloadBpLabel()" style="flex:1; height:42px; border:none; border-radius:10px; background:linear-gradient(135deg,#2563eb,#1d4ed8); color:#fff; font-weight:900; cursor:pointer;">⬇️ تنزيل الملصق</button>
+                        <button type="button" onclick="window.shareBpLabel()" style="flex:1; height:42px; border:none; border-radius:10px; background:linear-gradient(135deg,#059669,#047857); color:#fff; font-weight:900; cursor:pointer;">📤 مشاركة</button>
                     </div>
 
                     <div

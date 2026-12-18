@@ -787,7 +787,7 @@ body.dark-mode #barcode-print-section {
     font-family: 'Segoe UI', Arial, sans-serif;
     position: relative;
     border: 1.5px solid #0f172a;
-    overflow: hidden;
+    overflow: visible;
 }
 
 .bp-stk-shop {
