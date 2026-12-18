@@ -2226,11 +2226,14 @@ function fillReturnHeaderWithUnit(product, unit, type) {
 
     if (hPrice) {
 
-        let p = product.price;
+        // مرتجع الشراء بسعر التكلفة، ومرتجع البيع بسعر البيع
+        let p = (type === 'purchase') ? (parseFloat(product.cost) || parseFloat(product.avgBuyPrice) || product.price) : product.price;
 
         if (unit) {
 
-            p = parseFloat(unit.price) || product.price;
+            p = (type === 'purchase')
+                ? (parseFloat(unit.cost) || ((parseFloat(product.cost) || 0) * (parseFloat(unit.factor) || 1)) || parseFloat(unit.price) || p)
+                : (parseFloat(unit.price) || product.price);
 
         }
 

@@ -1931,16 +1931,8 @@ async function savePurchase(force = false, accountChecked = false) {
 
             if (p) {
                 const baseQty = item.qty * factor;
-                const totalOldValue = oldStock * oldCost;
-                const totalAddedValue = baseQty * effectiveUnitPriceBase;
                 const finalStockCount = oldStock + baseQty;
-
-                if (oldStock > 0 && finalStockCount > 0) {
-                    p.cost = (totalOldValue + totalAddedValue) / finalStockCount;
-                } else {
-                    p.cost = effectiveUnitPriceBase;
-                }
-                p.avgBuyPrice = p.cost;
+                // متوسط التكلفة بيتحسب مرة واحدة بس في محرك المخزون (applyMovement)
 
                 // 3. تحديث الرصيد المخزني ومصفوفة المقاسات عبر المحرك المركزي الموحد (Fashion Stock Engine)
                 if (typeof window.FashionStockEngine !== 'undefined') {
