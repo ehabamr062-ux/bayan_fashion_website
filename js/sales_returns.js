@@ -762,6 +762,21 @@ async function saveSalesReturn(force = false, accountChecked = false) {
                     });
                     return false;
                 }
+
+                // 🛑 سعر المرتجع لا يزيد عن سعر البيع الأصلي في الفاتورة
+                const origPrices = origItems.map(i => parseFloat(i.price) || 0).filter(v => v > 0);
+                const maxOrigPrice = origPrices.length ? Math.max(...origPrices) : 0;
+                const retPrice = parseFloat(item.price) || 0;
+                if (maxOrigPrice > 0 && retPrice > maxOrigPrice + 0.01) {
+                    saveBtns.forEach(b => { b.disabled = false; b.style.pointerEvents = 'auto'; b.style.opacity = '1'; });
+                    window.isSavingTransaction = false;
+                    showCustomAlert({
+                        type: 'error',
+                        titleText: '⚠️ سعر المرتجع أعلى من سعر البيع',
+                        msg: `سعر مرتجع الصنف "<b>${esc(item.name)}</b>" هو (<b>${esc(retPrice.toFixed(2))} ج.م</b>) وهو أعلى من سعر بيعه الأصلي في الفاتورة (<b>${esc(maxOrigPrice.toFixed(2))} ج.م</b>). لا يمكن صرف مبلغ أكبر من قيمة البيع.`
+                    });
+                    return false;
+                }
             }
         }
 

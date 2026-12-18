@@ -3,9 +3,9 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.54';
-const STATIC_CACHE = 'bayan-static-v5.2.54';
-const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.54';
+const CACHE_NAME = 'bayan-pos-v5.2.55';
+const STATIC_CACHE = 'bayan-static-v5.2.55';
+const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.55';
 
 // كافة ملفات النظام الأساسية المتوفرة محلياً (بدون تكرار لتفادي خطأ Entry already exists على GitHub Pages)
 const STATIC_FILES = [

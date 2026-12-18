@@ -2946,6 +2946,19 @@ async function deleteTransaction(idx) {
 
     if (!t) return;
 
+    // 🛑 منع حذف فاتورة ليها مرتجع حتى لا يرجع المخزون مرتين
+    if (t.invoiceId && t.type && !String(t.type).includes('مرتجع')) {
+        const linkedReturn = transactions.find(x => x && String(x.originalInvoiceId) === String(t.invoiceId) && x.type && String(x.type).includes('مرتجع') && String(x.status || '').toLowerCase() !== 'void');
+        if (linkedReturn) {
+            showCustomAlert({
+                type: 'error',
+                titleText: '⚠️ الفاتورة ليها مرتجع',
+                msg: `الفاتورة رقم #${t.invoiceId} ليها مرتجع مسجل، وحذفها دلوقتي هيزوّد المخزون مرتين. احذف المرتجع الأول وبعدين احذف الفاتورة.`
+            });
+            return;
+        }
+    }
+
     const msg = t.invoiceId ? `🚨 هل أنت متأكد من حذف الفاتورة رقم #${t.invoiceId} بالكامل؟` : `🚨 هل أنت متأكد من حذف هذه الحركة؟`;
 
     showCustomAlert({

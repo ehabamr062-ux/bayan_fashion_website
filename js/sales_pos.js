@@ -1835,7 +1835,7 @@ function completeAddToCart(product, selectedUnit, selectedVariant = null, custom
     } else {
         const priceLevelSelect = document.getElementById('salesPriceLevel');
         const priceLevel = priceLevelSelect ? priceLevelSelect.value : 'retail';
-        let factor = 1;
+        let factor = (selectedUnit && parseFloat(selectedUnit.factor) > 0) ? parseFloat(selectedUnit.factor) : 1;
         let price = 0;
 
         if (effVariant) {
