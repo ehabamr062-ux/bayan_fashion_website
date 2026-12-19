@@ -145,6 +145,28 @@
         },
 
         // 🛡️ دالة اتصال آمنة وذكية مزودة بـ AbortController ومهلة زمنية لمنع تجميد أو رمي أخطاء حمراء بالكونسول
+        _serverClockOffsetMs: 0,
+        _serverNow: function () { return Date.now() + (this._serverClockOffsetMs || 0); },
+        _sha256Hex: async function (text) {
+            try {
+                const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+                return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+            } catch (_) { return ''; }
+        },
+        _fetchAllPaged: async function (baseUrl, pageSize = 1000) {
+            const all = []; let offset = 0;
+            while (true) {
+                const sep = baseUrl.includes('?') ? '&' : '?';
+                const res = await this._safeFetch(`${baseUrl}${sep}limit=${pageSize}&offset=${offset}`, { headers: this._getHeaders() });
+                if (!res.ok) return all.length ? all : null;
+                const page = await res.json().catch(() => []);
+                if (!Array.isArray(page) || !page.length) break;
+                all.push(...page);
+                if (page.length < pageSize) break;
+                offset += page.length;
+            }
+            return all;
+        },
         _safeFetch: async function (url, options = {}, timeoutMs = 15000) {
             if (!navigator.onLine) {
                 return {
@@ -179,6 +201,7 @@
             try {
                 const opt = controller ? { ...options, signal: controller.signal } : options;
                 const res = await fetch(url, opt);
+                try { const dh = res.headers && res.headers.get && res.headers.get('date'); if (dh) { const st = new Date(dh).getTime(); if (!isNaN(st)) this._serverClockOffsetMs = st - Date.now(); } } catch (_) { }
                 if (timeoutId) clearTimeout(timeoutId);
                 const isOptionalMissingTable = Boolean(options && options.__optional && (res.status === 400 || res.status === 404));
                 if (!res.ok && res.status !== 416 && !isOptionalMissingTable && typeof url === 'string' && url.includes('/rest/v1/')) {
@@ -488,7 +511,7 @@
                 supabaseKey: saved.supabaseKey || DEFAULT_CONFIG.supabaseKey,
                 shopId: saved.shopId || this.getShopId(),
                 shopEmail: saved.shopEmail || '',
-                shopPassword: saved.shopPassword || '',
+                shopPassword: this._transientShopPassword || saved.shopPassword || '',
                 autoSyncEnabled: saved.autoSyncEnabled !== undefined ? Boolean(saved.autoSyncEnabled) : DEFAULT_CONFIG.autoSyncEnabled,
                 syncIntervalSeconds: parseInt(saved.syncIntervalSeconds, 10) || 45
             };
@@ -498,6 +521,7 @@
         saveConfig: function (newConfig) {
             const current = this.getConfig();
             const merged = { ...current, ...newConfig };
+            delete merged.shopPassword; // كلمة السر لا تُحفظ نصاً صريحاً؛ الجلسة وrefresh token يكفيان
             const jsonStr = JSON.stringify(merged);
             localStorage.setItem('bayan_supabase_config', jsonStr);
             if (typeof setStore === 'function') setStore('bayan_supabase_config', jsonStr);
@@ -538,7 +562,8 @@
             const cleanEmail = String(email || '').trim().toLowerCase();
             const cleanPassword = String(password || '');
             if (!cleanEmail || !cleanPassword) return { success: false, message: 'بيانات دخول المحل غير مكتملة' };
-            this.saveConfig({ shopEmail: cleanEmail, shopPassword: cleanPassword });
+            this._transientShopPassword = cleanPassword;
+            this.saveConfig({ shopEmail: cleanEmail });
             this._saveAuthSession(null);
             const token = await this._ensureAuthToken(true);
             return token
@@ -563,7 +588,7 @@
 
         _ensureAuthToken: async function (force) {
             const cfg = this.getConfig();
-            if (!cfg.shopEmail || !cfg.shopPassword) {
+            if (!cfg.shopEmail) {
                 this._authError = 'حساب المحل السحابي غير مدخل — أدخل بريد وكلمة سر حساب المحل من الإعدادات';
                 return null;
             }
@@ -591,10 +616,16 @@
                         const data = await res.json().catch(() => null);
                         if (data && data.access_token) {
                             this._saveAuthSession(data);
+                            this._transientShopPassword = '';
+                            try { const c = JSON.parse(localStorage.getItem('bayan_supabase_config') || '{}'); if (c.shopPassword) { delete c.shopPassword; localStorage.setItem('bayan_supabase_config', JSON.stringify(c)); if (typeof setStore === 'function') setStore('bayan_supabase_config', JSON.stringify(c)); } } catch (_) { }
                             this._authError = null;
                             return data.access_token;
                         }
                     }
+                }
+                if (!cfg.shopPassword) {
+                    this._authError = 'انتهت جلسة حساب المحل — أدخل كلمة سر حساب المحل مرة أخرى من الإعدادات';
+                    return null;
                 }
                 const res = await this._safeFetch(`${cfg.supabaseUrl}/auth/v1/token?grant_type=password`, {
                     method: 'POST', headers, __skipAuth: true,
@@ -609,6 +640,8 @@
                 const data = await res.json().catch(() => null);
                 if (data && data.access_token) {
                     this._saveAuthSession(data);
+                    this._transientShopPassword = '';
+                    try { const c = JSON.parse(localStorage.getItem('bayan_supabase_config') || '{}'); if (c.shopPassword) { delete c.shopPassword; localStorage.setItem('bayan_supabase_config', JSON.stringify(c)); if (typeof setStore === 'function') setStore('bayan_supabase_config', JSON.stringify(c)); } } catch (_) { }
                     this._authError = null;
                     return data.access_token;
                 }
@@ -1055,8 +1088,10 @@
                     const invalidIds = [];
                     const txBatchMap = new Map();
                     const txQueueIds = [];
+                    const txQueueRowIds = [];
                     const prodBatchMap = new Map();
                     const prodQueueIds = [];
+                    const prodQueueRowIds = [];
                     const voidItems = []; // void + delete بترتيب الطابور نفسه
                     const treasuryIds = [];
 
@@ -1084,6 +1119,7 @@
                             if (row) {
                                 txBatchMap.set(String(row.id), row);
                                 txQueueIds.push(qItem.id);
+                                txQueueRowIds.push(String(row.id));
                             } else {
                                 invalidIds.push(qItem.id);
                             }
@@ -1092,6 +1128,7 @@
                             if (row) {
                                 prodBatchMap.set(String(row.id), row);
                                 prodQueueIds.push(qItem.id);
+                                prodQueueRowIds.push(String(row.id));
                             } else {
                                 invalidIds.push(qItem.id);
                             }
@@ -1111,13 +1148,25 @@
                     if (txBatchMap.size > 0) {
                         const txRows = Array.from(txBatchMap.values());
                         const res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?on_conflict=id`, {
-                            method: 'POST',
-                            headers: this._getHeaders(),
-                            body: JSON.stringify(txRows)
+                            method: 'POST', headers: this._getHeaders(), body: JSON.stringify(txRows)
                         });
                         if (res.ok || res.status === 201 || res.status === 200) {
                             succeededIds.push(...txQueueIds);
                             processed += txQueueIds.length;
+                        } else if (txRows.length > 1 && navigator.onLine) {
+                            // عزل الصف الفاسد: إعادة كل صف وحده حتى لا تجمد الدفعة كلها
+                            let anyOk = false;
+                            for (let ri = 0; ri < txRows.length; ri++) {
+                                const r1 = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?on_conflict=id`, {
+                                    method: 'POST', headers: this._getHeaders(), body: JSON.stringify([txRows[ri]])
+                                });
+                                if (r1.ok || r1.status === 201 || r1.status === 200) {
+                                    anyOk = true;
+                                    txQueueIds.forEach((qid, qi) => { if (txQueueRowIds[qi] === String(txRows[ri].id)) succeededIds.push(qid); });
+                                    processed++;
+                                }
+                            }
+                            if (!anyOk) networkFailed = true;
                         } else {
                             networkFailed = true;
                         }
@@ -1127,13 +1176,24 @@
                     if (!networkFailed && prodBatchMap.size > 0) {
                         const prodRows = Array.from(prodBatchMap.values());
                         const res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/products?on_conflict=id`, {
-                            method: 'POST',
-                            headers: this._getHeaders(),
-                            body: JSON.stringify(prodRows)
+                            method: 'POST', headers: this._getHeaders(), body: JSON.stringify(prodRows)
                         });
                         if (res.ok || res.status === 201 || res.status === 200) {
                             succeededIds.push(...prodQueueIds);
                             processed += prodQueueIds.length;
+                        } else if (prodRows.length > 1 && navigator.onLine) {
+                            let anyOk = false;
+                            for (let ri = 0; ri < prodRows.length; ri++) {
+                                const r1 = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/products?on_conflict=id`, {
+                                    method: 'POST', headers: this._getHeaders(), body: JSON.stringify([prodRows[ri]])
+                                });
+                                if (r1.ok || r1.status === 201 || r1.status === 200) {
+                                    anyOk = true;
+                                    prodQueueIds.forEach((qid, qi) => { if (prodQueueRowIds[qi] === String(prodRows[ri].id)) succeededIds.push(qid); });
+                                    processed++;
+                                }
+                            }
+                            if (!anyOk) networkFailed = true;
                         } else {
                             networkFailed = true;
                         }
@@ -1346,12 +1406,7 @@
                     const tTime = Number(t.updatedAt || t.timestamp || 0) || (t.updatedAt ? new Date(t.updatedAt).getTime() : 0) || (t.dateISO ? new Date(t.dateISO).getTime() : 0);
                     return !tTime || tTime >= (lastSyncTs - 60000); // بهامش أمان دقيقة
                 });
-                if (targetTx.length === 0) {
-                    targetTx = allTx.slice(-150);
-                }
-            } else {
-                targetTx = allTx.slice(-500);
-            }
+            } // أول رفع يشمل كل التاريخ؛ البصمات تمنع إعادة إرسال غير المتغير
 
             // تجميع بالهوية السحابية الفريدة إن وُجدت، وإلا برقم الفاتورة المحلي
             // (فاتورتان من جهازين بنفس الرقم المعروض لا تندمجان)
@@ -1491,7 +1546,7 @@
             }
 
             this._saveFpMap('bayan_sb_tx_fps', shopId, txFps);
-            localStorage.setItem('bayan_sb_last_tx_time', String(Date.now()));
+            localStorage.setItem('bayan_sb_last_tx_time', String(this._serverNow()));
             return totalSent;
         },
 
@@ -1510,12 +1565,10 @@
 
             // 🗑️ فحص سجلات حذف الأصناف القادمة من الموبايل (void_prod) قبل الرفع حتى لا يعود الصنف المحذوف للحياة
             try {
-                const vpRes = await this._safeFetch(
-                    `${cfg.supabaseUrl}/rest/v1/treasury_audit?id=like.${encodeURIComponent(shopId)}_VOIDPROD_*&category=eq.void_prod&order=created_at.desc&limit=50`,
-                    { headers: this._getHeaders() }
+                const vpRows = await this._fetchAllPaged(
+                    `${cfg.supabaseUrl}/rest/v1/treasury_audit?id=like.${encodeURIComponent(shopId)}_VOIDPROD_*&category=eq.void_prod&order=created_at.desc`
                 );
-                if (vpRes && vpRes.ok) {
-                    const vpRows = await vpRes.json();
+                if (vpRows) {
                     if (Array.isArray(vpRows) && vpRows.length > 0) {
                         let deletedAnyProd = false;
                         for (const vp of vpRows) {
@@ -1743,7 +1796,7 @@
                 }
                 // تقدم العلامة فقط بعد سحب كامل واستيراد ناجح حتى لا تضيع أصناف لم تصل
                 if (fetchedProdComplete) {
-                    this._writeMeta('bayan_sb_last_prod_sync_time', String(Date.now()));
+                    this._writeMeta('bayan_sb_last_prod_sync_time', String(this._serverNow()));
                     if (!useDeltaProd) remoteProdIds = new Set(remoteRows.map(r => String(r.id)));
                 }
                 this._saveFpMap('bayan_sb_prod_fps', shopId, prodFps);
@@ -1822,7 +1875,7 @@
 
             if (audits.length === 0) return 0;
 
-            const recentAudits = audits.slice(-25);
+            const recentAudits = audits;
             const auditFp = recentAudits.map(a => `${a.id || ''}|${a.date || ''}|${a.category || ''}|${a.amount || 0}`).join('~');
             if (this._lastAuditFp === auditFp) return 0;
 
@@ -1840,13 +1893,15 @@
                 };
             });
 
-            const res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/treasury_audit?on_conflict=id`, {
-                method: 'POST',
-                headers: this._getHeaders(),
-                body: JSON.stringify(toSend)
-            });
-
-            if (res.ok || res.status === 201 || res.status === 200) {
+            let auditOk = true;
+            for (let ci = 0; ci < toSend.length; ci += 200) {
+                const res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/treasury_audit?on_conflict=id`, {
+                    method: 'POST', headers: this._getHeaders(),
+                    body: JSON.stringify(toSend.slice(ci, ci + 200))
+                });
+                if (!(res.ok || res.status === 201 || res.status === 200)) { auditOk = false; break; }
+            }
+            if (auditOk) {
                 this._lastAuditFp = auditFp;
                 this._lastLocalPushAt = Date.now();
                 return toSend.length;
@@ -1873,7 +1928,7 @@
                     : '';
                 const txUrl = `${cfg.supabaseUrl}/rest/v1/transactions?id=like.${encodeURIComponent(shopId)}_*${txDeltaFilter}&order=updated_at.desc,created_at.desc`;
                 const TX_PAGE_SIZE = 500;
-                const maxPages = useDeltaTx ? 4 : 20;
+                const maxPages = 100000; // صفحات حتى الاكتمال دون سقف صامت
                 let remoteList = [];
                 // لا تتقدم علامة المزامنة التفاضلية إلا بعد سحب كامل ومعالجة ناجحة،
                 // وإلا ضاعت الحركات التي لم تصل في الصفحات التالية نهائياً
@@ -2153,7 +2208,7 @@
                             raw.items.forEach(soldItem => {
                                 const prod = pList.find(p => String(p.id) === String(soldItem.productId || soldItem.id) || (soldItem.barcode && p.barcode === soldItem.barcode));
                                 if (prod) {
-                                    const qty = parseFloat(soldItem.quantity || soldItem.qty || 1);
+                                    const qty = (parseFloat(soldItem.quantity || soldItem.qty || 1)) * (parseFloat(soldItem.unitFactor) || 1);
                                     const isAdjustment = actualType.includes('تسوية') || actualType.includes('جرد');
                                     const isAddition = actualType.includes('شراء') || actualType.includes('مرتجع بيع') || actualType.includes('مرتجع مبيعات');
                                     // في التسويات المخزنية تكون الكمية مسجلة بالفعل بالفارق (+ للزيادة، - للعجز)
@@ -2234,12 +2289,10 @@
 
                 // فحص إشعارات اقتران الأجهزة (PAIR_EVENT_) لعدّ استخدامات الكود وتدويره تلقائياً عند بلوغ الحد
                 try {
-                    const pairEvRes = await this._safeFetch(
-                        `${cfg.supabaseUrl}/rest/v1/treasury_audit?id=like.PAIR_EVENT_${encodeURIComponent(shopId)}_*&category=eq.pair_event&order=created_at.desc&limit=10`,
-                        { headers: this._getHeaders() }
+                    const pairEvRows = await this._fetchAllPaged(
+                        `${cfg.supabaseUrl}/rest/v1/treasury_audit?id=like.PAIR_EVENT_${encodeURIComponent(shopId)}_*&category=eq.pair_event&order=created_at.desc`
                     );
-                    if (pairEvRes && pairEvRes.ok) {
-                        const pairEvRows = await pairEvRes.json();
+                    if (pairEvRows) {
                         if (Array.isArray(pairEvRows) && pairEvRows.length > 0) {
                             const seenEv = JSON.parse(localStorage.getItem('bayan_seen_pair_events') || '[]');
                             let meta = {};
@@ -2251,7 +2304,7 @@
                                 if (!ev || !ev.id || seenEv.includes(ev.id)) continue;
                                 seenEv.push(ev.id);
                                 const usedPin = String(ev.raw_json?.usedPin || '').trim();
-                                if (usedPin && usedPin === String(currentPin).trim()) {
+                                if (!usedPin || usedPin === String(currentPin).trim()) {
                                     meta.usesCount = (parseInt(meta.usesCount || 0, 10) || 0) + 1;
                                     if (meta.usesCount >= (meta.maxUses || 2)) {
                                         rotated = true;
@@ -2269,12 +2322,10 @@
 
                 // فحص أي حركات ملغاة (void_tx)
                 try {
-                    const voidRes = await this._safeFetch(
-                        `${cfg.supabaseUrl}/rest/v1/treasury_audit?id=like.${encodeURIComponent(shopId)}_VOID_*&category=eq.void_tx&order=created_at.desc&limit=20`,
-                        { headers: this._getHeaders() }
+                    const voidRows = await this._fetchAllPaged(
+                        `${cfg.supabaseUrl}/rest/v1/treasury_audit?id=like.${encodeURIComponent(shopId)}_VOID_*&category=eq.void_tx&order=created_at.desc`
                     );
-                    if (voidRes.ok) {
-                        const voidRows = await voidRes.json();
+                    if (voidRows) {
                         if (Array.isArray(voidRows) && voidRows.length > 0) {
                             let hasVoidChanges = false;
                             for (const vRow of voidRows) {
@@ -2345,7 +2396,10 @@
                 } catch (voidErr) { }
 
                 if (fetchedComplete) {
-                    this._writeMeta('bayan_sb_last_tx_sync_time', String(Date.now()));
+                    let maxRemote = 0;
+                    remoteList.forEach(r => { const t = new Date(r.updated_at || r.created_at || 0).getTime(); if (!isNaN(t) && t > maxRemote) maxRemote = t; });
+                    const mark = Math.max(lastTxTsRaw || 0, Math.min(this._serverNow(), maxRemote || this._serverNow()));
+                    this._writeMeta('bayan_sb_last_tx_sync_time', String(mark));
                 }
                 if (importedTxIdsChanged) this._rememberImportedTxIds(importedTxIds);
                 return newTransactionRows.length;
@@ -2461,9 +2515,13 @@
                     if (Array.isArray(pmRaw)) customPayMethods = pmRaw;
                 } catch (_) { }
                 const subEnd = sObj.subscription_end || cfg.subscriptionEnd || localStorage.getItem('bayan_cloud_sub_end') || '';
+                let pinMeta = {};
+                try { pinMeta = JSON.parse(localStorage.getItem('bayan_shop_pin_meta') || '{}'); } catch (_) { }
+                const pairingPinHash = await this._sha256Hex(`${shopId}:${String(pairingPin).trim()}`);
                 const payload = [
                     {
                         id: `CONFIG_DEVICE_PAIRING_${shopId}`,
+                        shop_id: shopId,
                         date: new Date().toISOString(),
                         category: 'اقتران',
                         amount: 0,
@@ -2481,6 +2539,9 @@
                             paymentMethods: customPayMethods,
                             subscription_end: subEnd,
                             pairingPin: String(pairingPin).trim(),
+                            pairingPinHash: pairingPinHash,
+                            pairingPinExpiresAt: pinMeta.expiresAt ? new Date(pinMeta.expiresAt).toISOString() : null,
+                            pairingPinMaxUses: pinMeta.maxUses || 5,
                             updatedAt: new Date().toISOString()
                         }
                     }
@@ -2547,12 +2608,10 @@
             // 🗑️ حسابات محذوفة من جهاز آخر (Tombstone) لا تعود من قائمة العملاء القديمة
             const voidedAccIds = new Set();
             try {
-                const vaRes = await this._safeFetch(
-                    `${cfg.supabaseUrl}/rest/v1/treasury_audit?id=like.${encodeURIComponent(shopId)}_VOIDACC_*&category=eq.void_acc&order=created_at.desc&limit=200`,
-                    { headers: this._getHeaders() }
+                const vaRows = await this._fetchAllPaged(
+                    `${cfg.supabaseUrl}/rest/v1/treasury_audit?id=like.${encodeURIComponent(shopId)}_VOIDACC_*&category=eq.void_acc&order=created_at.desc`
                 );
-                if (vaRes && vaRes.ok) {
-                    const vaRows = await vaRes.json();
+                if (vaRows) {
                     (Array.isArray(vaRows) ? vaRows : []).forEach(r => {
                         if (!this._isOwnedByShop(r, shopId, `${shopId}_VOIDACC_`)) return;
                         const aid = String((r.raw_json && r.raw_json.accountId) || r.id.replace(`${shopId}_VOIDACC_`, '')).trim();
@@ -2721,6 +2780,7 @@
             const payload = [
                 {
                     id: `CONFIG_CUSTOMERS_LIST_${shopId}`,
+                    shop_id: shopId,
                     date: new Date().toISOString(),
                     category: 'customers',
                     amount: allMappedAccounts.length,
@@ -2784,6 +2844,7 @@
             const payload = [
                 {
                     id: `CONFIG_WAREHOUSES_LIST_${shopId}`,
+                    shop_id: shopId,
                     date: new Date().toISOString(),
                     category: 'warehouses',
                     amount: mappedWhs.length,
@@ -3157,17 +3218,13 @@
                 if (!Array.isArray(localArr)) return;
                 try {
                     // 1. سحب ثنائي الاتجاه (GET) أولاً لاستلام الحسابات/المخازن المضافة أو المعدلة من الموبايل
-                    const pullRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/${tableName}?shop_id=eq.${encodeURIComponent(shopId)}&select=*&limit=1000`, {
-                        method: 'GET', __optional: true,
-                        headers: this._getHeaders()
-                    });
-                    if (!pullRes || pullRes.status === 404 || pullRes.status === 400) {
+                    const remoteItems = await this._fetchAllPaged(`${cfg.supabaseUrl}/rest/v1/${tableName}?shop_id=eq.${encodeURIComponent(shopId)}&select=*&order=id.asc`);
+                    if (remoteItems === null) {
                         if (!this._missingRemoteTables) this._missingRemoteTables = new Set();
                         this._missingRemoteTables.add(tableName);
                         return;
                     }
-                    if (pullRes.ok) {
-                        const remoteItems = await pullRes.json();
+                    if (true) {
                         if (Array.isArray(remoteItems) && remoteItems.length > 0) {
                             let hasLocalMerge = false;
                             if (tableName === 'accounts') {
@@ -3251,7 +3308,7 @@
                     // 2. رفع (POST) القائمة المحلية المحدثة إلى السحابة فقط إذا تغيرت البصمة (Fingerprint Check)
                     if (localArr.length === 0) return;
                     const dedFps = this._lastDedicatedFps || (this._lastDedicatedFps = new Map());
-                    const sliceArr = localArr.slice(0, 500);
+                    const sliceArr = localArr;
                     const tableFp = sliceArr.map(item => {
                         if (!item || typeof item !== 'object') return String(item || '');
                         return `${item.id || ''}|${item.name || ''}|${item.balance || 0}|${item.phone || item.mobile || ''}|${item.type || ''}`;
@@ -3270,14 +3327,16 @@
                                 : { name: String(item || ''), shop_id: shopId }
                         };
                     });
-                    const postRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/${tableName}?on_conflict=id`, {
-                        method: 'POST', __optional: true,
-                        headers: Object.assign({}, this._getHeaders(), { 'Prefer': 'resolution=merge-duplicates,return=minimal' }),
-                        body: JSON.stringify(payload)
-                    });
-                    if (postRes && (postRes.ok || postRes.status === 201 || postRes.status === 204)) {
-                        dedFps.set(tableName, tableFp);
+                    let postOk = true;
+                    for (let ci = 0; ci < payload.length; ci += 200) {
+                        const postRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/${tableName}?on_conflict=id`, {
+                            method: 'POST', __optional: true,
+                            headers: Object.assign({}, this._getHeaders(), { 'Prefer': 'resolution=merge-duplicates,return=minimal' }),
+                            body: JSON.stringify(payload.slice(ci, ci + 200))
+                        });
+                        if (!(postRes && (postRes.ok || postRes.status === 201 || postRes.status === 204))) { postOk = false; break; }
                     }
+                    if (postOk) dedFps.set(tableName, tableFp);
                 } catch (_) { }
             };
 
@@ -3395,9 +3454,16 @@
                     ws.send(joinPayload('realtime:public:accounts'));
                     ws.send(joinPayload('realtime:public:warehouses'));
                     ws.send(joinPayload('realtime:public:shop_settings'));
-                    this._realtimeHb = setInterval(() => {
+                    this._realtimeHb = setInterval(async () => {
                         if (this._realtimeWs === ws && ws.readyState === WebSocket.OPEN) {
                             ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(++this._rtRef) }));
+                            const fresh = await this._ensureAuthToken().catch(() => null);
+                            if (fresh && fresh !== accessToken && this._realtimeWs === ws && ws.readyState === WebSocket.OPEN) {
+                                ['transactions', 'products', 'treasury_audit', 'accounts', 'warehouses', 'shop_settings'].forEach(tbl =>
+                                    ws.send(JSON.stringify({ topic: `realtime:public:${tbl}`, event: 'access_token', payload: { access_token: fresh }, ref: String(++this._rtRef) })));
+                            } else if (!fresh) {
+                                try { ws.close(); } catch (_) { }
+                            }
                         }
                     }, 25000);
                 };
@@ -3405,6 +3471,10 @@
                     if (this._realtimeWs !== ws) return;
                     try {
                         const msg = JSON.parse(evt.data);
+                        if (msg && (msg.event === 'phx_error' || (msg.event === 'phx_reply' && msg.payload && msg.payload.status === 'error'))) {
+                            this._ensureAuthToken(true).catch(() => null).finally(() => { try { ws.close(); } catch (_) { } });
+                            return;
+                        }
                         if (msg && msg.event === 'postgres_changes') {
                             if (this.isSyncing || (Date.now() - (this._lastLocalPushAt || 0) < 2000)) return;
                             const rec = msg.payload?.data?.record || msg.payload?.data?.old_record || {};

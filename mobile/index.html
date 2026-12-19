@@ -468,7 +468,11 @@
                 <!-- 🏷️ خانات الخصم والإضافة على الفاتورة -->
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px;">
                     <div class="form-group">
-                        <label for="posDiscountInput" class="form-label" style="font-size: 0.8rem; color: var(--rose);">🏷️ خصم (ج.م):</label>
+                        <label for="posDiscountInput" class="form-label" style="font-size: 0.8rem; color: var(--rose);">🏷️ خصم:</label>
+                        <select id="posDiscountTypeSelect" class="form-input" onchange="window.BayanMobile.onDiscountOrExtraChange()" style="margin-bottom:6px;">
+                            <option value="val" selected>قيمة (ج.م)</option>
+                            <option value="perc">نسبة %</option>
+                        </select>
                         <input type="number" id="posDiscountInput" class="form-input" min="0" step="0.5" placeholder="0"
                             oninput="window.BayanMobile.onDiscountOrExtraChange()"
                             style="font-family: monospace; font-weight: 900; text-align: center;">
@@ -497,6 +501,10 @@
                 <div id="cartDiscountSummaryRow" class="summary-row" style="display: none; color: var(--rose);">
                     <span>🏷️ الخصم الممنوح:</span>
                     <span id="cartDiscountSummaryAmount">-0.00 ج.م</span>
+                </div>
+                <div id="cartTaxSummaryRow" class="summary-row" style="display: none; color: var(--gold);">
+                    <span>🧾 الضريبة:</span>
+                    <span id="cartTaxSummaryAmount">+0.00 ج.م</span>
                 </div>
                 <div id="cartExtraSummaryRow" class="summary-row" style="display: none; color: var(--emerald);">
                     <span>➕ الإضافة:</span>
@@ -1240,6 +1248,10 @@
                 <div id="addModalSizesBox" style="display: flex; gap: 8px; flex-wrap: wrap;"></div>
             </div>
 
+            <div id="addModalUnitsWrap" style="margin-bottom: 14px; display:none;">
+                <div style="font-size: 0.8rem; font-weight: 800; color: var(--text-muted); margin-bottom: 8px;">اختر الوحدة:</div>
+                <div id="addModalUnitsBox" style="display: flex; gap: 8px; flex-wrap: wrap;"></div>
+            </div>
             <div style="margin-bottom: 20px;">
                 <div style="font-size: 0.8rem; font-weight: 800; color: var(--text-muted); margin-bottom: 8px;">اختر
                     اللون:</div>

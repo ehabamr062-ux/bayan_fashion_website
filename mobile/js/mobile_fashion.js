@@ -46,11 +46,14 @@
     let _mobAuthInFlight = null;
     let _mobAuthError = null;
     let _mobSyncError = null;
+    let _mobTransientPassword = '';
+    let _serverClockOffsetMs = 0;
+    function serverNowIso() { return new Date(Date.now() + _serverClockOffsetMs).toISOString(); }
 
     async function ensureShopAuthToken(force) {
         const email = localStorage.getItem('bayan_mob_shop_email') || '';
-        const password = localStorage.getItem('bayan_mob_shop_password') || '';
-        if (!email || !password) {
+        const password = _mobTransientPassword || localStorage.getItem('bayan_mob_shop_password') || '';
+        if (!email || (!password && !_mobAuthSession && !localStorage.getItem('bayan_mob_auth_session'))) {
             _mobAuthError = 'حساب المحل السحابي غير مدخل — أدخل بريد وكلمة سر حساب المحل';
             return null;
         }
@@ -75,10 +78,12 @@
                         _mobAuthSession = data;
                         _mobAuthError = null;
                         localStorage.setItem('bayan_mob_auth_session', JSON.stringify(data));
+                        localStorage.removeItem('bayan_mob_shop_password'); _mobTransientPassword = '';
                         return data.access_token;
                     }
                 }
             }
+            if (!password) { _mobAuthError = 'انتهت جلسة حساب المحل — أدخل كلمة سر حساب المحل مرة أخرى'; return null; }
             const res = await fetch(`${SUPABASE_CONFIG.url}/auth/v1/token?grant_type=password`, {
                 method: 'POST', headers, body: JSON.stringify({ email, password })
             }).catch(() => null);
@@ -93,6 +98,7 @@
                 _mobAuthSession = data;
                 _mobAuthError = null;
                 localStorage.setItem('bayan_mob_auth_session', JSON.stringify(data));
+                        localStorage.removeItem('bayan_mob_shop_password'); _mobTransientPassword = '';
                 return data.access_token;
             }
             return null;
@@ -135,6 +141,7 @@
             }
         } catch (_) { }
         const res = await fetch(url, options);
+        try { const dh = res.headers && res.headers.get && res.headers.get('date'); if (dh) { const st = new Date(dh).getTime(); if (!isNaN(st)) _serverClockOffsetMs = st - Date.now(); } } catch (_) { }
         if (!res.ok && typeof url === 'string' && url.includes('/rest/v1/')) {
             _mobSyncError = `رفض السيرفر السحابي الطلب (${res.status})`;
             try { updateConnectionStatus(false, _mobSyncError); } catch (_) { }
@@ -149,6 +156,80 @@
     function buildMobileCloudRowId(shopId, invoiceId) {
         return `${shopId}_MOB_${getDeviceCloudSuffix()}_${invoiceId}`;
     }
+    function uniqueMobileDocId(prefix) {
+        const rand = (window.crypto && crypto.getRandomValues)
+            ? Array.from(crypto.getRandomValues(new Uint8Array(4))).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase()
+            : Math.random().toString(36).slice(2, 10).toUpperCase();
+        return `${prefix}-${getDeviceCloudSuffix().slice(-6)}-${Date.now().toString(36).toUpperCase()}-${rand}`;
+    }
+    // بيع متزامن: إعادة قراءة رصيد السحابة وتطبيق فرق حركتنا بدل الكتابة المطلقة
+    async function reconcileProdBatch(batch, stockDeltas) {
+        if (!batch || !batch.length || !stockDeltas || !stockDeltas.length || !navigator.onLine) return batch;
+        try {
+            const ids = batch.map(r => r.id);
+            const res = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?id=in.(${ids.map(i => '"' + String(i).replace(/"/g, '') + '"').join(',')})&select=id,stock,raw_json`, { headers: getSupabaseHeaders() });
+            if (!res.ok) return batch;
+            const remoteRows = await res.json();
+            const remoteById = new Map((remoteRows || []).map(r => [String(r.id), r]));
+            return batch.map(row => {
+                const remote = remoteById.get(String(row.id));
+                const deltas = stockDeltas.filter(d => String(d.rowId) === String(row.id));
+                if (!remote || !deltas.length) return row;
+                const localRaw = row.raw_json || {};
+                const remoteRaw = remote.raw_json || {};
+                const localWh = localRaw.warehouseStocks || {};
+                const remoteWh = { ...(remoteRaw.warehouseStocks || {}) };
+                let changed = false;
+                deltas.forEach(d => {
+                    const wh = d.warehouse;
+                    const postLocal = parseFloat(localWh[wh]) || 0;
+                    const preLocal = postLocal - d.delta;
+                    const remoteVal = remoteWh[wh] !== undefined ? parseFloat(remoteWh[wh]) || 0 : null;
+                    if (remoteVal === null || Math.abs(remoteVal - preLocal) < 0.0001 || Math.abs(remoteVal - postLocal) < 0.0001) return;
+                    remoteWh[wh] = remoteVal + d.delta;
+                    changed = true;
+                });
+                if (!changed) return row;
+                const variants = (localRaw.variants || []).map(v => {
+                    const vWh = { ...(v.warehouseStocks || {}) };
+                    const remoteV = (remoteRaw.variants || []).find(rv => String(rv.size || 'عادي') === String(v.size || 'عادي') && String(rv.color || 'عام') === String(v.color || 'عام'));
+                    deltas.filter(d => String(d.size || 'عادي') === String(v.size || 'عادي') && String(d.color || 'عام') === String(v.color || 'عام')).forEach(d => {
+                        const postLocal = parseFloat(vWh[d.warehouse]) || 0;
+                        const preLocal = postLocal - d.delta;
+                        const rv = remoteV && remoteV.warehouseStocks ? parseFloat(remoteV.warehouseStocks[d.warehouse]) : NaN;
+                        if (!isNaN(rv) && Math.abs(rv - preLocal) >= 0.0001 && Math.abs(rv - postLocal) >= 0.0001) vWh[d.warehouse] = rv + d.delta;
+                    });
+                    const vt = Object.values(vWh).reduce((sum, q) => sum + (parseFloat(q) || 0), 0);
+                    return { ...v, warehouseStocks: vWh, totalStock: vt };
+                });
+                const total = Object.values(remoteWh).reduce((sum, q) => sum + (parseFloat(q) || 0), 0);
+                return { ...row, stock: total, raw_json: { ...localRaw, warehouseStocks: remoteWh, variants, stock: total, totalStock: total } };
+            });
+        } catch (_) { return batch; }
+    }
+    async function sha256Hex(text) {
+        if (window.crypto && crypto.subtle) {
+            const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+            return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+        let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+        const str = String(text);
+        for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+        return 'fallback' + (h2 >>> 0).toString(16) + (h1 >>> 0).toString(16);
+    }
+    async function sbFetchChecked(url, options = {}) {
+        const res = await sbFetch(url, options);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res;
+    }
+    // رفع عملية للسحابة أو طابورها عند الرفض/الأوفلاين — لا نجاح كاذب
+    async function pushOrQueue(queueItem, requests) {
+        if (!navigator.onLine) { enqueueOfflineItem(queueItem); return false; }
+        try {
+            for (const r of requests) await sbFetchChecked(r.url, r.options);
+            return true;
+        } catch (_) { enqueueOfflineItem(queueItem); return false; }
+    }
 
     async function promptShopCredentials() {
         const email = await openModernPrompt('🔐 أدخل بريد حساب المحل السحابي:', localStorage.getItem('bayan_mob_shop_email') || '', 'email', 'حساب المحل السحابي');
@@ -156,7 +237,8 @@
         const password = await openModernPrompt('🔐 أدخل كلمة سر حساب المحل السحابي:', '', 'password', 'حساب المحل السحابي');
         if (!password) return;
         localStorage.setItem('bayan_mob_shop_email', String(email).trim().toLowerCase());
-        localStorage.setItem('bayan_mob_shop_password', String(password));
+        _mobTransientPassword = String(password);
+        localStorage.removeItem('bayan_mob_shop_password');
         _mobAuthSession = null;
         localStorage.removeItem('bayan_mob_auth_session');
         const token = await ensureShopAuthToken(true);
@@ -198,6 +280,7 @@
         // Cart & Checkout
         cart: [],
         cartDiscount: 0,
+        cartDiscountType: 'val',
         cartExtra: 0,
         editingInvoiceId: null,
         editingOriginalTx: null,
@@ -435,7 +518,12 @@
     }
 
     async function logoutDevice() {
-        const ok = await openModernConfirm('هل أنت متأكد من تسجيل الخروج وفصل هذا الهاتف عن المحل الحالي؟', '🚪 تسجيل الخروج');
+        let pendingQueue = [];
+        try { pendingQueue = JSON.parse(localStorage.getItem('bayan_mob_offline_queue') || '[]'); } catch (_) { }
+        const queueWarn = (Array.isArray(pendingQueue) && pendingQueue.length > 0)
+            ? `\n⚠️ يوجد ${pendingQueue.length} عملية لم تُرحّل للسحابة بعد وستُحذف نهائياً عند الخروج.`
+            : '';
+        const ok = await openModernConfirm('هل أنت متأكد من تسجيل الخروج وفصل هذا الهاتف عن المحل الحالي؟' + queueWarn, '🚪 تسجيل الخروج');
         if (!ok) return;
 
         if (State.pollTimer) { clearInterval(State.pollTimer); State.pollTimer = null; }
@@ -459,6 +547,9 @@
             localStorage.removeItem(CONFIG.STORAGE_PREFIX + 'accounts');
             localStorage.removeItem(CONFIG.STORAGE_PREFIX + 'customers');
             localStorage.removeItem(CONFIG.STORAGE_PREFIX + 'products');
+            ['bayan_mob_shop_email','bayan_mob_shop_password','bayan_mob_auth_session','bayan_mob_offline_queue','bayan_mob_offline_dead_queue','bayan_mob_shop_name','bayan_mob_shop_phone','bayan_mob_shop_address','bayan_mob_store_info','bayan_mob_settings','bayan_mob_warehouses','bayan_mob_active_warehouse','bayan_mob_last_pull_iso'].forEach(k => localStorage.removeItem(k));
+            _mobAuthSession = null; _mobTransientPassword = ''; _mobAuthError = null; _mobSyncError = null;
+            State.warehouses = ['المخزن الرئيسي']; State.activeWarehouse = 'المخزن الرئيسي'; State.settings = {}; State.vouchers = [];
         } catch (_) { }
 
         updateConnectionStatus(false, 'غير مقترن');
@@ -677,8 +768,16 @@
             const pairingRecord = rows[0];
             const raw = pairingRecord.raw_json || {};
             const cloudPin = String(raw.pairingPin || '').trim();
-
-            if (!cloudPin || cloudPin !== cleanPin) {
+            const cloudPinHash = String(raw.pairingPinHash || '').trim();
+            const pinExpiresAt = Number(raw.pairingPinExpiresAt || raw.expiresAt || 0);
+            if (pinExpiresAt && Date.now() > pinExpiresAt) {
+                showToast('انتهت صلاحية رمز الاقتران — ولّد رمزاً جديداً من شاشة الكمبيوتر ❌', 'error', 5000);
+                return false;
+            }
+            const pinMatches = cloudPinHash
+                ? (await sha256Hex(cleanShopId + ':' + cleanPin)) === cloudPinHash
+                : Boolean(cloudPin && cloudPin === cleanPin);
+            if (!pinMatches) {
                 const fails = parseInt(localStorage.getItem('bayan_mob_pair_fails') || '0', 10) + 1;
                 localStorage.setItem('bayan_mob_pair_fails', String(fails));
                 if (fails >= 5) {
@@ -736,7 +835,7 @@
                     amount: 0,
                     user_name: `تابلت (${State.terminalLetter})`,
                     warehouse: State.activeWarehouse || 'المخزن الرئيسي',
-                    raw_json: { shop_id: cleanShopId, usedPin: cleanPin, pairedAt: new Date().toISOString() }
+                    raw_json: { shop_id: cleanShopId, pairedAt: new Date().toISOString(), deviceId: CONFIG.DEVICE_ID }
                 }])
             }).catch(() => { });
             const pulledOk = await pullMasterData();
@@ -1074,7 +1173,10 @@
 
     function buildSupabaseProductRow(p, currentShopId, extraRaw = {}) {
         const nowIso = new Date().toISOString();
-        const stockVal = parseFloat(p.stock !== undefined ? p.stock : (p.quantity || 0));
+        const whSum = (p.warehouseStocks && typeof p.warehouseStocks === 'object' && Object.keys(p.warehouseStocks).length)
+            ? Object.values(p.warehouseStocks).reduce((sum, q) => sum + (parseFloat(q) || 0), 0) : null;
+        const stockVal = (p.totalStock !== undefined && p.totalStock !== null) ? parseFloat(p.totalStock) || 0
+            : (whSum !== null ? whSum : parseFloat(p.stock !== undefined ? p.stock : (p.quantity || 0)));
         return {
             id: `${currentShopId}_PROD_${p.id}`,
             name: p.name || 'صنف',
@@ -1092,6 +1194,8 @@
                 localId: p.id,
                 shop_id: currentShopId,
                 stock: stockVal,
+                totalStock: stockVal,
+                units: p.units || [],
                 variants: p.variants || [],
                 warehouseStocks: p.warehouseStocks || {},
                 ...extraRaw
@@ -1215,9 +1319,15 @@
                         ref: String(++State._rtRef)
                     }));
                 });
-                State._realtimeHb = setInterval(() => {
+                State._realtimeHb = setInterval(async () => {
                     if (State._realtimeWs === ws && ws.readyState === WebSocket.OPEN) {
                         ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(++State._rtRef) }));
+                        const fresh = await ensureShopAuthToken().catch(() => null);
+                        if (fresh && fresh !== accessToken && State._realtimeWs === ws && ws.readyState === WebSocket.OPEN) {
+                            tables.forEach(tbl => ws.send(JSON.stringify({ topic: `realtime:public:${tbl}`, event: 'access_token', payload: { access_token: fresh }, ref: String(++State._rtRef) })));
+                        } else if (!fresh) {
+                            try { ws.close(); } catch (_) { }
+                        }
                     }
                 }, 25000);
             };
@@ -1225,6 +1335,10 @@
                 if (State._realtimeWs !== ws) return;
                 try {
                     const msg = JSON.parse(evt.data);
+                    if (msg && (msg.event === 'phx_error' || (msg.event === 'phx_reply' && msg.payload && msg.payload.status === 'error') || (msg.event === 'system' && String(msg.payload && msg.payload.message || '').toLowerCase().includes('token')))) {
+                        ensureShopAuthToken(true).catch(() => null).finally(() => { try { ws.close(); } catch (_) { } });
+                        return;
+                    }
                     if (msg && msg.event === 'postgres_changes') {
                         const rec = msg.payload?.data?.record || msg.payload?.data?.old_record || {};
                         const recShop = rec.shop_id || (rec.raw_json && rec.raw_json.shop_id) || '';
@@ -1304,7 +1418,7 @@
             };
 
             // 📄 سحب مقسّم لصفحات حتى لا يقتطع السيرفر النتائج عند 1000 صف
-            const safeFetchPaged = async (baseUrl, pageSize = 1000, maxRows = 20000) => {
+            const safeFetchPaged = async (baseUrl, pageSize = 1000, maxRows = 1000000) => {
                 const all = [];
                 for (let offset = 0; offset < maxRows; offset += pageSize) {
                     const sep = baseUrl.includes('?') ? '&' : '?';
@@ -1331,10 +1445,10 @@
 
             let [pRes, tRes, cRes, accRes, whRes, settingsRes] = await Promise.all([
                 safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/products?${shopEq}${prodDeltaQ}&select=*&order=id.asc`),
-                safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/transactions?${shopEq}${txDeltaQ}&select=*&order=created_at.desc`, isDeltaPull ? 500 : 1000, isDeltaPull ? 2000 : 10000),
-                safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?${shopEq}${deltaQ}&select=*&order=date.desc`, 1000, 5000),
+                safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/transactions?${shopEq}${txDeltaQ}&select=*&order=created_at.desc`, 1000, 1000000),
+                safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?${shopEq}${deltaQ}&select=*&order=date.desc`, 1000, 1000000),
                 safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/accounts?${shopEq}${deltaQ}&select=*&order=id.asc`),
-                safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/warehouses?${shopEq}&select=*&limit=50`),
+                safeFetchPaged(`${SUPABASE_CONFIG.url}/rest/v1/warehouses?${shopEq}&select=*&order=id.asc`, 1000, 100000),
                 safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/shop_settings?${shopEq}&select=*&limit=5`)
             ]);
             // فشل أي جدول أساسي = فشل مزامنة صريح، لا حالة متصل ولا نجاح كاذب
@@ -1344,7 +1458,18 @@
                 updateConnectionStatus(false, msg);
                 return false;
             }
-            State._lastPullIso = new Date().toISOString();
+            // علامة مائية بوقت السيرفر وأحدث updated_at مستلم، لا بساعة الجهاز
+            {
+                let maxSeen = 0;
+                [pRes, tRes, cRes, accRes].forEach(arr => (arr || []).forEach(r => {
+                    const t = new Date(r.updated_at || r.created_at || 0).getTime();
+                    if (!isNaN(t) && t > maxSeen) maxSeen = t;
+                }));
+                const serverNow = Date.now() + _serverClockOffsetMs;
+                const prevMark = State._lastPullIso ? new Date(State._lastPullIso).getTime() : 0;
+                State._lastPullIso = new Date(Math.max(prevMark, Math.min(serverNow, maxSeen || serverNow))).toISOString();
+                try { localStorage.setItem('bayan_mob_last_pull_iso', State._lastPullIso); } catch (_) { }
+            }
 
             // 🗄️ دمج التفاضلي مع الكاش المحلي حتى لا نعيد تحميل كل البيانات كل مرة (توفير باقة السيرفر)
             const mergeCache = (cacheKey, incoming) => {
@@ -1657,11 +1782,16 @@
                             color: v.color || 'عام',
                             stock: vStockInWH,
                             quantity: vStockInWH,
+                            totalStock: Object.keys(vWhStocks).length ? Object.values(vWhStocks).reduce((sum, q) => sum + (parseFloat(q) || 0), 0) : vStockInWH,
                             warehouseStocks: vWhStocks
                         };
                     });
 
+                    const totalAllWh = Object.keys(whStocks).length
+                        ? Object.values(whStocks).reduce((sum, q) => sum + (parseFloat(q) || 0), 0)
+                        : (parseFloat(row.stock !== undefined ? row.stock : (raw.totalStock !== undefined ? raw.totalStock : (raw.stock || 0))) || 0);
                     return {
+                        ...raw,
                         id: String(localProdId),
                         name: row.name || raw.name || 'صنف',
                         barcode: row.barcode || raw.barcode || '',
@@ -1669,12 +1799,14 @@
                         price: parseFloat(row.price !== undefined ? row.price : (raw.price || 0)),
                         cost: parseFloat(row.cost !== undefined ? row.cost : (raw.cost || 0)),
                         wholesale: parseFloat(row.wholesale !== undefined ? row.wholesale : (raw.wholesale || 0)),
+                        // stock/quantity = رصيد المخزن النشط فقط، والإجمالي في totalStock
                         quantity: totalStockInWH,
                         stock: totalStockInWH,
+                        totalStock: totalAllWh,
+                        activeWarehouse: curWH,
+                        units: Array.isArray(raw.units) ? raw.units : [],
                         variants: variantsList,
-                        warehouseStocks: whStocks,
-                        ...raw,
-                        id: String(localProdId)
+                        warehouseStocks: whStocks
                     };
                 });
                 if (isDeltaPull && Array.isArray(State.products) && State.products.length > 0) {
@@ -1711,6 +1843,37 @@
                 }
             }
 
+            // الحفاظ على عمليات أوفلاين لم تُرفع بعد من الاختفاء عند السحب الكامل
+            try {
+                const pendingQ = JSON.parse(localStorage.getItem('bayan_mob_offline_queue') || '[]');
+                if (Array.isArray(pendingQ) && pendingQ.length) {
+                    const txKeys = new Set((State.transactions || []).map(t => String(t.cloudRowId || t.id || t.invoiceId || '')));
+                    const prodKeys = new Map((State.products || []).map(pr => [String(pr.id), pr]));
+                    pendingQ.forEach(item => {
+                        (item.txPayload || []).forEach(row => {
+                            const raw = row.raw_json || {};
+                            const key = String(row.id || raw.invoiceId || '');
+                            if (key && !txKeys.has(key)) {
+                                State.transactions.unshift({ ...raw, id: raw.invoiceId || row.invoice_id || row.id, invoiceId: raw.invoiceId || row.invoice_id, cloudRowId: row.id, total: row.total, paidAmount: row.paid_amount, remaining: row.remaining, partner: row.partner, method: row.method, warehouse: row.warehouse, dateISO: raw.dateISO || row.date_iso });
+                                txKeys.add(key);
+                            }
+                        });
+                        (item.prodBatch || []).forEach(row => {
+                            const raw = row.raw_json || {};
+                            const pid = String(raw.localId || raw.id || '');
+                            if (pid && raw.name) prodKeys.set(pid, { ...raw, id: pid });
+                        });
+                        (item.custPayload || []).forEach(row => {
+                            const accs = (row.raw_json && (row.raw_json.accounts || row.raw_json.customers)) || [];
+                            accs.forEach(a => {
+                                if (a && a.name && !(State.accounts || []).some(x => String(x.id) === String(a.id))) State.accounts.push(a);
+                            });
+                        });
+                    });
+                    State.products = Array.from(prodKeys.values());
+                    State.customers = State.accounts;
+                }
+            } catch (_) { }
             _mobSyncError = null;
             updateConnectionStatus(true);
             renderCurrentView();
@@ -2781,8 +2944,12 @@
     // ============================================================
     // 🛒 QUICK MOBILE POS ("ممكن يبيع ولا حاجة")
     // ============================================================
-    function addToCart(product, size = '', color = '', qty = 1, customPrice) {
+    function addToCart(product, size = '', color = '', qty = 1, customPrice, unitObj) {
         if (!product) return;
+        const units = Array.isArray(product.units) ? product.units : [];
+        const unit = unitObj || units.find(u => u && u.isDefaultSale) || units[0] || null;
+        const factor = Math.max(0.0001, parseFloat(unit && unit.factor) || 1);
+        const unitName = (unit && (unit.unitName || unit.name)) || product.unit || 'قطعة';
         const availableStock = getVariantStock(product, size, color);
 
         if (availableStock <= 0) {
@@ -2791,12 +2958,15 @@
         }
 
         let itemPrice = getVariantPrice(product, size, color, customPrice);
+        if ((customPrice === undefined || customPrice === null) && unit && parseFloat(unit.price) > 0) itemPrice = parseFloat(unit.price);
+        const unitCost = (unit && parseFloat(unit.cost) > 0) ? parseFloat(unit.cost) : (parseFloat(product.cost || product.avgBuyPrice || 0) || 0) * factor;
 
-        const cartKey = `${product.id}_${size}_${color}`;
+        const cartKey = `${product.id}_${size}_${color}_${unitName}`;
         const existing = State.cart.find(item => item.key === cartKey);
-        const currentQty = existing ? existing.qty : 0;
+        const currentBaseQty = State.cart.filter(i => String(i.productId) === String(product.id) && i.size === (size || 'عادي') && i.color === (color || 'عادي'))
+            .reduce((sum, i) => sum + (parseFloat(i.qty) || 0) * (parseFloat(i.unitFactor) || 1), 0);
 
-        if (currentQty + qty > availableStock) {
+        if (currentBaseQty + qty * factor > availableStock) {
             showToast(`لا يمكن إضافة المزيد! الرصيد المتاح بالمخزن لهذا المقاس (${availableStock} قطعة فقط) ⚠️`, 'warning');
             return;
         }
@@ -2813,6 +2983,9 @@
                 size: size || 'عادي',
                 color: color || 'عادي',
                 qty: qty,
+                unit: unitName,
+                unitFactor: factor,
+                cost: unitCost,
                 maxStock: availableStock
             });
         }
@@ -2840,7 +3013,9 @@
         if (delta > 0) {
             const prod = State.products.find(p => String(p.id) === String(item.productId));
             const availableStock = getVariantStock(prod, item.size, item.color);
-            if (item.qty + delta > availableStock) {
+            const otherBase = State.cart.filter(i => i.key !== key && String(i.productId) === String(item.productId) && i.size === item.size && i.color === item.color)
+                .reduce((sum, i) => sum + (parseFloat(i.qty) || 0) * (parseFloat(i.unitFactor) || 1), 0);
+            if (otherBase + (item.qty + delta) * (parseFloat(item.unitFactor) || 1) > availableStock) {
                 showToast(`أقصى كمية متوفرة من هذا المقاس بالمخزن هي (${availableStock} قطعة) ⚠️`, 'warning');
                 return;
             }
@@ -2866,6 +3041,7 @@
         const discInp = document.getElementById('posDiscountInput');
         const extInp = document.getElementById('posExtraInput');
         State.cartDiscount = Math.max(0, parseFloat(discInp?.value || 0) || 0);
+        State.cartDiscountType = document.getElementById('posDiscountTypeSelect')?.value === 'perc' ? 'perc' : 'val';
         State.cartExtra = Math.max(0, parseFloat(extInp?.value || 0) || 0);
         renderCartView(true);
     }
@@ -2890,17 +3066,27 @@
     }
 
     // 🧮 حساب إجماليات سلة الموبايل (دالة نقية قابلة للاختبار)
-    function computeCartTotals(cart, cartDiscount, cartExtra) {
+    function computeCartTotals(cart, cartDiscount, cartExtra, options) {
         const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+        const opts = options || {};
         let subtotal = 0;
         (Array.isArray(cart) ? cart : []).forEach(item => {
             subtotal += (parseFloat(item && item.price) || 0) * (parseFloat(item && item.qty) || 0);
         });
         subtotal = round2(subtotal);
-        const discount = round2(Math.max(0, Math.min(subtotal, parseFloat(cartDiscount) || 0)));
+        const rawDiscount = Math.max(0, parseFloat(cartDiscount) || 0);
+        const discount = round2(Math.max(0, Math.min(subtotal,
+            opts.discountType === 'perc' ? subtotal * Math.min(100, rawDiscount) / 100 : rawDiscount)));
         const extra = round2(Math.max(0, parseFloat(cartExtra) || 0));
-        const total = round2(Math.max(0, subtotal - discount + extra));
-        return { subtotal, discount, extra, total };
+        const taxRate = Math.max(0, parseFloat(opts.taxRate) || 0);
+        // نفس الرئيسي: الضريبة نسبة من إجمالي الأصناف قبل الخصم
+        const tax = round2(subtotal * taxRate / 100);
+        const total = round2(Math.max(0, subtotal - discount + extra + tax));
+        return { subtotal, discount, extra, tax, taxRate, total };
+    }
+    function getMobileTaxRate() {
+        const r = parseFloat(localStorage.getItem('bayan_mob_tax_rate') || (State.settings && State.settings.tax_rate) || 0);
+        return isNaN(r) ? 0 : Math.max(0, r);
     }
 
     function renderCartView(skipItemsRebuild = false) {
@@ -2977,7 +3163,7 @@
             });
         }
 
-        const _totals = computeCartTotals(State.cart, State.cartDiscount, State.cartExtra);
+        const _totals = computeCartTotals(State.cart, State.cartDiscount, State.cartExtra, { discountType: State.cartDiscountType, taxRate: getMobileTaxRate() });
         subtotal = _totals.subtotal;
         const discount = _totals.discount;
         const extra = _totals.extra;
@@ -2992,6 +3178,10 @@
         if (discAmtEl) discAmtEl.textContent = `-${discount.toLocaleString('ar-EG')} ج.م`;
         if (extRow) extRow.style.display = extra > 0 ? 'flex' : 'none';
         if (extAmtEl) extAmtEl.textContent = `+${extra.toLocaleString('ar-EG')} ج.م`;
+        const taxRow = document.getElementById('cartTaxSummaryRow');
+        const taxAmtEl = document.getElementById('cartTaxSummaryAmount');
+        if (taxRow) taxRow.style.display = _totals.tax > 0 ? 'flex' : 'none';
+        if (taxAmtEl) taxAmtEl.textContent = `+${_totals.tax.toLocaleString('ar-EG')} ج.م (${_totals.taxRate}%)`;
 
         // 💳 حساب دقيق للمقاصة مع رصيد العميل السابق
         const currentCustName = (document.getElementById('posCustomerInput')?.value || State.selectedCustomer || 'عميل نقدي').trim();
@@ -3165,10 +3355,12 @@
         try {
             const timestamp = Date.now();
             const invoiceId = isEditing ? State.editingInvoiceId : generateInvoiceId();
-            const subtotal = State.cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-            const discount = Math.max(0, Math.min(subtotal, parseFloat(State.cartDiscount) || 0));
-            const extra = Math.max(0, parseFloat(State.cartExtra) || 0);
-            const total = Math.max(0, subtotal - discount + extra);
+            const _ct = computeCartTotals(State.cart, State.cartDiscount, State.cartExtra, { discountType: State.cartDiscountType, taxRate: getMobileTaxRate() });
+            const subtotal = _ct.subtotal;
+            const discount = _ct.discount;
+            const extra = _ct.extra;
+            const taxAmount = _ct.tax;
+            const total = _ct.total;
             const custName = (document.getElementById('posCustomerInput')?.value || State.selectedCustomer || 'عميل نقدي').trim() || 'عميل نقدي';
 
             const isCredit = (State.selectedPayMethod === 'credit');
@@ -3177,11 +3369,20 @@
             let paidAmount = total;
             let remaining = 0;
 
+            // رصيد العميل الدائن يُستهلك فعلياً: المدفوع = كاش فعلي، والمتبقي بعد خصم الرصيد
+            let creditApplied = 0;
+            {
+                const cleanCust = cleanArabic(custName);
+                const custObj = (custName && custName !== 'عميل نقدي')
+                    ? (State.customers || []).find(c => c && cleanArabic(c.name) === cleanCust) : null;
+                const prevBal = custObj ? (parseFloat(custObj.balance) || 0) : 0;
+                if (prevBal < 0) creditApplied = Math.min(total, Math.abs(prevBal));
+            }
             if (isCredit) {
                 payMethodArabic = 'أجل';
                 const rawPaid = paidInp && paidInp.value !== '' ? parseFloat(paidInp.value) : 0;
-                paidAmount = Math.max(0, Math.min(total, isNaN(rawPaid) ? 0 : rawPaid));
-                remaining = Math.max(0, total - paidAmount);
+                paidAmount = Math.max(0, Math.min(Math.max(0, total - creditApplied), isNaN(rawPaid) ? 0 : rawPaid));
+                remaining = Math.max(0, total - paidAmount - creditApplied);
             } else if (State.selectedPayMethod === 'vodafone') {
                 payMethodArabic = 'فودافون كاش';
             } else if (State.selectedPayMethod === 'card') {
@@ -3190,6 +3391,7 @@
                 payMethodArabic = State.selectedPayMethod;
             }
 
+            if (!isCredit) { paidAmount = Math.max(0, total - creditApplied); remaining = 0; }
             // قيد أمان محاسبي صارم: منع الآجل أو السداد الجزئي (متبقي > 0) بدون عميل مسجل
             if ((isCredit || remaining > 0.001) && (!custName || custName === 'عميل نقدي')) {
                 showToast('⚠️ البيع الآجل أو السداد الجزئي يتطلب تحديد اسم العميل أولاً لتسجيل المديونية', 'warning');
@@ -3211,7 +3413,7 @@
                     origTx.items.forEach(oldIt => {
                         const p = State.products.find(pr => String(pr.id) === String(oldIt.productId));
                         if (p) {
-                            const q = parseFloat(oldIt.quantity || oldIt.qty || 0);
+                            const q = (parseFloat(oldIt.quantity || oldIt.qty || 0)) * (parseFloat(oldIt.unitFactor) || 1);
                             p.quantity = (parseFloat(p.quantity !== undefined ? p.quantity : (p.stock || 0))) + q;
                             p.stock = p.quantity;
                             if (p.warehouseStocks && typeof p.warehouseStocks === 'object') {
@@ -3256,21 +3458,38 @@
                 invoiceId: invoiceId,
                 type: 'sale',
                 partner: custName,
-                date: new Date().toISOString(),
-                createdAt: new Date().toISOString(),
+                date: (isEditing && origTx && (origTx.date || origTx.dateISO)) ? (origTx.date || origTx.dateISO) : new Date().toISOString(),
+                dateISO: (isEditing && origTx && origTx.dateISO) ? origTx.dateISO : getTodayISO(),
+                createdAt: (isEditing && origTx && origTx.createdAt) ? origTx.createdAt : new Date().toISOString(),
                 paymentMethod: payMethodArabic,
-                items: State.cart.map(i => ({
-                    productId: i.productId,
-                    name: i.name,
-                    quantity: i.qty,
-                    price: i.price,
-                    size: i.size,
-                    color: i.color,
-                    total: i.price * i.qty
-                })),
+                items: State.cart.map(i => {
+                    const prod = State.products.find(pr => String(pr.id) === String(i.productId));
+                    const factor = parseFloat(i.unitFactor) || 1;
+                    const cost = (parseFloat(i.cost) > 0) ? parseFloat(i.cost)
+                        : ((parseFloat(prod && (prod.cost || prod.avgBuyPrice)) || 0) * factor);
+                    return {
+                        productId: i.productId,
+                        name: i.name,
+                        quantity: i.qty,
+                        qty: i.qty,
+                        price: i.price,
+                        cost: cost,
+                        profit: (i.price - cost) * i.qty,
+                        unit: i.unit || 'قطعة',
+                        unitFactor: factor,
+                        barcode: i.code || (prod && prod.barcode) || '',
+                        size: i.size,
+                        color: i.color,
+                        total: i.price * i.qty
+                    };
+                }),
                 total: total,
                 finalTotal: total,
-                discount: 0,
+                discount: discount,
+                discountType: State.cartDiscountType || 'val',
+                tax: taxAmount,
+                taxRate: getMobileTaxRate(),
+                creditApplied: creditApplied,
                 paid: paidAmount,
                 remaining: remaining,
                 terminalLetter: State.terminalLetter,
@@ -3289,13 +3508,13 @@
             State.cart.forEach(item => {
                 const prod = State.products.find(p => String(p.id) === String(item.productId));
                 if (prod) {
-                    prod.quantity = Math.max(0, (parseFloat(prod.quantity !== undefined ? prod.quantity : (prod.stock || 0))) - item.qty);
+                    prod.quantity = Math.max(0, (parseFloat(prod.quantity !== undefined ? prod.quantity : (prod.stock || 0))) - item.qty * (parseFloat(item.unitFactor) || 1));
                     prod.stock = prod.quantity;
 
                     // خصم من رصيد المخزن المحدد للصنف
                     if (prod.warehouseStocks && typeof prod.warehouseStocks === 'object') {
                         if (prod.warehouseStocks[activeWh] !== undefined) {
-                            prod.warehouseStocks[activeWh] = Math.max(0, (parseFloat(prod.warehouseStocks[activeWh] || 0)) - item.qty);
+                            prod.warehouseStocks[activeWh] = Math.max(0, (parseFloat(prod.warehouseStocks[activeWh] || 0)) - item.qty * (parseFloat(item.unitFactor) || 1));
                         }
                     }
 
@@ -3307,12 +3526,12 @@
                         );
                         if (v) {
                             const curVarStock = parseFloat(v.stock !== undefined ? v.stock : (v.quantity || 0));
-                            v.stock = Math.max(0, curVarStock - item.qty);
+                            v.stock = Math.max(0, curVarStock - item.qty * (parseFloat(item.unitFactor) || 1));
                             v.quantity = v.stock;
 
                             if (v.warehouseStocks && typeof v.warehouseStocks === 'object') {
                                 if (v.warehouseStocks[activeWh] !== undefined) {
-                                    v.warehouseStocks[activeWh] = Math.max(0, (parseFloat(v.warehouseStocks[activeWh] || 0)) - item.qty);
+                                    v.warehouseStocks[activeWh] = Math.max(0, (parseFloat(v.warehouseStocks[activeWh] || 0)) - item.qty * (parseFloat(item.unitFactor) || 1));
                                 }
                             }
                         }
@@ -3325,17 +3544,17 @@
 
             // 2. تحديث فوري لرصيد ومديونية العميل الآجل في الذاكرة والكاش (أو عكس المديونية السابقة عند التعديل)
             let custPayload = null;
-            if ((isCredit && remaining > 0 && custName !== 'عميل نقدي') || oldRemainingReversed) {
-                if (isCredit && remaining > 0 && custName !== 'عميل نقدي') {
+            if (((isCredit && remaining > 0) || creditApplied > 0) && custName !== 'عميل نقدي' || oldRemainingReversed) {
+                if (((isCredit && remaining > 0) || creditApplied > 0) && custName !== 'عميل نقدي') {
                 const cleanTarget = cleanArabic(custName);
                 let foundCustomer = State.customers.find(c => c && cleanArabic(c.name) === cleanTarget);
                 let foundAccount = State.accounts.find(a => a && cleanArabic(a.name) === cleanTarget);
 
                 if (foundCustomer) {
-                    foundCustomer.balance = (parseFloat(foundCustomer.balance) || 0) + remaining;
+                    foundCustomer.balance = (parseFloat(foundCustomer.balance) || 0) + remaining + creditApplied;
                 }
                 if (foundAccount) {
-                    foundAccount.balance = (parseFloat(foundAccount.balance) || 0) + remaining;
+                    foundAccount.balance = (parseFloat(foundAccount.balance) || 0) + remaining + creditApplied;
                 } else if (!foundCustomer) {
                     // عميل جديد يسجل فوراً بالمديونية
                     const newCustObj = {
@@ -3345,7 +3564,7 @@
                         type: 'client',
                         typeLabel: 'عميل',
                         mobile: '',
-                        balance: remaining,
+                        balance: remaining + creditApplied,
                         created_at: new Date().toISOString()
                     };
                     State.customers.push(newCustObj);
@@ -3383,6 +3602,7 @@
             State.transactions.unshift(newTx);
             State.cart = [];
             State.cartDiscount = 0;
+            State.cartDiscountType = 'val';
             State.cartExtra = 0;
             State.editingInvoiceId = null;
             State._lastEditingCloudId = (State.editingOriginalTx && (State.editingOriginalTx.cloudRowId || State.editingOriginalTx.id))
@@ -3418,9 +3638,9 @@
             const txPayload = [{
                 id: targetCloudRowId,
                 invoice_id: invoiceId,
-                date_iso: nowIso,
+                date_iso: newTx.dateISO || newTx.date || nowIso,
                 updated_at: nowIso,
-                time: new Date().toLocaleTimeString('ar-EG'),
+                time: newTx.timeISO || new Date().toLocaleTimeString('ar-EG'),
                 type: 'مبيعات',
                 partner: custName,
                 total: total,
@@ -3437,10 +3657,16 @@
                 prodBatch = updatedProductsList.map(p => buildSupabaseProductRow(p, currentShopId));
             }
 
+            const stockDeltas = (newTx.items || []).map(it => ({
+                rowId: `${currentShopId}_PROD_${it.productId || it.id}`,
+                warehouse: activeWh, size: it.size || 'عادي', color: it.color || 'عام',
+                delta: -((parseFloat(it.qty || it.quantity || 0)) * (parseFloat(it.unitFactor) || 1))
+            })).filter(d => d.delta !== 0);
             const queueItem = {
                 id: targetCloudRowId,
                 txPayload,
                 prodBatch,
+                stockDeltas,
                 custPayload,
                 createdAt: new Date().toISOString()
             };
@@ -3462,10 +3688,11 @@
                         if (!txRes.ok) throw new Error('HTTP ' + txRes.status);
 
                         if (prodBatch.length > 0) {
+                            const reconciled = await reconcileProdBatch(prodBatch, stockDeltas);
                             const prodRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
                                 method: 'POST',
                                 headers: getSupabaseHeaders(),
-                                body: JSON.stringify(prodBatch)
+                                body: JSON.stringify(reconciled)
                             });
                             if (!prodRes.ok) throw new Error('HTTP ' + prodRes.status);
                         }
@@ -3534,6 +3761,15 @@
         let successCount = 0;
 
         for (const item of queue) {
+            const hasPayload = item && (item.txPayload || item.prodBatch || item.custPayload || item.deleteRequests || item.voidDeleteIds || item.voidPayload || item.genericRequests);
+            if (!hasPayload) {
+                try {
+                    const dead = JSON.parse(localStorage.getItem('bayan_mob_offline_dead_queue') || '[]');
+                    dead.push({ ...item, deadAt: new Date().toISOString(), reason: 'malformed' });
+                    localStorage.setItem('bayan_mob_offline_dead_queue', JSON.stringify(dead.slice(-100)));
+                } catch (_) { }
+                continue;
+            }
             try {
                 // أي رد HTTP بالرفض يُبقي البند في الطابور للمحاولة لاحقاً بدل حذفه وضياعه
                 const postChecked = async (url, payload) => {
@@ -3548,7 +3784,7 @@
                     await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, item.txPayload);
                 }
                 if (item.prodBatch && Array.isArray(item.prodBatch) && item.prodBatch.length > 0) {
-                    await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, item.prodBatch);
+                    await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, await reconcileProdBatch(item.prodBatch, item.stockDeltas));
                 }
                 if (item.custPayload && Array.isArray(item.custPayload) && item.custPayload.length > 0) {
                     await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, item.custPayload);
@@ -3573,6 +3809,12 @@
                 }
                 if (item.voidPayload && Array.isArray(item.voidPayload) && item.voidPayload.length > 0) {
                     await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, item.voidPayload);
+                }
+                if (item.genericRequests && Array.isArray(item.genericRequests)) {
+                    for (const r of item.genericRequests) {
+                        const gRes = await sbFetch(r.url, { method: r.method || 'POST', headers: getSupabaseHeaders(), body: r.body || undefined });
+                        if (!gRes.ok) throw new Error('HTTP ' + gRes.status);
+                    }
                 }
                 successCount++;
             } catch (err) {
@@ -3647,6 +3889,20 @@
         window._pendingAddProduct = product;
         window._pendingAddSize = firstAvailableSize;
         window._pendingAddColor = firstAvailableColor;
+        const unitsWrap = document.getElementById('addModalUnitsWrap');
+        const unitsBox = document.getElementById('addModalUnitsBox');
+        const prodUnits = Array.isArray(product.units) ? product.units.filter(u => u && (u.unitName || u.name)) : [];
+        window._pendingAddUnit = prodUnits.find(u => u.isDefaultSale) || prodUnits[0] || null;
+        if (unitsWrap && unitsBox) {
+            if (prodUnits.length > 1) {
+                unitsWrap.style.display = 'block';
+                unitsBox.innerHTML = prodUnits.map((u, idx) => {
+                    const uname = u.unitName || u.name;
+                    const active = window._pendingAddUnit === u;
+                    return `<div class="cat-chip ${active ? 'active' : ''}" onclick="window.BayanMobile.selectAddUnit(this, ${idx})">${escapeHtml(uname)}${parseFloat(u.factor) > 1 ? ' ×' + parseFloat(u.factor) : ''}</div>`;
+                }).join('');
+            } else unitsWrap.style.display = 'none';
+        }
 
         if (sizesBox) {
             sizesBox.innerHTML = sizes.map(s => {
@@ -3684,6 +3940,16 @@
         if (modal) modal.classList.remove('active');
     }
 
+    function selectAddUnit(el, idx) {
+        const prod = window._pendingAddProduct;
+        const units = (prod && Array.isArray(prod.units)) ? prod.units.filter(u => u && (u.unitName || u.name)) : [];
+        if (units[idx]) window._pendingAddUnit = units[idx];
+        const box = document.getElementById('addModalUnitsBox');
+        if (box) Array.from(box.children).forEach(c => c.classList.remove('active'));
+        if (el) el.classList.add('active');
+        const priceEl = document.getElementById('addModalPrice');
+        if (priceEl && window._pendingAddUnit && parseFloat(window._pendingAddUnit.price) > 0) priceEl.textContent = parseFloat(window._pendingAddUnit.price) + ' ج.م';
+    }
     function confirmAddToCart() {
         if (!window._pendingAddProduct) return;
         const prod = window._pendingAddProduct;
@@ -3698,7 +3964,8 @@
 
         const finalPrice = getVariantPrice(prod, size, color);
 
-        addToCart(prod, size, color, 1, finalPrice);
+        const unitPrice = (window._pendingAddUnit && parseFloat(window._pendingAddUnit.price) > 0) ? parseFloat(window._pendingAddUnit.price) : finalPrice;
+        addToCart(prod, size, color, 1, unitPrice, window._pendingAddUnit);
         closeAddToCartModal();
     }
 
@@ -3728,10 +3995,13 @@
             productId: prod.id,
             name: prod.name,
             code: prod.code || prod.barcode || '',
-            price: finalPrice,
+            price: (window._pendingAddUnit && parseFloat(window._pendingAddUnit.price) > 0) ? parseFloat(window._pendingAddUnit.price) : finalPrice,
             size: size,
             color: color,
             qty: 1,
+            unit: (window._pendingAddUnit && (window._pendingAddUnit.unitName || window._pendingAddUnit.name)) || prod.unit || 'قطعة',
+            unitFactor: Math.max(1, parseFloat(window._pendingAddUnit && window._pendingAddUnit.factor) || 1),
+            cost: (window._pendingAddUnit && parseFloat(window._pendingAddUnit.cost) > 0) ? parseFloat(window._pendingAddUnit.cost) : (parseFloat(prod.cost || 0) || 0),
             maxStock: avail
         }];
         State.selectedPayMethod = 'cash';
@@ -4856,56 +5126,80 @@
         const activeWh = State.activeWarehouse || 'المخزن الرئيسي';
         const currentShopId = State.shopId || CONFIG.SHOP_ID || '';
 
+        const snapshot = (State.editingProductSnapshot && typeof State.editingProductSnapshot === 'object') ? State.editingProductSnapshot : {};
+        const oldVariants = Array.isArray(snapshot.variants) ? snapshot.variants : [];
+        const findOldVar = (sz, cl) => oldVariants.find(v => String(v.size || 'عادي') === String(sz) && String(v.color || 'عام') === String(cl));
         if (rowItems.length > 0) {
             rowItems.forEach((row) => {
                 const s = row.dataset.size || 'عادي';
                 const c = row.dataset.color || 'عام';
                 const inp = row.querySelector('.vb-row-input');
                 const qty = parseFloat(inp ? inp.value : 0) || 0;
-                totalStock += qty;
-
+                const oldV = findOldVar(s, c) || {};
+                const whStocks = { ...(oldV.warehouseStocks || {}), [activeWh]: qty };
+                const varTotal = Object.values(whStocks).reduce((sum, q) => sum + (parseFloat(q) || 0), 0);
+                totalStock += varTotal;
                 variantsList.push({
+                    ...oldV,
                     size: s,
                     color: c,
-                    barcode: `${barcode}-${s}-${c}`,
+                    barcode: oldV.barcode || `${barcode}-${s}-${c}`,
                     stock: qty,
                     quantity: qty,
-                    warehouseStocks: { [activeWh]: qty },
+                    totalStock: varTotal,
+                    warehouseStocks: whStocks,
                     price: price,
                     cost: cost,
                     wholesale: wholesale
                 });
             });
+            // تشكيلات قديمة لم تظهر في الجدول لا تُمسح
+            oldVariants.forEach(ov => {
+                if (!variantsList.some(v => String(v.size || 'عادي') === String(ov.size || 'عادي') && String(v.color || 'عام') === String(ov.color || 'عام'))) {
+                    variantsList.push(ov);
+                    totalStock += parseFloat(ov.totalStock !== undefined ? ov.totalStock : (ov.stock || 0)) || 0;
+                }
+            });
+        } else if (oldVariants.length > 0) {
+            oldVariants.forEach(ov => variantsList.push({ ...ov }));
+            totalStock = variantsList.reduce((sum, v) => sum + (parseFloat(v.totalStock !== undefined ? v.totalStock : (v.stock || 0)) || 0), 0);
         } else {
             variantsList.push({
-                size: 'عادي',
-                color: 'عام',
-                barcode: barcode,
-                stock: 0,
-                quantity: 0,
-                warehouseStocks: { [activeWh]: 0 },
-                price: price,
-                cost: cost,
-                wholesale: wholesale
+                size: 'عادي', color: 'عام', barcode: barcode, stock: 0, quantity: 0, totalStock: 0,
+                warehouseStocks: { [activeWh]: 0 }, price: price, cost: cost, wholesale: wholesale
             });
         }
+        const mergedWhStocks = { ...(snapshot.warehouseStocks || {}) };
+        variantsList.forEach(v => Object.entries(v.warehouseStocks || {}).forEach(([wh, q]) => {
+            mergedWhStocks[wh] = (parseFloat(mergedWhStocks[wh]) || 0);
+        }));
+        // إعادة حساب أرصدة المخازن من التشكيلات مع الحفاظ على مخازن بلا تشكيلات
+        const recomputedWh = {};
+        variantsList.forEach(v => Object.entries(v.warehouseStocks || {}).forEach(([wh, q]) => {
+            recomputedWh[wh] = (recomputedWh[wh] || 0) + (parseFloat(q) || 0);
+        }));
+        Object.keys(mergedWhStocks).forEach(wh => { if (recomputedWh[wh] === undefined) recomputedWh[wh] = mergedWhStocks[wh]; });
+        const activeStock = parseFloat(recomputedWh[activeWh] || 0) || 0;
 
         // Construct Product Object (جديد أو تعديل صنف قائم)
         const isEditMode = Boolean(State.editingProductId);
         const newProdId = isEditMode ? String(State.editingProductId) : String(Date.now());
         const resolvedImage = await tryUploadProductImageToStorage(State.newProductImageBase64 || '', currentShopId, newProdId);
         const newProduct = {
+            ...snapshot,
             id: newProdId,
             name: name,
             barcode: barcode,
             category: category,
-            unit: 'قطعة',
+            unit: snapshot.unit || 'قطعة',
+            units: Array.isArray(snapshot.units) ? snapshot.units : [],
             price: price,
             cost: cost,
             wholesale: wholesale,
-            stock: totalStock,
-            quantity: totalStock,
-            warehouseStocks: { [activeWh]: totalStock },
+            stock: activeStock,
+            quantity: activeStock,
+            totalStock: totalStock,
+            warehouseStocks: recomputedWh,
             variants: variantsList,
             image: resolvedImage,
             shop_id: currentShopId,
@@ -4940,11 +5234,11 @@
                 name: newProduct.name,
                 barcode: newProduct.barcode,
                 category: newProduct.category,
-                unit: 'قطعة',
+                unit: newProduct.unit || 'قطعة',
                 cost: newProduct.cost,
                 price: newProduct.price,
                 wholesale: newProduct.wholesale,
-                stock: newProduct.stock,
+                stock: newProduct.totalStock !== undefined ? newProduct.totalStock : newProduct.stock,
                 image: newProduct.image || null,
                 raw_json: { ...newProduct, localId: newProduct.id, shop_id: currentShopId },
                 updated_at: new Date().toISOString()
@@ -5134,8 +5428,19 @@
             // تحديث هادئ لقائمة الحسابات من جدول accounts (المصدر الأساسي، مع CONFIG_CUSTOMERS_LIST_ كاحتياطي فقط)
             const sId = State.shopId || CONFIG.SHOP_ID || localStorage.getItem('bayan_mob_shop_id');
             if (sId && sId !== 'SHOP_DEFAULT') {
-                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?shop_id=eq.${encodeURIComponent(sId)}&select=*&limit=1000`, { headers: getSupabaseHeaders() })
-                    .then(r => r.ok ? r.json() : [])
+                (async () => {
+                    const all = []; let offset = 0;
+                    while (true) {
+                        const r = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?shop_id=eq.${encodeURIComponent(sId)}&select=*&order=id.asc&limit=1000&offset=${offset}`, { headers: getSupabaseHeaders() });
+                        if (!r.ok) break;
+                        const page = await r.json();
+                        if (!Array.isArray(page) || !page.length) break;
+                        all.push(...page);
+                        if (page.length < 1000) break;
+                        offset += page.length;
+                    }
+                    return all;
+                })()
                     .then(rows => {
                         if (Array.isArray(rows) && rows.length > 0) {
                             const accList = rows.map(r => {
@@ -5930,7 +6235,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         // 2. Log inventory adjustment transaction
         const adjTx = {
             id: 'ADJ-' + Date.now(),
-            invoiceId: 'ADJ-' + Date.now().toString().slice(-6),
+            invoiceId: uniqueMobileDocId('ADJ'),
             type: 'تسوية مخزنية',
             dateISO: getTodayISO(),
             timeISO: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
@@ -5977,54 +6282,30 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             updated_at: nowIso
         };
 
-        if (navigator.onLine) {
-            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, {
-                method: 'POST',
-                headers: getSupabaseHeaders(),
-                body: JSON.stringify([sbRow])
-            }).catch(() => {});
-
-            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
-                method: 'POST',
-                headers: getSupabaseHeaders(),
-                body: JSON.stringify([{
-                    id: `${currentShopId}_STOCKADJ_${adjTx.invoiceId}`,
-                    category: 'stock_adjustment',
-                    amount: adjTx.total,
-                    description: `تسوية مخزنية: ${p.name} (${wh}) من ${initial} إلى ${counted} (الفرق ${diff})`,
-                    cashier: adjTx.cashier,
-                    created_at: nowIso,
-                    raw_json: { ...adjTx, shop_id: currentShopId, updatedAt: nowIso }
-                }])
-            }).catch(() => {});
-
-            // ترحيل حركة التسوية أيضاً لجدول transactions مع skipStockUpdate: true لظهورها في الديسكتوب دون تدبيل الرصيد
-            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
-                method: 'POST',
-                headers: getSupabaseHeaders(),
-                body: JSON.stringify([{
-                    id: buildMobileCloudRowId(currentShopId, adjTx.invoiceId),
-                    invoice_id: adjTx.invoiceId,
-                    date_iso: nowIso,
-                    updated_at: nowIso,
-                    time: adjTx.timeISO,
-                    type: 'تسوية مخزنية',
-                    partner: 'جرد مخزني',
-                    total: adjTx.total,
-                    paid_amount: 0,
-                    remaining: 0,
-                    method: 'تسوية',
-                    cashier: adjTx.cashier,
-                    warehouse: wh,
-                    raw_json: { ...adjTx, shop_id: currentShopId, skipStockUpdate: true, updatedAt: nowIso }
-                }])
-            }).catch(() => {});
-        } else {
-            enqueueOfflineItem({ id: 'PROD_ST_' + p.id, prodBatch: [sbRow], createdAt: new Date().toISOString() });
-        }
+        const adjAuditPayload = [{
+            id: `${currentShopId}_STOCKADJ_${adjTx.invoiceId}`, shop_id: currentShopId,
+            date: nowIso, category: 'stock_adjustment', amount: adjTx.total,
+            user_name: adjTx.cashier, warehouse: wh,
+            raw_json: { ...adjTx, shop_id: currentShopId, updatedAt: nowIso }
+        }];
+        const adjTxPayload = [{
+            id: buildMobileCloudRowId(currentShopId, adjTx.invoiceId), invoice_id: adjTx.invoiceId,
+            date_iso: adjTx.dateISO || nowIso, updated_at: nowIso, time: adjTx.timeISO,
+            type: 'تسوية مخزنية', partner: 'جرد مخزني', total: adjTx.total, paid_amount: 0,
+            remaining: 0, method: 'تسوية', cashier: adjTx.cashier, warehouse: wh,
+            raw_json: { ...adjTx, shop_id: currentShopId, skipStockUpdate: true, updatedAt: nowIso }
+        }];
+        const stocktakeSynced = await pushOrQueue(
+            { id: adjTxPayload[0].id, txPayload: adjTxPayload, prodBatch: [sbRow], genericRequests: [{ url: `${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, method: 'POST', body: JSON.stringify(adjAuditPayload) }], createdAt: nowIso },
+            [
+                { url: `${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify([sbRow]) } },
+                { url: `${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(adjAuditPayload) } },
+                { url: `${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(adjTxPayload) } }
+            ]
+        );
 
         playBarcodeBeepAndVibrate();
-        showToast(`تم تحديث رصيد (${p.name}) إلى (${counted}) قطعة بنجاح! 📦✅`, 'success');
+        showToast(stocktakeSynced ? `تم تحديث رصيد (${p.name}) إلى (${counted}) قطعة بنجاح! 📦✅` : 'تم حفظ الجرد محلياً وفي طابور المزامنة ⚡', stocktakeSynced ? 'success' : 'info');
 
         // Reset active box and re-render views
         renderProducts();
@@ -6157,35 +6438,44 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             return;
         }
         const timestamp = new Date().toISOString();
-        const backupSummary = {
-            version: '5.1.40',
-            shop_id: shopId,
-            shop_name: State.shopName || CONFIG.SHOP_NAME,
-            active_warehouse: State.activeWarehouse || 'المخزن الرئيسي',
-            warehouses: State.warehouses || ['المخزن الرئيسي'],
-            timestamp: timestamp,
-            productsCount: (State.products || []).length,
-            transactionsCount: (State.transactions || []).length,
-            accountsCount: (State.accounts || []).length
-        };
-
-        showToast('جاري إنشاء ورفع النسخة الاحتياطية للسحابة ⏳...', 'info');
-
+        const fullBackup = buildFullBackupObject();
+        const backupJson = JSON.stringify(fullBackup);
+        const CHUNK = 400000;
+        const chunks = [];
+        for (let i = 0; i < backupJson.length; i += CHUNK) chunks.push(backupJson.slice(i, i + CHUNK));
+        const backupId = uniqueMobileDocId('BKP');
+        showToast('جاري إنشاء ورفع النسخة الاحتياطية الكاملة للسحابة ⏳...', 'info');
         try {
+            for (let i = 0; i < chunks.length; i++) {
+                const cres = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
+                    method: 'POST', headers: getSupabaseHeaders(),
+                    body: JSON.stringify([{
+                        id: `BACKUP_CHUNK_${shopId}_${backupId}_${i}`, shop_id: shopId,
+                        date: timestamp, category: 'cloud_backup_chunk', amount: i,
+                        user_name: `تابلت (${State.terminalLetter})`, warehouse: State.activeWarehouse || 'المخزن الرئيسي',
+                        raw_json: { shop_id: shopId, backupId, index: i, totalChunks: chunks.length, data: chunks[i] }
+                    }])
+                });
+                if (!cres.ok) throw new Error('HTTP ' + cres.status);
+            }
             const res = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify([{
-                    id: `BACKUP_SNAPSHOT_${shopId}`,
+                    id: `BACKUP_SNAPSHOT_${shopId}`, shop_id: shopId,
                     date: timestamp,
                     category: 'cloud_backup',
                     amount: (State.products || []).length,
                     user_name: `تابلت (${State.terminalLetter})`,
                     warehouse: State.activeWarehouse || 'المخزن الرئيسي',
-                    raw_json: backupSummary
+                    raw_json: {
+                        shop_id: shopId, backupId, totalChunks: chunks.length, bytes: backupJson.length,
+                        timestamp, productsCount: (State.products || []).length,
+                        transactionsCount: (State.transactions || []).length,
+                        accountsCount: (State.accounts || []).length
+                    }
                 }])
             });
-
             if (!res.ok) throw new Error('HTTP ' + res.status);
 
             const backupTimeStr = new Date().toLocaleString('ar-EG');
@@ -6238,6 +6528,16 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
                     return;
                 }
 
+                const currentPairedShop = State.shopId || CONFIG.SHOP_ID || localStorage.getItem('bayan_mob_shop_id') || '';
+                if (!isValidPairedShop(currentPairedShop)) {
+                    showToast('اقترن بالمحل أولاً قبل استعادة نسخة احتياطية ⚠️', 'error');
+                    openPinModal();
+                    return;
+                }
+                if (parsed.shop_id && String(parsed.shop_id) !== String(currentPairedShop)) {
+                    showToast('هذه النسخة تخص محلاً آخر ولا يمكن استعادتها هنا ❌', 'error');
+                    return;
+                }
                 const confirmRestore = await openModernConfirm(
                     `هل أنت متأكد من استعادة هذه النسخة الاحتياطية؟\n• الأصناف: ${(parsed.products || []).length}\n• الحركات: ${(parsed.transactions || []).length}\n• الحسابات: ${(parsed.accounts || []).length}` +
                     (parsed.shop_id && isValidPairedShop(parsed.shop_id) ? `\n• كود الفرع: ${parsed.shop_id}` : ''),
@@ -6245,16 +6545,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
                 );
                 if (!confirmRestore) return;
 
-                // 1. استعادة كود الفرع السحابي واسم المحل والمخازن والإعدادات
-                if (parsed.shop_id && isValidPairedShop(parsed.shop_id)) {
-                    State.shopId = parsed.shop_id;
-                    CONFIG.SHOP_ID = parsed.shop_id;
-                    localStorage.setItem('bayan_mob_shop_id', parsed.shop_id);
-                    if (!State.token) {
-                        State.token = 'PAIRED_' + CONFIG.DEVICE_ID;
-                        localStorage.setItem(CONFIG.STORAGE_PREFIX + 'token', State.token);
-                    }
-                }
+                // كود المحل لا يتغير من ملف الاستعادة؛ الاقتران الحالي هو المرجع
                 if (parsed.shop_name) {
                     State.shopName = parsed.shop_name;
                     CONFIG.SHOP_NAME = parsed.shop_name;
@@ -6778,8 +7069,9 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             const isSupp = (rawType === 'supplier' || rawType.includes('مورد') || String(a.typeLabel || '').includes('مورد'));
             if (isSupp) {
                 supplierCount++;
-                if (bal > 0) totalSuppliersCredit += bal;
-                else if (bal < 0) totalSuppliersDebt += Math.abs(bal);
+                // إشارة الرئيسي: رصيد المورد = مدين - دائن، فالمستحق له سالب
+                if (bal < 0) totalSuppliersCredit += Math.abs(bal);
+                else if (bal > 0) totalSuppliersDebt += bal;
             } else {
                 clientCount++;
                 if (bal > 0) totalClientsDebt += bal;
@@ -6860,12 +7152,12 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             if (bal > 0) {
                 balBoxClass = 'debt';
                 balIcon = '🔴';
-                balStatusText = isSupp ? 'مستحق للمورد (علينا للمحل)' : 'مديونية مستحقة (عليه)';
+                balStatusText = isSupp ? 'مدفوع مقدماً (لنا طرف المورد)' : 'مديونية مستحقة (عليه)';
                 balDisplayVal = `${absBal} ج.م`;
             } else if (bal < 0) {
                 balBoxClass = 'credit';
                 balIcon = '🟢';
-                balStatusText = isSupp ? 'مدفوع مقدماً (لنا طرف المورد)' : 'رصيد دائن متاح (له)';
+                balStatusText = isSupp ? 'مستحق للمورد (علينا للمحل)' : 'رصيد دائن متاح (له)';
                 balDisplayVal = `${absBal} ج.م`;
             }
 
@@ -6998,10 +7290,10 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         let balStatus = 'حساب خالص / متزن';
         if (bal > 0) {
             balClass = 'debt';
-            balStatus = isSupp ? 'مستحق للمورد (علينا للمحل)' : 'مديونية مستحقة (عليه)';
+            balStatus = isSupp ? 'مدفوع مقدماً (لنا طرف المورد)' : 'مديونية مستحقة (عليه)';
         } else if (bal < 0) {
             balClass = 'credit';
-            balStatus = isSupp ? 'مدفوع مقدماً (لنا طرف المورد)' : 'رصيد دائن متاح (له)';
+            balStatus = isSupp ? 'مستحق للمورد (علينا للمحل)' : 'رصيد دائن متاح (له)';
         }
 
         // استخراج الفواتير والحركات الخاصة بهذا الحساب من الذاكرة
@@ -7332,23 +7624,15 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
                         raw_json: { ...newAcc, shop_id: currentShopId },
                         updated_at: new Date().toISOString()
                     }];
-                    sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, {
-                        method: 'POST',
-                        headers: getSupabaseHeaders(),
-                        body: JSON.stringify(accRow)
-                    }).catch(() => { });
                     MobileIDB.putMany('accounts', [newAcc], currentShopId).catch(() => { });
-
-                    sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
-                        method: 'POST',
-                        headers: getSupabaseHeaders(),
-                        body: JSON.stringify(payload)
-                    }).then(() => {
-                        showToast(`✅ تمت إضافة ${type === 'supplier' ? 'المورد' : 'العميل'} (${name}) وترحيله بنجاح!`, 'success');
-                    }).catch(() => {
-                        enqueueOfflineItem({ id: 'CONFIG_CUSTOMERS_' + Date.now(), custPayload: payload, createdAt: new Date().toISOString() });
-                        showToast(`تم حفظ الحساب محلياً وفي طابور المزامنة التلقائية ✅`, 'info');
-                    });
+                    const accSynced = await pushOrQueue(
+                        { id: 'ACC_' + newAcc.id, custPayload: payload, genericRequests: [{ url: `${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, method: 'POST', body: JSON.stringify(accRow) }], createdAt: new Date().toISOString() },
+                        [
+                            { url: `${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(accRow) } },
+                            { url: `${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(payload) } }
+                        ]
+                    );
+                    showToast(accSynced ? `✅ تمت إضافة ${type === 'supplier' ? 'المورد' : 'العميل'} (${name}) وترحيله بنجاح!` : 'تم حفظ الحساب محلياً وفي طابور المزامنة التلقائية ⚡', accSynced ? 'success' : 'info');
                 }
             }
 
@@ -7402,7 +7686,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         }
 
         const nowIso = new Date().toISOString();
-        const expId = 'EXP-' + Date.now().toString().slice(-6);
+        const expId = uniqueMobileDocId('EXP');
         const currentShopId = State.shopId || CONFIG.SHOP_ID || '';
         const activeWh = State.activeWarehouse || 'المخزن الرئيسي';
 
@@ -7447,19 +7731,13 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             raw_json: { ...expTx, shop_id: currentShopId, updatedAt: nowIso }
         }];
 
-        if (!navigator.onLine) {
-            enqueueOfflineItem({ id: txPayload[0].id, txPayload, createdAt: nowIso });
-        } else {
-            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
-                method: 'POST',
-                headers: getSupabaseHeaders(),
-                body: JSON.stringify(txPayload)
-            }).catch(() => enqueueOfflineItem({ id: txPayload[0].id, txPayload, createdAt: nowIso }));
-        }
-
+        const expSynced = await pushOrQueue(
+            { id: txPayload[0].id, txPayload, createdAt: nowIso },
+            [{ url: `${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) } }]
+        );
         closeQuickExpenseModal();
         renderDashboard();
-        showToast(`تم تسجيل مصروف (${amount} ج.م - ${reason}) والخصم من الدرج 💸✅`, 'success');
+        showToast(expSynced ? `تم تسجيل مصروف (${amount} ج.م - ${reason}) والخصم من الدرج 💸✅` : `تم حفظ المصروف محلياً وفي طابور المزامنة ⚡`, expSynced ? 'success' : 'info');
     }
 
     async function collectCustomerPayment(accIdentifier) {
@@ -7496,7 +7774,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             } catch (_) { }
 
             const nowIso = new Date().toISOString();
-            const rcptId = 'RCP-' + Date.now().toString().slice(-6);
+            const rcptId = uniqueMobileDocId('RCP');
             const currentShopId = State.shopId || CONFIG.SHOP_ID || '';
             const activeWh = State.activeWarehouse || 'المخزن الرئيسي';
 
@@ -7551,21 +7829,19 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
                 raw_json: { shop_id: currentShopId, customers: State.accounts, accounts: State.accounts, updatedAt: nowIso }
             }];
 
-            if (!navigator.onLine) {
-                enqueueOfflineItem({ id: txPayload[0].id, txPayload, custPayload, createdAt: nowIso });
-            } else {
-                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
-                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) }).catch(() => { });
-                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, {
-                    method: 'POST',
-                    headers: getSupabaseHeaders(),
-                    body: JSON.stringify([{ id: `${currentShopId}_ACC_${acc.id}`, shop_id: currentShopId, name: acc.name, raw_json: { ...acc, shop_id: currentShopId }, updated_at: nowIso }])
-                }).catch(() => { });
-            }
+            const accRowPayload = [{ id: `${currentShopId}_ACC_${acc.id}`, shop_id: currentShopId, name: acc.name, raw_json: { ...acc, shop_id: currentShopId }, updated_at: nowIso }];
+            const voucherSynced = await pushOrQueue(
+                { id: txPayload[0].id, txPayload, custPayload, genericRequests: [{ url: `${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, method: 'POST', body: JSON.stringify(accRowPayload) }], createdAt: nowIso },
+                [
+                    { url: `${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) } },
+                    { url: `${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) } },
+                    { url: `${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(accRowPayload) } }
+                ]
+            );
 
             renderAccountsView();
             renderDashboard();
-            showToast(`تم تسجيل سند قبض (${paid.toLocaleString('ar-EG')} ج.م) من ${acc.name} بنجاح! 💵✅`, 'success');
+            showToast(voucherSynced ? `تم تسجيل سند قبض (${paid.toLocaleString('ar-EG')} ج.م) من ${acc.name} بنجاح! 💵✅` : 'تم حفظ سند القبض محلياً وفي طابور المزامنة ⚡', voucherSynced ? 'success' : 'info');
 
             const sendWa = await openModernConfirm(`تم التحصيل بنجاح! المتبقي على العميل: ${Math.max(0, newBalance).toLocaleString('ar-EG')} ج.م.\nهل تريد إرسال إيصال السداد للعميل عبر واتساب؟`, '📲 إرسال إيصال سداد');
             if (sendWa) {
@@ -7614,7 +7890,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             } catch (_) { }
 
             const nowIso = new Date().toISOString();
-            const payId = 'PAY-' + Date.now().toString().slice(-6);
+            const payId = uniqueMobileDocId('PAY');
             const currentShopId = State.shopId || CONFIG.SHOP_ID || '';
             const activeWh = State.activeWarehouse || 'المخزن الرئيسي';
 
@@ -7669,21 +7945,19 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
                 raw_json: { shop_id: currentShopId, customers: State.accounts, accounts: State.accounts, updatedAt: nowIso }
             }];
 
-            if (!navigator.onLine) {
-                enqueueOfflineItem({ id: txPayload[0].id, txPayload, custPayload, createdAt: nowIso });
-            } else {
-                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
-                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) }).catch(() => { });
-                sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, {
-                    method: 'POST',
-                    headers: getSupabaseHeaders(),
-                    body: JSON.stringify([{ id: `${currentShopId}_ACC_${acc.id}`, shop_id: currentShopId, name: acc.name, raw_json: { ...acc, shop_id: currentShopId }, updated_at: nowIso }])
-                }).catch(() => { });
-            }
+            const accRowPayload = [{ id: `${currentShopId}_ACC_${acc.id}`, shop_id: currentShopId, name: acc.name, raw_json: { ...acc, shop_id: currentShopId }, updated_at: nowIso }];
+            const voucherSynced = await pushOrQueue(
+                { id: txPayload[0].id, txPayload, custPayload, genericRequests: [{ url: `${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, method: 'POST', body: JSON.stringify(accRowPayload) }], createdAt: nowIso },
+                [
+                    { url: `${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) } },
+                    { url: `${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) } },
+                    { url: `${SUPABASE_CONFIG.url}/rest/v1/accounts?on_conflict=id`, options: { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(accRowPayload) } }
+                ]
+            );
 
             renderAccountsView();
             renderDashboard();
-            showToast(`تم تسجيل سند صرف (${paid.toLocaleString('ar-EG')} ج.م) لحساب ${acc.name} بنجاح! 📤✅`, 'success');
+            showToast(voucherSynced ? `تم تسجيل سند صرف (${paid.toLocaleString('ar-EG')} ج.م) لحساب ${acc.name} بنجاح! 📤✅` : 'تم حفظ سند الصرف محلياً وفي طابور المزامنة ⚡', voucherSynced ? 'success' : 'info');
         } finally {
             setTimeout(() => { State._isSubmittingVoucher = false; }, 500);
         }
@@ -7716,7 +7990,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             tx.items.forEach(soldItem => {
                 const prod = State.products.find(p => String(p.id) === String(soldItem.productId || soldItem.id));
                 if (prod) {
-                    const qty = parseFloat(soldItem.quantity || soldItem.qty || 1);
+                    const qty = (parseFloat(soldItem.quantity || soldItem.qty || 1)) * (parseFloat(soldItem.unitFactor) || 1);
                     prod.quantity = (parseFloat(prod.quantity !== undefined ? prod.quantity : (prod.stock || 0))) + qty;
                     prod.stock = prod.quantity;
                     if (prod.warehouseStocks && typeof prod.warehouseStocks === 'object') {
@@ -7741,9 +8015,23 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         }
 
         const nowIso = new Date().toISOString();
-        const retId = 'RET-' + Date.now().toString().slice(-6);
+        const retId = uniqueMobileDocId('RET');
         const retTotal = parseFloat(tx.invoiceGrandTotal || tx.total || 0) || 0;
-        const retPaid = parseFloat(tx.paidAmount !== undefined ? tx.paidAmount : retTotal) || 0;
+        // المسترد كاش = المدفوع كاش فعلياً؛ الرصيد الدائن المستهلك يعود لحساب العميل
+        const retPaid = parseFloat(tx.paidAmount !== undefined ? tx.paidAmount : (tx.paid !== undefined ? tx.paid : retTotal)) || 0;
+        const retCreditRestored = parseFloat(tx.creditApplied || 0) || 0;
+        const retRemainingCancelled = parseFloat(tx.remaining || 0) || 0;
+        if (tx.partner && tx.partner !== 'عميل نقدي') {
+            const cleanP = cleanArabic(tx.partner);
+            [State.accounts, State.customers].forEach(list => {
+                const acc = (list || []).find(a => a && cleanArabic(a.name) === cleanP);
+                if (acc) acc.balance = (parseFloat(acc.balance) || 0) + retPaid - retTotal;
+            });
+            try {
+                localStorage.setItem(CONFIG.STORAGE_PREFIX + 'accounts', JSON.stringify(State.accounts));
+                localStorage.setItem(CONFIG.STORAGE_PREFIX + 'customers', JSON.stringify(State.customers));
+            } catch (_) { }
+        }
 
         const retTx = {
             id: retId,
@@ -7758,6 +8046,8 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             invoiceGrandTotal: retTotal,
             paidAmount: retPaid,
             remaining: 0,
+            creditRestored: retCreditRestored,
+            remainingCancelled: retRemainingCancelled,
             method: tx.method || tx.paymentMethod || 'كاش',
             cashier: `تابلت (${State.terminalLetter})`,
             warehouse: targetWh,
@@ -7788,20 +8078,25 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             raw_json: { ...retTx, shop_id: currentShopId, updatedAt: nowIso }
         }];
         const prodBatch = updatedProductsList.map(p => buildSupabaseProductRow(p, currentShopId));
+        const stockDeltas = (tx.items || []).map(it => ({
+            rowId: `${currentShopId}_PROD_${it.productId || it.id}`,
+            warehouse: targetWh, size: it.size || 'عادي', color: it.color || 'عام',
+            delta: (parseFloat(it.qty || it.quantity || 0)) * (parseFloat(it.unitFactor) || 1)
+        })).filter(d => d.delta !== 0);
 
         if (!navigator.onLine) {
-            enqueueOfflineItem({ id: txPayload[0].id, txPayload, prodBatch, createdAt: nowIso });
+            enqueueOfflineItem({ id: txPayload[0].id, txPayload, prodBatch, stockDeltas, createdAt: nowIso });
         } else {
             (async () => {
                 try {
                     const retRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) });
                     if (!retRes.ok) throw new Error('HTTP ' + retRes.status);
                     if (prodBatch.length > 0) {
-                        const retProdRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(prodBatch) });
+                        const retProdRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(await reconcileProdBatch(prodBatch, stockDeltas)) });
                         if (!retProdRes.ok) throw new Error('HTTP ' + retProdRes.status);
                     }
                 } catch (_) {
-                    enqueueOfflineItem({ id: txPayload[0].id, txPayload, prodBatch, createdAt: nowIso });
+                    enqueueOfflineItem({ id: txPayload[0].id, txPayload, prodBatch, stockDeltas, createdAt: nowIso });
                 }
             })();
         }
@@ -7978,6 +8273,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             window._pendingAddColor = color;
         },
         confirmAddToCart,
+        selectAddUnit,
         confirmInstantSale,
         setTheme,
         toggleTheme,
