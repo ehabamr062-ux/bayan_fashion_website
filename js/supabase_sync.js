@@ -25,6 +25,8 @@
         isOnline: navigator.onLine,
         lastSyncTime: null,
         lastError: null,
+        _syncRunErrors: [],
+        _authError: null,
         syncTimer: null,
         _isProcessingQueue: false,
 
@@ -104,6 +106,44 @@
             } catch (_) { }
         },
 
+        // ⚠️ تسجيل فشل المزامنة الحقيقي حتى لا تظهر حالة نجاح كاذبة
+        _recordSyncError: function (message) {
+            const msg = String(message || 'فشلت المزامنة السحابية').trim();
+            if (!msg) return;
+            if (!Array.isArray(this._syncRunErrors)) this._syncRunErrors = [];
+            if (!this._syncRunErrors.includes(msg)) this._syncRunErrors.push(msg);
+            this.lastError = msg;
+        },
+
+        // 🧾 سجل دائم بمعرفات الصفوف السحابية المستوردة (هوية الفاتورة الحقيقية، لا رقمها المعروض)
+        _loadImportedTxIds: function () {
+            try {
+                const arr = JSON.parse(this._readMeta('bayan_sb_imported_tx_ids') || '[]');
+                return new Set(Array.isArray(arr) ? arr.map(String) : []);
+            } catch (_) { return new Set(); }
+        },
+        _rememberImportedTxIds: function (set) {
+            try {
+                const arr = Array.from(set || []).slice(-10000);
+                this._writeMeta('bayan_sb_imported_tx_ids', JSON.stringify(arr));
+            } catch (_) { }
+        },
+
+        // 💾 بصمات مزامنة دائمة تنجو من إعادة التشغيل حتى لا يُرفع كل شيء بقيم قديمة
+        _loadFpMap: function (key, shopId) {
+            try {
+                const obj = JSON.parse(this._readMeta(`${key}_${shopId}`) || '{}');
+                return new Map(Object.entries(obj || {}));
+            } catch (_) { return new Map(); }
+        },
+        _saveFpMap: function (key, shopId, map) {
+            try {
+                const obj = {};
+                (map || new Map()).forEach((v, k) => { obj[String(k)] = v; });
+                this._writeMeta(`${key}_${shopId}`, JSON.stringify(obj));
+            } catch (_) { }
+        },
+
         // 🛡️ دالة اتصال آمنة وذكية مزودة بـ AbortController ومهلة زمنية لمنع تجميد أو رمي أخطاء حمراء بالكونسول
         _safeFetch: async function (url, options = {}, timeoutMs = 15000) {
             if (!navigator.onLine) {
@@ -115,15 +155,22 @@
                     text: async () => 'offline'
                 };
             }
-            // 🔐 حقن توكن حساب المحل في طلبات REST عند توفر بيانات الدخول
-            try {
-                if (typeof url === 'string' && url.includes('/rest/v1/') && !(options && options.__skipAuth)) {
-                    const token = await this._ensureAuthToken();
-                    if (token) {
-                        options = { ...options, headers: { ...(options.headers || {}), 'Authorization': `Bearer ${token}` } };
-                    }
+            // 🔐 حقن توكن حساب المحل في طلبات REST؛ غيابه فشل صريح لا نجاح صامت
+            if (typeof url === 'string' && url.includes('/rest/v1/') && !(options && options.__skipAuth)) {
+                const token = await this._ensureAuthToken().catch(() => null);
+                if (!token) {
+                    const msg = this._authError || 'حساب المحل السحابي غير مدخل أو بياناته غير صحيحة';
+                    this._recordSyncError(msg);
+                    return {
+                        ok: false,
+                        status: 401,
+                        statusText: 'Shop account authentication failed',
+                        json: async () => [],
+                        text: async () => msg
+                    };
                 }
-            } catch (_) { }
+                options = { ...options, headers: { ...(options.headers || {}), 'Authorization': `Bearer ${token}` } };
+            }
             const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
             let timeoutId = null;
             if (controller) {
@@ -133,9 +180,16 @@
                 const opt = controller ? { ...options, signal: controller.signal } : options;
                 const res = await fetch(url, opt);
                 if (timeoutId) clearTimeout(timeoutId);
+                const isOptionalMissingTable = Boolean(options && options.__optional && (res.status === 400 || res.status === 404));
+                if (!res.ok && res.status !== 416 && !isOptionalMissingTable && typeof url === 'string' && url.includes('/rest/v1/')) {
+                    this._recordSyncError(`رفض السيرفر السحابي الطلب (${res.status})`);
+                }
                 return res;
             } catch (err) {
                 if (timeoutId) clearTimeout(timeoutId);
+                if (typeof url === 'string' && url.includes('/rest/v1/')) {
+                    this._recordSyncError('تعذر الاتصال بالسيرفر السحابي');
+                }
                 return {
                     ok: false,
                     status: 0,
@@ -489,7 +543,7 @@
             const token = await this._ensureAuthToken(true);
             return token
                 ? { success: true, message: '✅ تم تسجيل دخول حساب المحل سحابياً بنجاح' }
-                : { success: false, message: '⚠️ تعذر تسجيل دخول حساب المحل — تحقق من البريد وكلمة السر' };
+                : { success: false, message: '⚠️ ' + (this._authError || 'تعذر تسجيل دخول حساب المحل — تحقق من البريد وكلمة السر') };
         },
 
         promptShopCredentials: async function () {
@@ -509,10 +563,18 @@
 
         _ensureAuthToken: async function (force) {
             const cfg = this.getConfig();
-            if (!cfg.shopEmail || !cfg.shopPassword || !cfg.supabaseUrl || !cfg.supabaseKey) return null;
+            if (!cfg.shopEmail || !cfg.shopPassword) {
+                this._authError = 'حساب المحل السحابي غير مدخل — أدخل بريد وكلمة سر حساب المحل من الإعدادات';
+                return null;
+            }
+            if (!cfg.supabaseUrl || !cfg.supabaseKey) {
+                this._authError = 'إعدادات السيرفر السحابي غير مكتملة';
+                return null;
+            }
             const nowSec = Math.floor(Date.now() / 1000);
             const session = this._loadAuthSession();
             if (!force && session && session.access_token && Number(session.expires_at || 0) > nowSec + 60) {
+                this._authError = null;
                 return session.access_token;
             }
             if (this._authInFlight) return this._authInFlight;
@@ -529,6 +591,7 @@
                         const data = await res.json().catch(() => null);
                         if (data && data.access_token) {
                             this._saveAuthSession(data);
+                            this._authError = null;
                             return data.access_token;
                         }
                     }
@@ -537,12 +600,19 @@
                     method: 'POST', headers, __skipAuth: true,
                     body: JSON.stringify({ email: cfg.shopEmail, password: cfg.shopPassword })
                 });
-                if (!res.ok) return null;
+                if (!res.ok) {
+                    this._authError = navigator.onLine
+                        ? 'بيانات حساب المحل السحابي غير صحيحة أو مرفوضة من السيرفر'
+                        : 'لا يوجد اتصال بالإنترنت لتسجيل دخول حساب المحل';
+                    return null;
+                }
                 const data = await res.json().catch(() => null);
                 if (data && data.access_token) {
                     this._saveAuthSession(data);
+                    this._authError = null;
                     return data.access_token;
                 }
+                this._authError = 'بيانات حساب المحل السحابي غير صحيحة أو مرفوضة من السيرفر';
                 return null;
             };
 
@@ -568,6 +638,10 @@
             const shopId = typeof this.getShopId === 'function' ? this.getShopId() : (cfg.shopId || '');
             if (!this.isValidShopId(shopId)) {
                 return { success: false, message: '⚠️ كود المتجر (shopId) غير صالح أو غير مهيأ — تم إيقاف الاتصال لحماية عزل البيانات' };
+            }
+            const authToken = await this._ensureAuthToken().catch(() => null);
+            if (!authToken) {
+                return { success: false, message: '⚠️ ' + (this._authError || 'حساب المحل السحابي غير مدخل أو بياناته غير صحيحة') };
             }
             try {
                 let res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/products?id=like.${encodeURIComponent(shopId + '_PROD_%')}&select=id&limit=1`, {
@@ -851,8 +925,9 @@
                 ? parseFloat(headRow.invoiceGrandTotal)
                 : (parseFloat(headRow.total) || calcTotal);
 
+            const existingCloudId = [headRow.remoteId, headRow.cloudRowId].find(v => v && String(v).startsWith(shopId + '_'));
             return {
-                id: `${shopId}_DESK_${localInvId}`,
+                id: existingCloudId ? String(existingCloudId) : `${shopId}_DESK_${localInvId}`,
                 shop_id: shopId,
                 invoice_id: localInvId,
                 date_iso: headRow.dateISO || headRow.date || new Date().toISOString(),
@@ -905,6 +980,60 @@
             return this.removeSyncQueueItemsBulk(id ? [id] : []);
         },
 
+        // 🗑️ تنفيذ حذف سحابي واحد مع Tombstone يمنع عودة المحذوف من جهاز آخر
+        _executeCloudDelete: async function (tableName, id, shopId, cfg, extra = {}) {
+            const cleanId = String(id == null ? '' : id).trim();
+            if (!cleanId || !this.isValidShopId(shopId)) return false;
+            const nowIso = new Date().toISOString();
+            const postTombstone = async (tombId, category, raw) => {
+                const res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/treasury_audit?on_conflict=id`, {
+                    method: 'POST',
+                    headers: this._getHeaders(),
+                    body: JSON.stringify([{
+                        id: tombId,
+                        shop_id: shopId,
+                        date: nowIso,
+                        created_at: nowIso,
+                        category,
+                        amount: 0,
+                        user_name: 'بيان الديسكتوب',
+                        warehouse: extra.warehouse || 'المخزن الرئيسي',
+                        raw_json: { shop_id: shopId, deletedAt: nowIso, ...raw }
+                    }])
+                });
+                return Boolean(res && res.ok);
+            };
+            try {
+                if (tableName === 'transactions') {
+                    return await this.deleteInvoiceFromCloud(cleanId, extra.total || 0, extra.warehouse || 'المخزن الرئيسي', { queueOnFailure: false, cloudRowId: extra.cloudRowId });
+                }
+                if (tableName === 'products') {
+                    const delRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/products?id=eq.${encodeURIComponent(`${shopId}_PROD_${cleanId}`)}`, {
+                        method: 'DELETE', headers: this._getHeaders()
+                    });
+                    if (!delRes || !delRes.ok) return false;
+                    return await postTombstone(`${shopId}_VOIDPROD_${cleanId}`, 'void_prod', { productId: cleanId });
+                }
+                if (tableName === 'accounts') {
+                    const delRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/accounts?id=eq.${encodeURIComponent(`${shopId}_ACC_${cleanId}`)}`, {
+                        method: 'DELETE', headers: this._getHeaders()
+                    });
+                    if (!delRes || !delRes.ok) return false;
+                    return await postTombstone(`${shopId}_VOIDACC_${cleanId}`, 'void_acc', { accountId: cleanId });
+                }
+                if (tableName === 'warehouses') {
+                    const delRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/warehouses?id=eq.${encodeURIComponent(`${shopId}_WH_${cleanId}`)}`, {
+                        method: 'DELETE', headers: this._getHeaders()
+                    });
+                    if (!delRes || !delRes.ok) return false;
+                    return await postTombstone(`${shopId}_VOIDWH_${cleanId}`, 'void_wh', { warehouseId: cleanId });
+                }
+                return false;
+            } catch (_) {
+                return false;
+            }
+        },
+
         processSyncQueue: async function () {
             if (this._isProcessingQueue) return 0;
             if (!navigator.onLine || !this._isAllowed()) return 0;
@@ -928,7 +1057,7 @@
                     const txQueueIds = [];
                     const prodBatchMap = new Map();
                     const prodQueueIds = [];
-                    const voidItems = [];
+                    const voidItems = []; // void + delete بترتيب الطابور نفسه
                     const treasuryIds = [];
 
                     for (const qItem of queue) {
@@ -966,8 +1095,8 @@
                             } else {
                                 invalidIds.push(qItem.id);
                             }
-                        } else if (qItem.type === 'void') {
-                            voidItems.push({ id: qItem.id, data });
+                        } else if (qItem.type === 'void' || qItem.type === 'delete') {
+                            voidItems.push({ id: qItem.id, type: qItem.type, data });
                         } else if (qItem.type === 'treasury') {
                             treasuryIds.push(qItem.id);
                         } else {
@@ -1010,10 +1139,12 @@
                         }
                     }
 
-                    // 3. تنفيذ عمليات الإلغاء (void)
+                    // 3. تنفيذ عمليات الإلغاء والحذف الدائم بترتيبها في الطابور
                     if (!networkFailed && voidItems.length > 0) {
                         for (const v of voidItems) {
-                            const ok = await this.deleteInvoiceFromCloud(v.data.invoiceId, v.data.total, v.data.warehouse);
+                            const ok = (v.type === 'delete')
+                                ? await this._executeCloudDelete(v.data.tableName, v.data.id, shopId, cfg, v.data)
+                                : await this.deleteInvoiceFromCloud(v.data.invoiceId, v.data.total, v.data.warehouse, { queueOnFailure: false, cloudRowId: v.data.cloudRowId });
                             if (ok) {
                                 succeededIds.push(v.id);
                                 processed++;
@@ -1222,13 +1353,19 @@
                 targetTx = allTx.slice(-500);
             }
 
-            // بناء Map مسبقة لكافة أسطر الفواتير في تمريرة واحدة O(N) لتفادي التكرار التربيعي O(N^2)
+            // تجميع بالهوية السحابية الفريدة إن وُجدت، وإلا برقم الفاتورة المحلي
+            // (فاتورتان من جهازين بنفس الرقم المعروض لا تندمجان)
             const shopPrefixRegex = new RegExp(`^${shopId}_(DESK_|MOB_)?`, 'i');
+            const txIdentity = (row) => {
+                const cloudId = [row.remoteId, row.cloudRowId].find(v => v && String(v).startsWith(shopId + '_'));
+                if (cloudId) return String(cloudId);
+                return String(row.invoiceId || row.id || '').replace(shopPrefixRegex, '').replace(/^#/, '').trim();
+            };
             const allTxByInvId = new Map();
             for (let i = 0; i < allTx.length; i++) {
                 const row = allTx[i];
                 if (!row) continue;
-                const rInv = String(row.invoiceId || row.id || '').replace(shopPrefixRegex, '').replace(/^#/, '').trim();
+                const rInv = txIdentity(row);
                 if (!rInv) continue;
                 let list = allTxByInvId.get(rInv);
                 if (!list) {
@@ -1238,25 +1375,24 @@
                 list.push(row);
             }
 
-            // تجميع أسطر الفاتورة الواحدة في كائن موحد يضم مصفوفة items لمنع استبدال الأصناف في السحابة
             const groupedMap = new Map();
             targetTx.forEach(t => {
                 if (!t) return;
-                const localInvId = String(t.invoiceId || t.id || Math.random().toString(36).substring(2, 9))
-                    .replace(shopPrefixRegex, '')
-                    .replace(/^#/, '')
-                    .trim();
-                if (!groupedMap.has(localInvId)) {
-                    const invoiceRows = allTxByInvId.get(localInvId);
-                    groupedMap.set(localInvId, (invoiceRows && invoiceRows.length > 0) ? invoiceRows : [t]);
+                const identity = txIdentity(t) || Math.random().toString(36).substring(2, 9);
+                if (!groupedMap.has(identity)) {
+                    const invoiceRows = allTxByInvId.get(identity);
+                    groupedMap.set(identity, (invoiceRows && invoiceRows.length > 0) ? invoiceRows : [t]);
                 }
             });
 
             const toSend = [];
-            const txFps = window._bayan_synced_tx_fps || (window._bayan_synced_tx_fps = new Map());
+            if (!window._bayan_synced_tx_fps) window._bayan_synced_tx_fps = this._loadFpMap('bayan_sb_tx_fps', shopId);
+            const txFps = window._bayan_synced_tx_fps;
             const nextFpsToRecord = [];
-            groupedMap.forEach((rows, localInvId) => {
+            groupedMap.forEach((rows, identityKey) => {
                 const headRow = rows.find(r => r.isInvoiceHead) || rows[0];
+                const localInvId = String(headRow.invoiceId || headRow.id || identityKey)
+                    .replace(shopPrefixRegex, '').replace(/^#/, '').trim();
                 const isVoucher = (headRow.type || '').includes('قبض') || (headRow.type || '').includes('صرف');
 
                 const calcTotalQuick = rows.reduce((sum, r) => sum + (parseFloat(r.total) || 0), 0);
@@ -1264,8 +1400,8 @@
                     ? parseFloat(headRow.invoiceGrandTotal)
                     : (parseFloat(headRow.total) || calcTotalQuick);
                 const txFp = `${localInvId}|${headRow.type || ''}|${grandTotalQuick}|${headRow.paidAmount || 0}|${headRow.remaining || 0}|${headRow.partner || ''}|${rows.length}|${headRow.updatedAt || ''}`;
-                if (txFps.get(localInvId) === txFp) return;
-                nextFpsToRecord.push([localInvId, txFp]);
+                if (txFps.get(identityKey) === txFp) return;
+                nextFpsToRecord.push([identityKey, txFp]);
 
                 const itemsList = rows.map(r => ({
                     productId: r.productId || r.id || '',
@@ -1296,8 +1432,9 @@
                     ? parseFloat(headRow.invoiceGrandTotal)
                     : (parseFloat(headRow.total) || calcTotal);
 
+                const existingCloudId = [headRow.remoteId, headRow.cloudRowId].find(v => v && String(v).startsWith(shopId + '_'));
                 toSend.push({
-                    id: `${shopId}_DESK_${localInvId}`,
+                    id: existingCloudId ? String(existingCloudId) : `${shopId}_DESK_${localInvId}`,
                     shop_id: shopId,
                     invoice_id: localInvId,
                     date_iso: headRow.dateISO || headRow.date || new Date().toISOString(),
@@ -1340,7 +1477,7 @@
                 if (res.ok || res.status === 201 || res.status === 200) {
                     totalSent += chunk.length;
                     chunk.forEach(c => {
-                        const matchFp = nextFpsToRecord.find(p => p[0] === c.invoice_id);
+                        const matchFp = nextFpsToRecord.find(p => p[0] === c.id || p[0] === c.invoice_id);
                         if (matchFp) txFps.set(matchFp[0], matchFp[1]);
                     });
                 } else {
@@ -1353,6 +1490,7 @@
                 }
             }
 
+            this._saveFpMap('bayan_sb_tx_fps', shopId, txFps);
             localStorage.setItem('bayan_sb_last_tx_time', String(Date.now()));
             return totalSent;
         },
@@ -1406,7 +1544,15 @@
                 }
             } catch (_) { }
 
-            const prodFps = window._bayan_synced_prod_fps || (window._bayan_synced_prod_fps = new Map());
+            if (!window._bayan_synced_prod_fps) window._bayan_synced_prod_fps = this._loadFpMap('bayan_sb_prod_fps', shopId);
+            const prodFps = window._bayan_synced_prod_fps;
+            // تنظيف بصمات أصناف محذوفة حتى لا تمنع إعادة إنشائها لاحقاً
+            {
+                const aliveIds = new Set(pList.map(x => String(x && x.id)));
+                let pruned = false;
+                Array.from(prodFps.keys()).forEach(k => { if (!aliveIds.has(String(k))) { prodFps.delete(k); pruned = true; } });
+                if (pruned) this._saveFpMap('bayan_sb_prod_fps', shopId, prodFps);
+            }
 
             // دالة استخراج بصمة خفيفة وسريعة للصنف لمقارنة التغييرات
             const getProdFp = (p) => {
@@ -1414,61 +1560,11 @@
                 return `${p.price}|${p.cost}|${p.stock}|${p.wholesale}|${p.name}|${p.barcode}|${vStr}`;
             };
 
-            // تحديد الأصناف المطلوب رفعها: الكل عند المزامنة اليدوية الشاملة، أو المعدلة فقط بالدورة التلقائية
-            let toSendList = pList;
-            if (!forceAll && prodFps.size > 0) {
-                toSendList = pList.filter(p => prodFps.get(String(p.id)) !== getProdFp(p));
-            }
-
-            let totalSent = 0;
-            if (toSendList.length > 0) {
-                const toSend = toSendList.map(p => {
-                    const localProdId = String(p.id || p.barcode || Math.random().toString(36).substring(2, 9));
-                    return {
-                        id: `${shopId}_PROD_${localProdId}`,
-                        shop_id: shopId,
-                        name: p.name || 'صنف',
-                        barcode: p.barcode || '',
-                        category: p.category || 'عام',
-                        unit: p.unit || 'قطعة',
-                        cost: parseFloat(p.cost) || 0,
-                        price: parseFloat(p.price) || 0,
-                        wholesale: parseFloat(p.wholesale) || 0,
-                        stock: parseFloat(p.stock) || 0,
-                        raw_json: { ...p, localId: p.id, shop_id: shopId },
-                        updated_at: new Date().toISOString()
-                    };
-                });
-
-                const CHUNK_SIZE = 100;
-                for (let i = 0; i < toSend.length; i += CHUNK_SIZE) {
-                    const batch = toSend.slice(i, i + CHUNK_SIZE);
-                    const res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/products?on_conflict=id`, {
-                        method: 'POST',
-                        headers: this._getHeaders(),
-                        body: JSON.stringify(batch)
-                    });
-
-                    if (res.ok || res.status === 201 || res.status === 200) {
-                        totalSent += batch.length;
-                        // تحديث بصمات الأصناف المرفوعة بنجاح
-                        batch.forEach(b => {
-                            const rawId = b.raw_json ? String(b.raw_json.localId) : '';
-                            const pItem = pList.find(p => String(p.id) === rawId);
-                            if (pItem) prodFps.set(String(pItem.id), getProdFp(pItem));
-                        });
-                    }
-
-                    if (i + CHUNK_SIZE < toSend.length) {
-                        await new Promise(r => setTimeout(r, 60));
-                    }
-                }
-            }
-
             // 📥 استيراد وتحديث الأصناف بالمزامنة التفاضلية (Delta Sync: updated_at > lastProductsSync - 10s)
             let hasUpdatedLocalProducts = false;
             let newImportedCount = 0;
             let updatedLocalCount = 0;
+            let remoteProdIds = null;
 
             try {
                 const remoteRows = [];
@@ -1556,14 +1652,19 @@
                             const remWholesale = parseFloat(remProd.wholesale || 0);
                             const remName = remProd.name || localProd.name;
 
-                            let changed = false;
-                            if (localProd.name !== remName && remName) { localProd.name = remName; changed = true; }
-                            if (Math.abs((parseFloat(localProd.price) || 0) - remPrice) > 0.001 && remPrice > 0) { localProd.price = remPrice; changed = true; }
-                            if (Math.abs((parseFloat(localProd.cost) || 0) - remCost) > 0.001) { localProd.cost = remCost; changed = true; }
-                            if (Math.abs((parseFloat(localProd.wholesale) || 0) - remWholesale) > 0.001) { localProd.wholesale = remWholesale; changed = true; }
-
                             const remUpdatedAt = remProd.updated_at ? new Date(remProd.updated_at).getTime() : 0;
                             const localUpdatedAt = localProd.updatedAt ? new Date(localProd.updatedAt).getTime() : 0;
+                            // تعديل محلي لم يُرفع بعد لا يدهسه سحب أقدم منه
+                            const isLocalDirty = prodFps.has(String(localProd.id)) && prodFps.get(String(localProd.id)) !== getProdFp(localProd);
+                            const applyRemoteFields = !isLocalDirty || remUpdatedAt > (localUpdatedAt + 120000);
+                            let changed = false;
+                            if (applyRemoteFields) {
+                                if (localProd.name !== remName && remName) { localProd.name = remName; changed = true; }
+                                if (Math.abs((parseFloat(localProd.price) || 0) - remPrice) > 0.001 && remPrice > 0) { localProd.price = remPrice; changed = true; }
+                                if (Math.abs((parseFloat(localProd.cost) || 0) - remCost) > 0.001) { localProd.cost = remCost; changed = true; }
+                                if (Math.abs((parseFloat(localProd.wholesale) || 0) - remWholesale) > 0.001) { localProd.wholesale = remWholesale; changed = true; }
+                            }
+
                             const isRemoteStrictlyNewer = remUpdatedAt > (localUpdatedAt + 120000);
                             const isExplicitStockAdjustment = Boolean(
                                 isRemoteStrictlyNewer && (
@@ -1643,10 +1744,67 @@
                 // تقدم العلامة فقط بعد سحب كامل واستيراد ناجح حتى لا تضيع أصناف لم تصل
                 if (fetchedProdComplete) {
                     this._writeMeta('bayan_sb_last_prod_sync_time', String(Date.now()));
+                    if (!useDeltaProd) remoteProdIds = new Set(remoteRows.map(r => String(r.id)));
                 }
+                this._saveFpMap('bayan_sb_prod_fps', shopId, prodFps);
             } catch (importErr) {
                 // تجاهل أخطاء الشبكة بهدوء دون تعطيل البرنامج
             }
+
+            // 📤 الرفع بعد السحب دائماً، والمعدّل فقط بالبصمة الدائمة حتى لا تدهس قيم قديمة
+            // تعديلات الموبايل عند إعادة التشغيل أو المزامنة اليدوية. الاستثناء الوحيد:
+            // صنف غير موجود أصلاً في السحابة بعد سحب كامل (إصلاح صف مفقود).
+            const toSendList = pList.filter(p => {
+                if (prodFps.get(String(p.id)) !== getProdFp(p)) return true;
+                return Boolean(forceAll && remoteProdIds && !remoteProdIds.has(`${shopId}_PROD_${p.id}`));
+            });
+
+            let totalSent = 0;
+            if (toSendList.length > 0) {
+                const toSend = toSendList.map(p => {
+                    const localProdId = String(p.id || p.barcode || Math.random().toString(36).substring(2, 9));
+                    return {
+                        id: `${shopId}_PROD_${localProdId}`,
+                        shop_id: shopId,
+                        name: p.name || 'صنف',
+                        barcode: p.barcode || '',
+                        category: p.category || 'عام',
+                        unit: p.unit || 'قطعة',
+                        cost: parseFloat(p.cost) || 0,
+                        price: parseFloat(p.price) || 0,
+                        wholesale: parseFloat(p.wholesale) || 0,
+                        stock: parseFloat(p.stock) || 0,
+                        raw_json: { ...p, localId: p.id, shop_id: shopId },
+                        updated_at: new Date().toISOString()
+                    };
+                });
+
+                const CHUNK_SIZE = 100;
+                for (let i = 0; i < toSend.length; i += CHUNK_SIZE) {
+                    const batch = toSend.slice(i, i + CHUNK_SIZE);
+                    const res = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/products?on_conflict=id`, {
+                        method: 'POST',
+                        headers: this._getHeaders(),
+                        body: JSON.stringify(batch)
+                    });
+
+                    if (res.ok || res.status === 201 || res.status === 200) {
+                        totalSent += batch.length;
+                        // تحديث بصمات الأصناف المرفوعة بنجاح
+                        batch.forEach(b => {
+                            const rawId = b.raw_json ? String(b.raw_json.localId) : '';
+                            const pItem = pList.find(p => String(p.id) === rawId);
+                            if (pItem) prodFps.set(String(pItem.id), getProdFp(pItem));
+                        });
+                    }
+
+                    if (i + CHUNK_SIZE < toSend.length) {
+                        await new Promise(r => setTimeout(r, 60));
+                    }
+                }
+                this._saveFpMap('bayan_sb_prod_fps', shopId, prodFps);
+            }
+
 
             return totalSent;
         },
@@ -1757,7 +1915,8 @@
 
                 const localByInvId = new Map();
                 const localByIdOrRemote = new Map();
-                const localFingerprints = new Set();
+                const importedTxIds = this._loadImportedTxIds();
+                let importedTxIdsChanged = false;
 
                 for (let idx = 0; idx < localTx.length; idx++) {
                     const t = localTx[idx];
@@ -1766,14 +1925,6 @@
                     if (t.id) localByIdOrRemote.set(String(t.id), t);
                     const tInv = cleanInvId(t.invoiceId || t.id);
                     if (tInv && !localByInvId.has(tInv)) localByInvId.set(tInv, t);
-
-                    const tDate = t.dateISO || (t.date ? String(t.date).slice(0, 10) : '');
-                    const tTotal = Math.round((parseFloat(t.invoiceGrandTotal || t.total) || 0) * 100);
-                    if (tDate && tTotal > 0) {
-                        const tPartner = String(t.partner || '').trim().toLowerCase();
-                        const tType = String(t.type || '').trim();
-                        localFingerprints.add(`${tDate}|${tTotal}|${tPartner}|${tType}`);
-                    }
                 }
 
                 // استعلام SQLite واحد فقط لفحص كل معرفات الفواتير السحابية دفعة واحدة بدلاً من N استعلام
@@ -1832,36 +1983,30 @@
                         if (localByInvId.has(invId) || localByIdOrRemote.has(String(item.id))) return;
                     }
 
-                    // 🛡️ فحص عدم التكرار الفوري O(1) بالذاكرة ونتائج استعلام SQLite المجمّع
-                    const rDate = item.date_iso ? String(item.date_iso).slice(0, 10) : (raw.dateISO || (raw.date ? String(raw.date).slice(0, 10) : ''));
-                    const rTotal = Math.round((parseFloat(item.total !== undefined ? item.total : raw.total) || 0) * 100);
-                    const rPartner = String(item.partner || raw.partner || '').trim().toLowerCase();
-                    const rType = String(item.type || raw.type || '').trim();
-                    const fp = (rDate && rTotal > 0) ? `${rDate}|${rTotal}|${rPartner}|${rType}` : '';
-
-                    const alreadyExistsInMemory = Boolean(
-                        localByIdOrRemote.has(String(item.id)) ||
-                        localByInvId.has(invId) ||
-                        (item.invoice_id && localByInvId.has(cleanInvId(item.invoice_id))) ||
-                        (fp && localFingerprints.has(fp))
+                    // 🛡️ منع التكرار بالهوية السحابية الفريدة فقط (معرف الصف)،
+                    // لا ببصمة تاريخ+إجمالي+شريك+نوع التي كانت ترفض فواتير شرعية مختلفة
+                    const localMatchByRemote = localByIdOrRemote.get(String(item.id)) || null;
+                    const localMatchByInv = localByInvId.get(invId) || null;
+                    const legacyLocalMatch = (localMatchByInv && !localMatchByInv.remoteId) ? localMatchByInv : null;
+                    const alreadyExists = Boolean(
+                        localMatchByRemote ||
+                        importedTxIds.has(String(item.id)) ||
+                        legacyLocalMatch ||
+                        (isDeskRemote && existingInDbSet.has(invId))
                     );
-
-                    const alreadyExistsInDB = Boolean(
-                        existingInDbSet.has(invId) ||
-                        existingInDbSet.has(String(item.id)) ||
-                        (item.invoice_id && existingInDbSet.has(String(item.invoice_id)))
-                    );
-
-                    const alreadyExists = alreadyExistsInMemory || alreadyExistsInDB;
+                    if (!importedTxIds.has(String(item.id))) {
+                        importedTxIds.add(String(item.id));
+                        importedTxIdsChanged = true;
+                    }
                     let isNewerRemoteRevision = false;
-                    if (alreadyExists && invId) {
+                    const localMatch = localMatchByRemote || legacyLocalMatch || (isDeskRemote ? localMatchByInv : null);
+                    if (alreadyExists && invId && localMatch) {
                         const remUpdatedAt = item.updated_at ? new Date(item.updated_at).getTime() : (raw.updatedAt ? new Date(raw.updatedAt).getTime() : 0);
-                        const localMatch = localByInvId.get(invId) || localByIdOrRemote.get(String(item.id));
-                        const localUpdatedAt = localMatch ? new Date(localMatch.updatedAt || localMatch.dateISO || 0).getTime() : 0;
+                        const localUpdatedAt = new Date(localMatch.updatedAt || localMatch.dateISO || 0).getTime();
                         if (remUpdatedAt > (localUpdatedAt + 2000)) {
                             isNewerRemoteRevision = true;
                             try {
-                                if (typeof window.revertAndClearOldInvoice === 'function' && localMatch) {
+                                if (typeof window.revertAndClearOldInvoice === 'function') {
                                     window.revertAndClearOldInvoice(invId, localMatch.type || 'بيع 📤');
                                 }
                             } catch (revErr) { console.warn('[SupabaseSync] Revert old revision notice:', revErr); }
@@ -2138,34 +2283,50 @@
 
                                 const voidInvId = String(rawV.invoiceId || vRow.id.replace(`${shopId}_VOID_`, '').replace('VOID_', '')).trim();
                                 const cleanVoidId = cleanInvId(voidInvId);
+                                const voidCloudRowId = rawV.cloudRowId ? String(rawV.cloudRowId).trim() : '';
+                                const matchesVoid = (t) => {
+                                    if (!t) return false;
+                                    if (voidCloudRowId) {
+                                        return String(t.remoteId || '') === voidCloudRowId || String(t.id || '') === voidCloudRowId;
+                                    }
+                                    const tRawInv = String(t.invoiceId || t.id || '').trim();
+                                    return tRawInv === voidInvId || Boolean(cleanVoidId && cleanInvId(tRawInv) === cleanVoidId);
+                                };
                                 const processedVoids = window._bayan_processed_void_txs || (window._bayan_processed_void_txs = new Set());
-                                const alreadyReversed = processedVoids.has(cleanVoidId || voidInvId);
+                                const voidKey = voidCloudRowId || cleanVoidId || voidInvId;
+                                const alreadyReversed = processedVoids.has(voidKey);
                                 let matchedAny = false;
                                 let firstMatchedTx = null;
                                 for (let li = localTx.length - 1; li >= 0; li--) {
                                     const t = localTx[li];
-                                    if (!t) continue;
-                                    const tRawInv = String(t.invoiceId || t.id || '').trim();
-                                    if (tRawInv === voidInvId || (cleanVoidId && cleanInvId(tRawInv) === cleanVoidId)) {
+                                    if (matchesVoid(t)) {
                                         if (!firstMatchedTx) firstMatchedTx = t;
                                         matchedAny = true;
                                     }
                                 }
                                 if (matchedAny && !alreadyReversed) {
-                                    processedVoids.add(cleanVoidId || voidInvId);
+                                    processedVoids.add(voidKey);
                                     if (typeof window.revertAndClearOldInvoice === 'function' && firstMatchedTx) {
-                                        try { window.revertAndClearOldInvoice(cleanVoidId || voidInvId, firstMatchedTx.type || 'بيع 📤'); } catch (_) { }
+                                        // حماية فاتورة جهاز آخر بنفس الرقم المعروض من العكس بالخطأ
+                                        const keepRows = voidCloudRowId
+                                            ? localTx.filter(t => t && !matchesVoid(t) && cleanInvId(t.invoiceId || t.id) === cleanVoidId)
+                                            : [];
+                                        keepRows.forEach(t => { t._keepInvoiceId = t.invoiceId; t.invoiceId = `${t.invoiceId}__keep_${t.remoteId || t.id}`; });
+                                        try { await window.revertAndClearOldInvoice(cleanVoidId || voidInvId, firstMatchedTx.type || 'بيع 📤'); } catch (_) { }
+                                        keepRows.forEach(t => { t.invoiceId = t._keepInvoiceId; delete t._keepInvoiceId; });
                                     }
                                 }
                                 for (let li = localTx.length - 1; li >= 0; li--) {
                                     const t = localTx[li];
-                                    if (!t) continue;
-                                    const tRawInv = String(t.invoiceId || t.id || '').trim();
-                                    if (tRawInv === voidInvId || (cleanVoidId && cleanInvId(tRawInv) === cleanVoidId)) {
+                                    if (matchesVoid(t)) {
                                         localTx.splice(li, 1);
                                         if (window.sqliteManager && window.sqliteManager.db && typeof window.sqliteManager.db.run === 'function') {
                                             try {
-                                                window.sqliteManager.db.run(`DELETE FROM transactions WHERE invoiceId = ? OR id = ? OR invoiceId = ?`, [voidInvId, t.id || voidInvId, cleanVoidId]);
+                                                if (voidCloudRowId) {
+                                                    window.sqliteManager.db.run(`DELETE FROM transactions WHERE id = ?`, [t.id]);
+                                                } else {
+                                                    window.sqliteManager.db.run(`DELETE FROM transactions WHERE invoiceId = ? OR id = ? OR invoiceId = ?`, [voidInvId, t.id || voidInvId, cleanVoidId]);
+                                                }
                                             } catch (e) { }
                                         }
                                         hasVoidChanges = true;
@@ -2186,6 +2347,7 @@
                 if (fetchedComplete) {
                     this._writeMeta('bayan_sb_last_tx_sync_time', String(Date.now()));
                 }
+                if (importedTxIdsChanged) this._rememberImportedTxIds(importedTxIds);
                 return newTransactionRows.length;
             } catch (err) {
                 return 0;
@@ -2193,32 +2355,52 @@
         },
 
         // 🗑️ 4.1 حذف حركة من السحابة وإشعار كافة الأجهزة بإلغائها
-        deleteInvoiceFromCloud: async function (invoiceId, total = 0, warehouse = 'المخزن الرئيسي') {
+        deleteInvoiceFromCloud: async function (invoiceId, total = 0, warehouse = 'المخزن الرئيسي', options = {}) {
             const cfg = this.getConfig();
             const shopId = cfg.shopId || this.getShopId();
-            if (!this._isAllowed() || !cfg.supabaseUrl || !cfg.supabaseKey || !invoiceId) return false;
-            if (!this.isValidShopId(shopId)) return false;
+            if (!invoiceId || !this._isAllowed()) return false;
+            if (!this.isValidShopId(shopId) || !cfg.supabaseUrl || !cfg.supabaseKey) return false;
+
+            const invStr = String(invoiceId).trim();
+            const cloudRowId = options && options.cloudRowId ? String(options.cloudRowId).trim() : '';
+            const queueOnFailure = !options || options.queueOnFailure !== false;
+            const enqueueDelete = async () => {
+                if (!queueOnFailure) return;
+                await this.addToSyncQueue('delete', 'delete', {
+                    tableName: 'transactions',
+                    id: invStr,
+                    total: parseFloat(total || 0),
+                    warehouse: warehouse || 'المخزن الرئيسي',
+                    cloudRowId: cloudRowId || null,
+                    shop_id: shopId
+                }).catch(() => { });
+            };
+
+            if (!navigator.onLine) {
+                await enqueueDelete();
+                return false;
+            }
 
             try {
-                const invStr = String(invoiceId).trim();
-
-                const scopedDeskId = `${shopId}_DESK_${invStr}`;
-                const scopedMobId = `${shopId}_${invStr}`;
-
-                const delRes1 = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?id=in.(${encodeURIComponent(scopedDeskId)},${encodeURIComponent(scopedMobId)})`, {
+                // حذف دقيق بمعرف الصف السحابي إن وُجد، وإلا المعرفات القديمة المعروفة فقط
+                // (لا حذف برقم الفاتورة المعروض وحده حتى لا تُمسح فاتورة جهاز آخر بنفس الرقم)
+                const candidateIds = cloudRowId
+                    ? [cloudRowId]
+                    : [`${shopId}_DESK_${invStr}`, `${shopId}_${invStr}`, `${shopId}_MOB_${invStr}`];
+                const delRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?id=in.(${candidateIds.map(v => encodeURIComponent(v)).join(',')})`, {
                     method: 'DELETE',
                     headers: this._getHeaders()
                 });
-                if (!delRes1.ok) return false;
+                if (!delRes || !delRes.ok) {
+                    await enqueueDelete();
+                    return false;
+                }
 
-                const delRes2 = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(invStr)}&id=like.${encodeURIComponent(shopId)}_*`, {
-                    method: 'DELETE',
-                    headers: this._getHeaders()
-                });
-                if (!delRes2.ok) return false;
-
+                const voidKey = cloudRowId
+                    ? cloudRowId.replace(new RegExp(`^${shopId}_`), '')
+                    : invStr;
                 const voidPayload = [{
-                    id: `${shopId}_VOID_${invStr}`,
+                    id: `${shopId}_VOID_${voidKey}`,
                     shop_id: shopId,
                     date: new Date().toISOString(),
                     category: 'void_tx',
@@ -2227,6 +2409,7 @@
                     warehouse: warehouse || 'المخزن الرئيسي',
                     raw_json: {
                         invoiceId: invStr,
+                        cloudRowId: cloudRowId || null,
                         shop_id: shopId,
                         warehouse: warehouse,
                         source: 'desktop',
@@ -2239,11 +2422,14 @@
                     headers: this._getHeaders(),
                     body: JSON.stringify(voidPayload)
                 });
-                // فشل أي خطوة يعني بقاء العملية في الطابور للمحاولة لاحقاً بدل عودة الفاتورة المحذوفة
-                if (!voidRes.ok) return false;
+                if (!voidRes || !voidRes.ok) {
+                    await enqueueDelete();
+                    return false;
+                }
 
                 return true;
             } catch (err) {
+                await enqueueDelete();
                 return false;
             }
         },
@@ -2358,6 +2544,28 @@
 
             if (!accList || accList.length === 0) return 0;
 
+            // 🗑️ حسابات محذوفة من جهاز آخر (Tombstone) لا تعود من قائمة العملاء القديمة
+            const voidedAccIds = new Set();
+            try {
+                const vaRes = await this._safeFetch(
+                    `${cfg.supabaseUrl}/rest/v1/treasury_audit?id=like.${encodeURIComponent(shopId)}_VOIDACC_*&category=eq.void_acc&order=created_at.desc&limit=200`,
+                    { headers: this._getHeaders() }
+                );
+                if (vaRes && vaRes.ok) {
+                    const vaRows = await vaRes.json();
+                    (Array.isArray(vaRows) ? vaRows : []).forEach(r => {
+                        if (!this._isOwnedByShop(r, shopId, `${shopId}_VOIDACC_`)) return;
+                        const aid = String((r.raw_json && r.raw_json.accountId) || r.id.replace(`${shopId}_VOIDACC_`, '')).trim();
+                        if (aid) voidedAccIds.add(aid);
+                    });
+                    if (voidedAccIds.size > 0) {
+                        for (let ai = accList.length - 1; ai >= 0; ai--) {
+                            if (accList[ai] && voidedAccIds.has(String(accList[ai].id))) accList.splice(ai, 1);
+                        }
+                    }
+                }
+            } catch (_) { }
+
             // 📥 استيراد وتحديث العملاء وبنود الصرف/القبض المخصصة من السحابة
             try {
                 const remoteRes = await this._safeFetch(
@@ -2384,6 +2592,7 @@
 
                         for (const rAcc of remoteAccs) {
                             if (!rAcc || !rAcc.name) continue;
+                            if (voidedAccIds.has(String(rAcc.id))) continue;
                             // 🛡️ حظر قاطع لمنع استيراد أي حساب تجريبي من السحابة نهائياً
                             if (typeof window.isDemoAccount === 'function' && window.isDemoAccount(rAcc.name, rAcc.code)) {
                                 continue;
@@ -2480,7 +2689,7 @@
 
             // تجهيز ورفع العملاء وبنود السندات المخصصة (مع استبعاد أي حسابات تجريبية نهائياً)
             const allMappedAccounts = accList
-                .filter(a => a && a.name && (typeof window.isDemoAccount !== 'function' || !window.isDemoAccount(a.name, a.code)))
+                .filter(a => a && a.name && !voidedAccIds.has(String(a.id)) && (typeof window.isDemoAccount !== 'function' || !window.isDemoAccount(a.name, a.code)))
                 .map(a => {
                     const tp = String(a.type || '').toLowerCase();
                     const isSupp = (tp === 'supplier' || tp.includes('مورد'));
@@ -2641,7 +2850,20 @@
             if (!navigator.onLine) {
                 this.isOnline = false;
                 this.updateUIStatus('offline');
-                return { status: 'offline' };
+                return { status: 'offline', success: false };
+            }
+
+            this._syncRunErrors = [];
+            const authToken = await this._ensureAuthToken().catch(() => null);
+            if (!authToken) {
+                const msg = this._authError || 'حساب المحل السحابي غير مدخل أو بياناته غير صحيحة';
+                this._recordSyncError(msg);
+                this.isOnline = false;
+                this.updateUIStatus('error', null, msg);
+                if (manual && typeof showToast === 'function') {
+                    showToast(`⚠️ فشلت المزامنة السحابية: ${msg}`, 'error');
+                }
+                return { success: false, status: 'auth_failed', error: msg };
             }
 
             this.isSyncing = true;
@@ -2654,11 +2876,23 @@
                 const remoteCount = await this.pullRemoteTransactions().catch(() => 0);
                 const txCount = await this.syncTransactions().catch(() => 0);
                 const pCount = await this.syncProducts(manual).catch(() => 0);
-                const auditCount = await this.syncTreasuryAudit().catch(() => 0);
+                const auditCount = await this.syncTreasuryAudit().catch(() => -1);
+                if (auditCount < 0) this._recordSyncError('فشلت مزامنة حركات الخزينة');
                 const custCount = await this.syncCustomers().catch(() => 0);
                 const whCount = await this.syncWarehouses().catch(() => 0);
                 // مزامنة تفاضلية آمنة لجدولي accounts و warehouses على Supabase (تتجاهل بصمت إن لم يُنشآ بعد)
                 await this.syncDedicatedAccountsAndWarehouses().catch(() => 0);
+
+                if (Array.isArray(this._syncRunErrors) && this._syncRunErrors.length > 0) {
+                    const msg = this._syncRunErrors[0];
+                    this.lastError = msg;
+                    this.isOnline = false;
+                    this.updateUIStatus('error', null, msg);
+                    if (manual && typeof showToast === 'function') {
+                        showToast(`⚠️ فشلت المزامنة السحابية: ${msg}`, 'error');
+                    }
+                    return { success: false, status: 'sync_failed', error: msg, txCount, pCount, auditCount, custCount, remoteCount };
+                }
 
                 this.lastSyncTime = new Date();
                 this.lastError = null;
@@ -2797,57 +3031,47 @@
                     connText.style.color = '#d97706';
                 }
             } else if (state === 'error') {
+                const errMsg = String(msg || this.lastError || 'حدث خطأ أثناء الاتصال بالسيرفر السحابي');
                 if (badge) {
-                    badge.innerHTML = `⚠️ تنبيه في الاتصال`;
-                    badge.style.color = '#f87171';
+                    badge.textContent = `⚠️ فشلت المزامنة: ${errMsg}`;
+                    badge.style.color = '#dc2626';
                     badge.style.borderColor = '#fca5a5';
-                    badge.style.background = '#ffffff';
+                    badge.style.background = '#fef2f2';
                 }
                 if (connText) {
-                    connText.innerHTML = 'حدث خطأ أثناء الاتصال بالسيرفر السحابي ⚠️';
+                    connText.textContent = `فشلت المزامنة: ${errMsg} ⚠️`;
                     connText.style.color = '#dc2626';
+                }
+                if (overviewBadge) {
+                    overviewBadge.textContent = '⚠️ فشلت المزامنة';
+                    overviewBadge.style.color = '#dc2626';
+                    overviewBadge.style.borderColor = '#fca5a5';
+                    overviewBadge.style.background = '#fef2f2';
                 }
             }
         },
 
         // 🗑️ ترحيل الحذف المحلي (من db_adapter.js) إلى السحابة فوراً دون تعطيل SQLite (محظور في الباقة الأوفلاين أو أثناء التعديل)
-        pushCloudDelete: function (tableName, id) {
-            if (!this._isAllowed() || !navigator.onLine || this.isSyncing || window._bayanRevertingInvoice || id == null) return;
+        pushCloudDelete: function (tableName, id, extra = {}) {
+            if (!this._isAllowed() || window._bayanRevertingInvoice || id == null) return false;
             const cfg = this.getConfig();
             const shopId = cfg.shopId || this.getShopId();
-            if (!this.isValidShopId(shopId) || !cfg.supabaseUrl || !cfg.supabaseKey) return;
+            if (!this.isValidShopId(shopId)) return false;
             const cleanId = String(id).trim();
-            if (!cleanId) return;
-            const nowIso = new Date().toISOString();
-            try {
-                if (tableName === 'products') {
-                    this._safeFetch(`${cfg.supabaseUrl}/rest/v1/products?id=eq.${encodeURIComponent(`${shopId}_PROD_${cleanId}`)}`, {
-                        method: 'DELETE',
-                        headers: this._getHeaders()
-                    }).catch(() => { });
-                    this._safeFetch(`${cfg.supabaseUrl}/rest/v1/treasury_audit?on_conflict=id`, {
-                        method: 'POST',
-                        headers: this._getHeaders(),
-                        body: JSON.stringify([{
-                            id: `${shopId}_VOIDPROD_${cleanId}`,
-                            shop_id: shopId,
-                            date: nowIso,
-                            created_at: nowIso,
-                            category: 'void_prod',
-                            amount: 0,
-                            user_name: 'بيان الديسكتوب',
-                            raw_json: { shop_id: shopId, productId: cleanId, deletedAt: nowIso }
-                        }])
-                    }).catch(() => { });
-                } else if (tableName === 'transactions') {
-                    this.deleteInvoiceFromCloud(cleanId).catch(() => { });
-                } else if (tableName === 'accounts') {
-                    this._safeFetch(`${cfg.supabaseUrl}/rest/v1/accounts?id=eq.${encodeURIComponent(`${shopId}_ACC_${cleanId}`)}`, {
-                        method: 'DELETE',
-                        headers: this._getHeaders()
-                    }).catch(() => { });
-                }
-            } catch (_) { }
+            if (!cleanId || !['products', 'transactions', 'accounts', 'warehouses'].includes(tableName)) return false;
+            // طابور حذف دائم أولاً: ينجو من انقطاع النت وإغلاق البرنامج ويُعاد عند عودة الاتصال
+            const queued = this.addToSyncQueue('delete', 'delete', {
+                tableName,
+                id: cleanId,
+                total: parseFloat(extra.total || 0),
+                warehouse: extra.warehouse || 'المخزن الرئيسي',
+                cloudRowId: extra.cloudRowId || null,
+                shop_id: shopId
+            });
+            if (navigator.onLine && !this.isSyncing) {
+                Promise.resolve(queued).then(() => this.processSyncQueue()).catch(() => { });
+            }
+            return true;
         },
 
         // ⚡ دفع فوري خفيف عند الحفظ بـ Debounce 300ms يدعم كافة الجداول والأقسام دون انتظار المؤقت الدوري
@@ -2934,7 +3158,7 @@
                 try {
                     // 1. سحب ثنائي الاتجاه (GET) أولاً لاستلام الحسابات/المخازن المضافة أو المعدلة من الموبايل
                     const pullRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/${tableName}?shop_id=eq.${encodeURIComponent(shopId)}&select=*&limit=1000`, {
-                        method: 'GET',
+                        method: 'GET', __optional: true,
                         headers: this._getHeaders()
                     });
                     if (!pullRes || pullRes.status === 404 || pullRes.status === 400) {
@@ -3047,7 +3271,7 @@
                         };
                     });
                     const postRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/${tableName}?on_conflict=id`, {
-                        method: 'POST',
+                        method: 'POST', __optional: true,
                         headers: Object.assign({}, this._getHeaders(), { 'Prefer': 'resolution=merge-duplicates,return=minimal' }),
                         body: JSON.stringify(payload)
                     });
@@ -3066,7 +3290,7 @@
             try {
                 if (!(this._missingRemoteTables && this._missingRemoteTables.has('shop_settings'))) {
                     const probe = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/shop_settings?id=eq.${encodeURIComponent(shopId)}&select=id&limit=1`, {
-                        method: 'GET',
+                        method: 'GET', __optional: true,
                         headers: this._getHeaders()
                     });
                     if (!probe || probe.status === 404 || probe.status === 400) {
@@ -3080,7 +3304,7 @@
                         if (dedFps.get('shop_settings') !== settingsFp) {
                             const shopNameTop = String(posSettings.storeName || posSettings.shopName || posSettings.name || '').trim();
                             const setRes = await this._safeFetch(`${cfg.supabaseUrl}/rest/v1/shop_settings?on_conflict=id`, {
-                                method: 'POST',
+                                method: 'POST', __optional: true,
                                 headers: Object.assign({}, this._getHeaders(), { 'Prefer': 'resolution=merge-duplicates,return=minimal' }),
                                 body: JSON.stringify([{
                                     id: `${shopId}_SETTINGS`,
@@ -3304,7 +3528,8 @@
                 if (this.syncTimer) clearInterval(this.syncTimer);
                 this.updateUIStatus('locked');
             } else {
-                this.updateUIStatus(this.isOnline ? 'online' : 'offline', this.lastSyncTime);
+                if (this.lastError) this.updateUIStatus('error', null, this.lastError);
+                else this.updateUIStatus(this.isOnline && this.lastSyncTime ? 'online' : 'offline', this.lastSyncTime);
                 this.restartSyncTimer();
             }
         },

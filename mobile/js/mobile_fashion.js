@@ -44,16 +44,22 @@
     // 🔐 جلسة حساب المحل (Supabase Auth) لعزل البيانات بسياسات RLS
     let _mobAuthSession = null;
     let _mobAuthInFlight = null;
+    let _mobAuthError = null;
+    let _mobSyncError = null;
 
     async function ensureShopAuthToken(force) {
         const email = localStorage.getItem('bayan_mob_shop_email') || '';
         const password = localStorage.getItem('bayan_mob_shop_password') || '';
-        if (!email || !password) return null;
+        if (!email || !password) {
+            _mobAuthError = 'حساب المحل السحابي غير مدخل — أدخل بريد وكلمة سر حساب المحل';
+            return null;
+        }
         const nowSec = Math.floor(Date.now() / 1000);
         if (!_mobAuthSession) {
             try { _mobAuthSession = JSON.parse(localStorage.getItem('bayan_mob_auth_session') || 'null'); } catch (_) { }
         }
         if (!force && _mobAuthSession && _mobAuthSession.access_token && Number(_mobAuthSession.expires_at || 0) > nowSec + 60) {
+            _mobAuthError = null;
             return _mobAuthSession.access_token;
         }
         if (_mobAuthInFlight) return _mobAuthInFlight;
@@ -67,6 +73,7 @@
                     const data = await res.json().catch(() => null);
                     if (data && data.access_token) {
                         _mobAuthSession = data;
+                        _mobAuthError = null;
                         localStorage.setItem('bayan_mob_auth_session', JSON.stringify(data));
                         return data.access_token;
                     }
@@ -75,10 +82,16 @@
             const res = await fetch(`${SUPABASE_CONFIG.url}/auth/v1/token?grant_type=password`, {
                 method: 'POST', headers, body: JSON.stringify({ email, password })
             }).catch(() => null);
-            if (!res || !res.ok) return null;
+            if (!res || !res.ok) {
+                _mobAuthError = navigator.onLine
+                    ? 'بيانات حساب المحل السحابي غير صحيحة أو مرفوضة من السيرفر'
+                    : 'لا يوجد اتصال بالإنترنت لتسجيل دخول حساب المحل';
+                return null;
+            }
             const data = await res.json().catch(() => null);
             if (data && data.access_token) {
                 _mobAuthSession = data;
+                _mobAuthError = null;
                 localStorage.setItem('bayan_mob_auth_session', JSON.stringify(data));
                 return data.access_token;
             }
@@ -90,12 +103,20 @@
 
     // 📡 كل طلبات REST تمر من هنا لحقن توكن حساب المحل
     async function sbFetch(url, options = {}) {
+        if (typeof url === 'string' && url.includes('/rest/v1/')) {
+            const token = await ensureShopAuthToken().catch(() => null);
+            if (!token) {
+                const msg = _mobAuthError || 'حساب المحل السحابي غير مدخل أو بياناته غير صحيحة';
+                _mobSyncError = msg;
+                try { updateConnectionStatus(false, msg); } catch (_) { }
+                const err = new Error(msg);
+                err.status = 401;
+                throw err;
+            }
+            options = { ...options, headers: { ...(options.headers || {}), 'Authorization': `Bearer ${token}` } };
+        }
         try {
             if (typeof url === 'string' && url.includes('/rest/v1/')) {
-                const token = await ensureShopAuthToken();
-                if (token) {
-                    options = { ...options, headers: { ...(options.headers || {}), 'Authorization': `Bearer ${token}` } };
-                }
                 // 🏪 ضمان عمود shop_id في كل صف مرسل لاجتياز سياسات العزل
                 if (options.body && typeof options.body === 'string') {
                     try {
@@ -113,7 +134,20 @@
                 }
             }
         } catch (_) { }
-        return fetch(url, options);
+        const res = await fetch(url, options);
+        if (!res.ok && typeof url === 'string' && url.includes('/rest/v1/')) {
+            _mobSyncError = `رفض السيرفر السحابي الطلب (${res.status})`;
+            try { updateConnectionStatus(false, _mobSyncError); } catch (_) { }
+        }
+        return res;
+    }
+
+    // 🆔 هوية سحابية فريدة لكل جهاز (رقم الفاتورة المعروض يبقى كما هو)
+    function getDeviceCloudSuffix() {
+        return String(CONFIG.DEVICE_ID || 'MOB').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'MOB';
+    }
+    function buildMobileCloudRowId(shopId, invoiceId) {
+        return `${shopId}_MOB_${getDeviceCloudSuffix()}_${invoiceId}`;
     }
 
     async function promptShopCredentials() {
@@ -130,7 +164,7 @@
             showToast('✅ تم تسجيل دخول حساب المحل سحابياً بنجاح', 'success', 4000);
             checkServerInfo();
         } else {
-            showToast('⚠️ تعذر تسجيل دخول حساب المحل — تحقق من البريد وكلمة السر', 'error', 5000);
+            showToast('⚠️ ' + (_mobAuthError || 'تعذر تسجيل دخول حساب المحل — تحقق من البريد وكلمة السر'), 'error', 5000);
         }
     }
 
@@ -314,6 +348,10 @@
                 pill.className = 'status-pill unpaired';
                 text.textContent = 'غير مقترن';
                 pill.title = 'الهاتف غير مقترن بكود المحل - اضغط لإدخال الكود ⚡';
+            } else if (message) {
+                pill.className = 'status-pill offline';
+                text.textContent = 'فشلت المزامنة';
+                pill.title = message + ' ⚠️';
             } else {
                 pill.className = 'status-pill offline';
                 text.textContent = 'أوفلاين';
@@ -339,13 +377,14 @@
                 headers: getSupabaseHeaders()
             });
             if (res.ok) {
+                _mobSyncError = null;
                 updateConnectionStatus(true);
                 return true;
             }
         } catch (e) {
             console.warn('[SupabaseMobile] checkServerInfo network error:', e);
         }
-        updateConnectionStatus(false, navigator.onLine ? 'السيرفر السحابي غير متاح' : 'الجهاز غير متصل بالإنترنت');
+        updateConnectionStatus(false, navigator.onLine ? (_mobSyncError || _mobAuthError || 'السيرفر السحابي غير متاح') : 'الجهاز غير متصل بالإنترنت');
         return false;
     }
 
@@ -700,13 +739,17 @@
                     raw_json: { shop_id: cleanShopId, usedPin: cleanPin, pairedAt: new Date().toISOString() }
                 }])
             }).catch(() => { });
-            updateConnectionStatus(true);
-            await pullMasterData();
+            const pulledOk = await pullMasterData();
+            if (pulledOk) {
+                updateConnectionStatus(true);
+            } else {
+                showToast('⚠️ تم حفظ الاقتران لكن فشلت المزامنة: ' + (_mobSyncError || _mobAuthError || 'تحقق من حساب المحل والاتصال'), 'error', 6000);
+            }
             startAutoSyncPoll();
             return true;
         } catch (e) {
             console.warn('[verifyAndPairDevice] Error:', e);
-            showToast('تعذر التحقق: تأكد من اتصال الإنترنت بالسيرفر', 'error');
+            showToast('⚠️ ' + (e && e.message ? e.message : 'تعذر التحقق: تأكد من اتصال الإنترنت بالسيرفر'), 'error', 6000);
             return false;
         }
     }
@@ -1238,7 +1281,7 @@
                 CONFIG.SHOP_ID = '';
                 updateConnectionStatus(false, 'في انتظار الاقتران بكود المحل 🟡');
                 if (showIndicator) openPinModal();
-                return;
+                return false;
             }
 
             State.shopId = currentShopId;
@@ -1276,7 +1319,7 @@
                 return all;
             };
 
-            const prevTxIds = new Set((State.transactions || []).map(t => String(t.invoiceId || t.id || '')));
+            const prevTxIds = new Set((State.transactions || []).map(t => String(t.cloudRowId || t.id || t.invoiceId || '')));
             const isDeltaPull = (!showIndicator && Boolean(State._lastPullIso) && Array.isArray(State.products) && State.products.length > 0);
             const deltaSinceIso = isDeltaPull
                 ? new Date(Math.max(0, new Date(State._lastPullIso).getTime() - 120000)).toISOString()
@@ -1294,11 +1337,14 @@
                 safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/warehouses?${shopEq}&select=*&limit=50`),
                 safeFetchJson(`${SUPABASE_CONFIG.url}/rest/v1/shop_settings?${shopEq}&select=*&limit=5`)
             ]);
-            // لا تتقدم علامة السحب التفاضلي إلا إذا نجح سحب الجداول الأساسية كلها،
-            // وإلا ضاعت التحديثات التي فشل سحبها ولم تُطلب مرة أخرى
-            if (Array.isArray(pRes) && Array.isArray(tRes) && Array.isArray(cRes) && Array.isArray(accRes)) {
-                State._lastPullIso = new Date().toISOString();
+            // فشل أي جدول أساسي = فشل مزامنة صريح، لا حالة متصل ولا نجاح كاذب
+            if (!Array.isArray(pRes) || !Array.isArray(tRes) || !Array.isArray(cRes) || !Array.isArray(accRes)) {
+                const msg = _mobSyncError || _mobAuthError || 'رفض السيرفر السحابي المزامنة أو تعذر الاتصال به';
+                _mobSyncError = msg;
+                updateConnectionStatus(false, msg);
+                return false;
             }
+            State._lastPullIso = new Date().toISOString();
 
             // 🗄️ دمج التفاضلي مع الكاش المحلي حتى لا نعيد تحميل كل البيانات كل مرة (توفير باقة السيرفر)
             const mergeCache = (cacheKey, incoming) => {
@@ -1370,9 +1416,23 @@
             }
 
             // 0.2 مزامنة العملاء والموردين من جدول accounts المخصص (مع توحيد phone || mobile)
+            const voidedAccIds = new Set();
+            if (Array.isArray(cRes)) {
+                cRes.forEach(r => {
+                    if (r && r.category === 'void_acc') {
+                        const rawA = r.raw_json || {};
+                        const aid = String(rawA.accountId || String(r.id || '').replace(`${currentShopId}_VOIDACC_`, '')).trim();
+                        if (aid) voidedAccIds.add(aid);
+                    }
+                });
+            }
             let loadedFromAccountsTable = false;
             if (Array.isArray(accRes) && accRes.length > 0) {
-                const mappedAccs = accRes.map(r => {
+                const mappedAccs = accRes.filter(r => {
+                    const raw = r.raw_json || {};
+                    const aid = String(raw.id != null ? raw.id : String(r.id || '').replace(`${currentShopId}_ACC_`, ''));
+                    return !voidedAccIds.has(aid);
+                }).map(r => {
                     const raw = r.raw_json || {};
                     const unifiedPhone = raw.mobile || raw.phone || '';
                     return Object.assign({ id: r.id, name: r.name || '' }, raw, { mobile: unifiedPhone, phone: unifiedPhone });
@@ -1423,28 +1483,39 @@
             }
 
             // 1. معالجة وتوحيد الفواتير مع الاكتشاف الذكي لمعرف المحل
-            // تجميع كل الفواتير الملغاة لحظرها وتصفيتها فوراً من الذاكرة والعرض
+            // تجميع الفواتير الملغاة بالهوية السحابية الدقيقة؛ الرقم المعروض للحذف القديم فقط
             const voidedInvIds = new Set();
+            const voidedCloudIds = new Set();
             if (Array.isArray(cRes) && cRes.length > 0) {
                 cRes.forEach(r => {
                     if (r && r.category === 'void_tx') {
                         const rawV = r.raw_json || {};
                         const rowShopId = rawV.shop_id || (r.id && r.id.startsWith(currentShopId + '_') ? currentShopId : null);
                         if (rowShopId !== currentShopId) return;
-                        const vId = rawV.invoiceId || (r.id ? String(r.id).replace(`${currentShopId}_VOID_`, '').replace('VOID_DESK_', '').replace('VOID_', '').split('_')[0] : '');
-                        if (vId) voidedInvIds.add(String(vId));
+                        if (rawV.cloudRowId) {
+                            voidedCloudIds.add(String(rawV.cloudRowId));
+                        } else {
+                            const vId = rawV.invoiceId || (r.id ? String(r.id).replace(`${currentShopId}_VOID_`, '').replace('VOID_DESK_', '').replace('VOID_', '') : '');
+                            if (vId) voidedInvIds.add(String(vId));
+                        }
                     }
                 });
             }
+            const isVoidedTx = (t) => Boolean(t && (
+                voidedCloudIds.has(String(t.cloudRowId || '')) ||
+                voidedCloudIds.has(String(t.id || '')) ||
+                voidedInvIds.has(String(t.invoiceId || t.id || ''))
+            ));
 
-            if (voidedInvIds.size > 0 && Array.isArray(State.transactions)) {
-                State.transactions = State.transactions.filter(t => !voidedInvIds.has(String(t.invoiceId || t.id || '')));
+            if ((voidedInvIds.size > 0 || voidedCloudIds.size > 0) && Array.isArray(State.transactions)) {
+                State.transactions = State.transactions.filter(t => !isVoidedTx(t));
             }
 
             if (Array.isArray(tRes)) {
                 const stripPrefix = (v) => String(v || '').replace(new RegExp(`^${currentShopId}_(DESK_|MOB_)?`, 'i'), '').replace(/^#/, '').trim();
                 const cleanVoidSet = new Set(Array.from(voidedInvIds).map(stripPrefix));
                 let myTxs = tRes.filter(row => {
+                    if (voidedCloudIds.has(String(row.id || ''))) return false;
                     const rowInvId = String(row.invoice_id || row.id || '');
                     if (voidedInvIds.has(rowInvId) || cleanVoidSet.has(stripPrefix(rowInvId))) return false;
                     const raw = row.raw_json || {};
@@ -1453,24 +1524,24 @@
                 });
 
                 const mappedIncomingTxs = myTxs.map(row => mapSupabaseTxRow(row, currentShopId));
+                const txKey = (t) => String(t.cloudRowId || t.id || stripPrefix(t.invoiceId) || '');
                 const txMap = new Map();
                 if (isDeltaPull && Array.isArray(State.transactions) && State.transactions.length > 0) {
                     State.transactions.forEach(t => {
-                        const k = stripPrefix(t.invoiceId || t.id);
-                        if (k && !cleanVoidSet.has(k)) txMap.set(k, t);
+                        const k = txKey(t);
+                        if (k && !isVoidedTx(t)) txMap.set(k, t);
                     });
                 }
                 mappedIncomingTxs.forEach(t => {
-                    const k = stripPrefix(t.invoiceId || t.id);
-                    if (k && !cleanVoidSet.has(k)) txMap.set(k, t);
+                    const k = txKey(t);
+                    if (k && !isVoidedTx(t)) txMap.set(k, t);
                 });
                 State.transactions = Array.from(txMap.values());
                 try { localStorage.setItem(CONFIG.STORAGE_PREFIX + 'transactions', JSON.stringify(State.transactions)); } catch (e) { }
                 MobileIDB.replaceAll('transactions', State.transactions, currentShopId).catch(() => { });
 
-                // 🔔 إشعار ذكي غير مزعج فقط عند وصول حركة جديدة فعلياً لم تكن مسجلة محلياً
                 if (!showIndicator && prevTxIds.size > 0) {
-                    const trulyNew = State.transactions.filter(t => !prevTxIds.has(String(t.invoiceId || t.id || '')));
+                    const trulyNew = State.transactions.filter(t => !prevTxIds.has(String(t.cloudRowId || t.id || t.invoiceId || '')));
                     if (trulyNew.length > 0 && trulyNew.length <= 20) {
                         showToast(`⚡ وصلت (${trulyNew.length}) حركة جديدة من بيان الكبير`, 'info');
                     }
@@ -1627,7 +1698,8 @@
                 const shopRow = cRes.find(r => r.id === `CONFIG_CUSTOMERS_LIST_${currentShopId}`);
                 if (shopRow && shopRow.raw_json) {
                     const rawObj = shopRow.raw_json;
-                    const accs = Array.isArray(rawObj.accounts) ? rawObj.accounts : (Array.isArray(rawObj.customers) ? rawObj.customers : []);
+                    const accs = (Array.isArray(rawObj.accounts) ? rawObj.accounts : (Array.isArray(rawObj.customers) ? rawObj.customers : []))
+                        .filter(a => a && !voidedAccIds.has(String(a.id)));
                     if (!loadedFromAccountsTable || accs.length > State.accounts.length) {
                         State.accounts = accs;
                         State.customers = accs;
@@ -1639,12 +1711,15 @@
                 }
             }
 
+            _mobSyncError = null;
             updateConnectionStatus(true);
             renderCurrentView();
             updateCategoriesList();
+            return true;
         } catch (e) {
             console.warn('[SupabaseMobile] Pull data error:', e);
-            updateConnectionStatus(false, navigator.onLine ? 'تعذر مزامنة السحابة (جاري المحاولة)' : 'أوفلاين (يعمل محلياً)');
+            _mobSyncError = (e && e.message) || _mobSyncError || 'تعذر مزامنة السحابة';
+            updateConnectionStatus(false, navigator.onLine ? _mobSyncError : 'أوفلاين (يعمل محلياً)');
             // القراءة الأساسية السريعة من IndexedDB (MobileIDB) بسعة مفتوحة
             const activeShopId = State.shopId || CONFIG.SHOP_ID || '';
             try {
@@ -1658,6 +1733,7 @@
                 if (idbA.length > 0) { State.accounts = idbA; State.customers = idbA; }
             } catch (_) { }
             renderCurrentView();
+            return false;
         }
     }
 
@@ -1981,10 +2057,10 @@
 
                     const mapped = shopRows.map(row => mapSupabaseTxRow(row, currentShopId));
 
-                    const existingIds = new Set(State.transactions.map(t => String(t.invoiceId || t.id)));
+                    const existingIds = new Set(State.transactions.map(t => String(t.cloudRowId || t.id || t.invoiceId)));
                     let newCount = 0;
                     mapped.forEach(m => {
-                        const key = String(m.invoiceId || m.id);
+                        const key = String(m.cloudRowId || m.id || m.invoiceId);
                         if (!existingIds.has(key)) {
                             State.transactions.push(m);
                             existingIds.add(key);
@@ -3198,6 +3274,9 @@
                 paid: paidAmount,
                 remaining: remaining,
                 terminalLetter: State.terminalLetter,
+                deviceId: CONFIG.DEVICE_ID,
+                cloudRowId: (origTx && (origTx.cloudRowId || (String(origTx.id || '').startsWith(currentShopId + '_') ? origTx.id : null)))
+                    || (isEditing ? `${currentShopId}_${invoiceId}` : buildMobileCloudRowId(currentShopId, invoiceId)),
                 devicePrefix: `MOB-${State.terminalLetter}`,
                 shop_id: currentShopId,
                 warehouse: activeWh,
@@ -3330,9 +3409,11 @@
             // 4. تجهيز حزم المزامنة السحابية وطابور الأوفلاين (الحفاظ على نفس Cloud Row ID عند تعديل فاتورة ديسكتوب لمنع الازدواج)
             const nowIso = new Date().toISOString();
             const originalCloudRowId = (isEditing && State._lastEditingCloudId) ? State._lastEditingCloudId : null;
-            const targetCloudRowId = (originalCloudRowId && String(originalCloudRowId).startsWith(currentShopId + '_'))
-                ? String(originalCloudRowId)
-                : `${currentShopId}_${invoiceId}`;
+            const targetCloudRowId = (newTx.cloudRowId && String(newTx.cloudRowId).startsWith(currentShopId + '_'))
+                ? String(newTx.cloudRowId)
+                : ((originalCloudRowId && String(originalCloudRowId).startsWith(currentShopId + '_'))
+                    ? String(originalCloudRowId)
+                    : buildMobileCloudRowId(currentShopId, invoiceId));
             State._lastEditingCloudId = null;
             const txPayload = [{
                 id: targetCloudRowId,
@@ -3357,7 +3438,7 @@
             }
 
             const queueItem = {
-                id: invoiceId,
+                id: targetCloudRowId,
                 txPayload,
                 prodBatch,
                 custPayload,
@@ -3423,10 +3504,10 @@
         try {
             let queue = JSON.parse(localStorage.getItem('bayan_mob_offline_queue') || '[]');
             if (!Array.isArray(queue)) queue = [];
-            if (!queue.some(q => q.id === item.id)) {
-                queue.push(item);
-                localStorage.setItem('bayan_mob_offline_queue', JSON.stringify(queue));
-            }
+            const existingIdx = queue.findIndex(q => q.id === item.id);
+            if (existingIdx >= 0) queue[existingIdx] = item;
+            else queue.push(item);
+            localStorage.setItem('bayan_mob_offline_queue', JSON.stringify(queue));
         } catch (e) {
             console.warn('[OfflineQueue] Enqueue error:', e);
         }
@@ -3434,14 +3515,19 @@
 
     let isProcessingOfflineQueue = false;
     async function processOfflineQueue() {
-        if (isProcessingOfflineQueue || !navigator.onLine) return;
+        if (isProcessingOfflineQueue) return { successCount: 0, remaining: -1 };
+        if (!navigator.onLine) {
+            let pending = 0;
+            try { pending = (JSON.parse(localStorage.getItem('bayan_mob_offline_queue') || '[]') || []).length; } catch (_) { }
+            return { successCount: 0, remaining: pending };
+        }
         let queue = [];
         try {
             queue = JSON.parse(localStorage.getItem('bayan_mob_offline_queue') || '[]');
         } catch (e) {
             queue = [];
         }
-        if (!Array.isArray(queue) || queue.length === 0) return;
+        if (!Array.isArray(queue) || queue.length === 0) return { successCount: 0, remaining: 0 };
 
         isProcessingOfflineQueue = true;
         const remainingQueue = [];
@@ -3467,19 +3553,23 @@
                 if (item.custPayload && Array.isArray(item.custPayload) && item.custPayload.length > 0) {
                     await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, item.custPayload);
                 }
+                if (item.deleteRequests && Array.isArray(item.deleteRequests)) {
+                    for (const req of item.deleteRequests) {
+                        const delRes = await sbFetch(req.url, {
+                            method: req.method || 'DELETE',
+                            headers: getSupabaseHeaders(),
+                            body: req.body || undefined
+                        });
+                        if (!delRes.ok) throw new Error('HTTP ' + delRes.status);
+                    }
+                }
                 if (item.voidDeleteIds && Array.isArray(item.voidDeleteIds) && item.voidDeleteIds.length > 0) {
+                    // حذف دقيق بمعرفات الصفوف فقط، لا برقم الفاتورة المعروض
                     const delRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?id=in.(${item.voidDeleteIds.map(v => encodeURIComponent(v)).join(',')})`, {
                         method: 'DELETE',
                         headers: getSupabaseHeaders()
                     });
                     if (!delRes.ok) throw new Error('HTTP ' + delRes.status);
-                    if (item.voidInvoiceId && item.voidShopId) {
-                        const delRes2 = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(item.voidInvoiceId)}&id=like.${encodeURIComponent(item.voidShopId)}_*`, {
-                            method: 'DELETE',
-                            headers: getSupabaseHeaders()
-                        });
-                        if (!delRes2.ok) throw new Error('HTTP ' + delRes2.status);
-                    }
                 }
                 if (item.voidPayload && Array.isArray(item.voidPayload) && item.voidPayload.length > 0) {
                     await postChecked(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, item.voidPayload);
@@ -3497,9 +3587,13 @@
 
         isProcessingOfflineQueue = false;
 
-        if (successCount > 0) {
-            showToast(`☁️ تم ترحيل (${successCount}) فاتورة سابقة من طابور الأوفلاين للسحابة بنجاح!`, 'success');
+        if (successCount > 0 && remainingQueue.length === 0) {
+            showToast(`☁️ تم ترحيل (${successCount}) عملية سابقة من طابور الأوفلاين للسحابة بنجاح!`, 'success');
         }
+        if (remainingQueue.length > 0) {
+            updateConnectionStatus(false, _mobSyncError || _mobAuthError || 'بعض العمليات ما زالت في طابور المزامنة');
+        }
+        return { successCount, remaining: remainingQueue.length };
     }
 
     // استماع عودة الإنترنت لترحيل الطابور تلقائياً
@@ -3898,15 +3992,19 @@
         if (!ok) return;
 
         showToast(`جاري حذف (${ids.length}) حركة... ⏳`, 'warning');
+        State._deleteQueuedCount = 0;
         for (const id of ids) {
             await deleteInvoice(id, false);
         }
+        const queuedDeletes = State._deleteQueuedCount || 0;
         State.selectedTxIds.clear();
         State.txSelectMode = false;
         renderDashboard();
         renderProducts();
         renderCartView();
-        showToast(`✅ تم حذف (${ids.length}) حركة/فاتورة بنجاح!`, 'success');
+        showToast(queuedDeletes > 0
+            ? `💾 حُذفت (${ids.length}) حركة محلياً، و(${queuedDeletes}) منها ستُستكمل إزالتها من السحابة عند توفر الاتصال`
+            : `✅ تم حذف (${ids.length}) حركة/فاتورة بنجاح!`, queuedDeletes > 0 ? 'info' : 'success');
     }
 
     // 🗑️ حذف / إلغاء فاتورة مع استرجاع كميات المخزن
@@ -4033,38 +4131,37 @@
                 if (!prodRes || !prodRes.ok) cloudDeleteFailed = true;
             }
 
-            // 4. حذف الفاتورة من السحابة بالمعرفات المعزولة بالمتجر (يشمل tx.id الأصلي و DESK_ و MOB_)
+            // 4. حذف دقيق بمعرف الصف السحابي الفريد لهذا الجهاز، لا برقم الفاتورة المعروض
             const invId = tx.invoiceId || tx.id;
             const currentShopId = State.shopId || CONFIG.SHOP_ID || '';
-            const candidateIds = Array.from(new Set([
-                String(tx.id || ''),
-                `${currentShopId}_${invId}`,
-                `${currentShopId}_DESK_${invId}`,
-                `${currentShopId}_MOB_${invId}`
-            ].filter(Boolean)));
+            const cloudRowId = tx.cloudRowId
+                || (String(tx.id || '').startsWith(currentShopId + '_') ? String(tx.id) : null);
+            const candidateIds = cloudRowId
+                ? [String(cloudRowId)]
+                : Array.from(new Set([
+                    `${currentShopId}_${invId}`,
+                    `${currentShopId}_DESK_${invId}`,
+                    buildMobileCloudRowId(currentShopId, invId)
+                ].filter(Boolean)));
             const candidateIdsParam = candidateIds.map(v => encodeURIComponent(v)).join(',');
             const delRes1 = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?id=in.(${candidateIdsParam})`, {
                 method: 'DELETE',
                 headers: getSupabaseHeaders()
             }).catch(() => null);
             if (!delRes1 || !delRes1.ok) cloudDeleteFailed = true;
-            const delRes2 = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?invoice_id=eq.${encodeURIComponent(invId)}&id=like.${encodeURIComponent(currentShopId)}_*`, {
-                method: 'DELETE',
-                headers: getSupabaseHeaders()
-            }).catch(() => null);
-            if (!delRes2 || !delRes2.ok) cloudDeleteFailed = true;
 
-            // 5. تسجيل حركة الإلغاء في treasury_audit ليعلم الكمبيوتر فورياً
+            // 5. Tombstone بهوية الصف حتى لا يحذف جهاز آخر فاتورة بنفس الرقم المعروض
             const voidNowIso = new Date().toISOString();
+            const voidKey = cloudRowId ? String(cloudRowId).replace(`${currentShopId}_`, '') : String(invId);
             const voidPayload = [{
-                id: `${currentShopId}_VOID_${invId}`,
+                id: `${currentShopId}_VOID_${voidKey}`,
                 date: voidNowIso,
                 created_at: voidNowIso,
                 category: 'void_tx',
                 amount: parseFloat(tx.total || 0),
                 user_name: `تابلت (${State.terminalLetter})`,
                 warehouse: targetWh,
-                raw_json: { shop_id: currentShopId, invoiceId: invId, warehouse: targetWh, voidedAt: voidNowIso }
+                raw_json: { shop_id: currentShopId, invoiceId: invId, cloudRowId: cloudRowId || null, warehouse: targetWh, voidedAt: voidNowIso }
             }];
             const voidRes = await sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
                 method: 'POST',
@@ -4073,14 +4170,12 @@
             }).catch(() => null);
             if (!voidRes || !voidRes.ok) cloudDeleteFailed = true;
 
-            // فشل الحذف السحابي لا يمر بصمت: يدخل طابور الأوفلاين للمحاولة لاحقاً حتى لا تعود الفاتورة
             if (cloudDeleteFailed && isValidPairedShop(currentShopId)) {
+                State._deleteQueuedCount = (State._deleteQueuedCount || 0) + 1;
                 enqueueOfflineItem({
-                    id: 'VOID_' + invId,
+                    id: 'VOID_' + voidKey,
                     prodBatch: deleteProdBatch,
                     voidDeleteIds: candidateIds,
-                    voidInvoiceId: String(invId),
-                    voidShopId: currentShopId,
                     voidPayload,
                     createdAt: new Date().toISOString()
                 });
@@ -4425,6 +4520,43 @@
         onVariantRowQtyChange();
     }
 
+    // 🗑️ حذف صنف سحابياً مع طابور دائم عند انقطاع النت أو رفض السيرفر
+    async function executeOrQueueProductDelete(cleanId, prod, currentShopId) {
+        if (!isValidPairedShop(currentShopId)) return false;
+        const delNowIso = new Date().toISOString();
+        const deleteRequests = [
+            {
+                method: 'DELETE',
+                url: `${SUPABASE_CONFIG.url}/rest/v1/products?id=eq.${encodeURIComponent(`${currentShopId}_PROD_${cleanId}`)}`
+            },
+            {
+                method: 'POST',
+                url: `${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`,
+                body: JSON.stringify([{
+                    id: `${currentShopId}_VOIDPROD_${cleanId}`,
+                    date: delNowIso,
+                    created_at: delNowIso,
+                    category: 'void_prod',
+                    amount: 0,
+                    user_name: `تابلت (${State.terminalLetter})`,
+                    warehouse: State.activeWarehouse || 'المخزن الرئيسي',
+                    raw_json: { shop_id: currentShopId, productId: cleanId, name: (prod && prod.name) || '', barcode: (prod && prod.barcode) || '', deletedAt: delNowIso }
+                }])
+            }
+        ];
+        if (navigator.onLine) {
+            try {
+                for (const req of deleteRequests) {
+                    const res = await sbFetch(req.url, { method: req.method, headers: getSupabaseHeaders(), body: req.body || undefined });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                }
+                return true;
+            } catch (_) { /* يدخل الطابور أدناه */ }
+        }
+        enqueueOfflineItem({ id: 'VOIDPROD_' + cleanId, deleteRequests, createdAt: delNowIso });
+        return false;
+    }
+
     async function deleteProduct(productId) {
         const cleanId = String(productId || '').trim();
         const prod = (State.products || []).find(p => String(p.id) === cleanId);
@@ -4440,32 +4572,12 @@
         safelyPersistProducts(State.products);
         MobileIDB.replaceAll('products', State.products, currentShopId).catch(() => { });
 
-        if (navigator.onLine && isValidPairedShop(currentShopId)) {
-            const delNowIso = new Date().toISOString();
-            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?id=eq.${encodeURIComponent(`${currentShopId}_PROD_${cleanId}`)}`, {
-                method: 'DELETE',
-                headers: getSupabaseHeaders()
-            }).catch(() => { });
-            // تسجيل Tombstone (void_prod) حتى يحذفه الديسكتوب محلياً ولا يعيد رفعه
-            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
-                method: 'POST',
-                headers: getSupabaseHeaders(),
-                body: JSON.stringify([{
-                    id: `${currentShopId}_VOIDPROD_${cleanId}`,
-                    date: delNowIso,
-                    created_at: delNowIso,
-                    category: 'void_prod',
-                    amount: 0,
-                    user_name: `تابلت (${State.terminalLetter})`,
-                    warehouse: State.activeWarehouse || 'المخزن الرئيسي',
-                    raw_json: { shop_id: currentShopId, productId: cleanId, name: prod.name || '', barcode: prod.barcode || '', deletedAt: delNowIso }
-                }])
-            }).catch(() => { });
-        }
-
+        const cloudDeleted = await executeOrQueueProductDelete(cleanId, prod, currentShopId);
         updateCategoriesList();
         renderProducts();
-        showToast(`✅ تم حذف الصنف (${prod.name}) بنجاح!`, 'success');
+        showToast(cloudDeleted
+            ? `✅ تم حذف الصنف (${prod.name}) بنجاح!`
+            : `💾 حُذف الصنف (${prod.name}) محلياً وسيُستكمل حذفه من السحابة عند توفر الاتصال`, cloudDeleted ? 'success' : 'info');
         return true;
     }
 
@@ -4510,33 +4622,14 @@
         safelyPersistProducts(State.products);
         MobileIDB.replaceAll('products', State.products, currentShopId).catch(() => { });
 
-        if (navigator.onLine && isValidPairedShop(currentShopId)) {
-            const delNowIso = new Date().toISOString();
-            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/products?id=eq.${encodeURIComponent(currentShopId + '_PROD_' + targetId)}`, {
-                method: 'DELETE',
-                headers: getSupabaseHeaders()
-            }).catch(() => { });
-            sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, {
-                method: 'POST',
-                headers: getSupabaseHeaders(),
-                body: JSON.stringify([{
-                    id: `${currentShopId}_VOIDPROD_${targetId}`,
-                    date: delNowIso,
-                    created_at: delNowIso,
-                    category: 'void_prod',
-                    amount: 0,
-                    user_name: `تابلت (${State.terminalLetter})`,
-                    warehouse: State.activeWarehouse || 'المخزن الرئيسي',
-                    raw_json: { shop_id: currentShopId, productId: targetId, name: prodName, barcode: prod ? (prod.barcode || '') : '', deletedAt: delNowIso }
-                }])
-            }).catch(() => { });
-        }
-
+        const cloudDeleted = await executeOrQueueProductDelete(targetId, prod, currentShopId);
         closeAddProductModal();
         updateCategoriesList();
         renderProducts();
         renderDashboard();
-        showToast(`تم حذف الصنف (${prodName}) بنجاح 🗑️✅`, 'success');
+        showToast(cloudDeleted
+            ? `تم حذف الصنف (${prodName}) بنجاح 🗑️✅`
+            : `💾 حُذف الصنف (${prodName}) محلياً وسيُستكمل حذفه من السحابة عند توفر الاتصال`, cloudDeleted ? 'success' : 'info');
     }
 
     async function restoreEditingProductOriginal() {
@@ -5505,11 +5598,15 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
 
     async function forceFullSync() {
         showToast('جاري تحديث كافة الأصناف والحسابات والمعاملات... ⏳', 'warning');
-        await processOfflineQueue();
-        await pullMasterData();
+        const queueResult = await processOfflineQueue();
+        const pulledOk = await pullMasterData();
         renderSettingsView();
         renderDashboard();
-        showToast('تمت المزامنة الشاملة وتحديث الذاكرة بنجاح! 🚀', 'success');
+        if (pulledOk && queueResult && queueResult.remaining === 0) {
+            showToast('تمت المزامنة الشاملة وتحديث الذاكرة بنجاح! 🚀', 'success');
+        } else {
+            showToast('⚠️ فشلت المزامنة: ' + (_mobSyncError || _mobAuthError || 'بعض العمليات ما زالت معلقة في الطابور'), 'error', 6000);
+        }
     }
 
     function connectBluetoothPrinter() {
@@ -5906,7 +6003,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify([{
-                    id: `${currentShopId}_${adjTx.invoiceId}`,
+                    id: buildMobileCloudRowId(currentShopId, adjTx.invoiceId),
                     invoice_id: adjTx.invoiceId,
                     date_iso: nowIso,
                     updated_at: nowIso,
@@ -7334,7 +7431,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         MobileIDB.putMany('transactions', [expTx], currentShopId).catch(() => { });
 
         const txPayload = [{
-            id: `${currentShopId}_${expId}`,
+            id: buildMobileCloudRowId(currentShopId, expId),
             invoice_id: expId,
             date_iso: nowIso,
             updated_at: nowIso,
@@ -7351,13 +7448,13 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         }];
 
         if (!navigator.onLine) {
-            enqueueOfflineItem({ id: expId, txPayload, createdAt: nowIso });
+            enqueueOfflineItem({ id: txPayload[0].id, txPayload, createdAt: nowIso });
         } else {
             sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, {
                 method: 'POST',
                 headers: getSupabaseHeaders(),
                 body: JSON.stringify(txPayload)
-            }).catch(() => enqueueOfflineItem({ id: expId, txPayload, createdAt: nowIso }));
+            }).catch(() => enqueueOfflineItem({ id: txPayload[0].id, txPayload, createdAt: nowIso }));
         }
 
         closeQuickExpenseModal();
@@ -7428,7 +7525,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             MobileIDB.putMany('accounts', [acc], currentShopId).catch(() => { });
 
             const txPayload = [{
-                id: `${currentShopId}_${rcptId}`,
+                id: buildMobileCloudRowId(currentShopId, rcptId),
                 invoice_id: rcptId,
                 date_iso: nowIso,
                 updated_at: nowIso,
@@ -7455,7 +7552,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             }];
 
             if (!navigator.onLine) {
-                enqueueOfflineItem({ id: rcptId, txPayload, custPayload, createdAt: nowIso });
+                enqueueOfflineItem({ id: txPayload[0].id, txPayload, custPayload, createdAt: nowIso });
             } else {
                 sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
                 sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) }).catch(() => { });
@@ -7546,7 +7643,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             MobileIDB.putMany('accounts', [acc], currentShopId).catch(() => { });
 
             const txPayload = [{
-                id: `${currentShopId}_${payId}`,
+                id: buildMobileCloudRowId(currentShopId, payId),
                 invoice_id: payId,
                 date_iso: nowIso,
                 updated_at: nowIso,
@@ -7573,7 +7670,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             }];
 
             if (!navigator.onLine) {
-                enqueueOfflineItem({ id: payId, txPayload, custPayload, createdAt: nowIso });
+                enqueueOfflineItem({ id: txPayload[0].id, txPayload, custPayload, createdAt: nowIso });
             } else {
                 sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/transactions?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(txPayload) }).catch(() => { });
                 sbFetch(`${SUPABASE_CONFIG.url}/rest/v1/treasury_audit?on_conflict=id`, { method: 'POST', headers: getSupabaseHeaders(), body: JSON.stringify(custPayload) }).catch(() => { });
@@ -7675,7 +7772,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         try { localStorage.setItem(CONFIG.STORAGE_PREFIX + 'transactions', JSON.stringify(State.transactions)); } catch (_) { }
 
         const txPayload = [{
-            id: `${currentShopId}_${retId}`,
+            id: buildMobileCloudRowId(currentShopId, retId),
             invoice_id: retId,
             date_iso: nowIso,
             updated_at: nowIso,
@@ -7693,7 +7790,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         const prodBatch = updatedProductsList.map(p => buildSupabaseProductRow(p, currentShopId));
 
         if (!navigator.onLine) {
-            enqueueOfflineItem({ id: retId, txPayload, prodBatch, createdAt: nowIso });
+            enqueueOfflineItem({ id: txPayload[0].id, txPayload, prodBatch, createdAt: nowIso });
         } else {
             (async () => {
                 try {
@@ -7704,7 +7801,7 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
                         if (!retProdRes.ok) throw new Error('HTTP ' + retProdRes.status);
                     }
                 } catch (_) {
-                    enqueueOfflineItem({ id: retId, txPayload, prodBatch, createdAt: nowIso });
+                    enqueueOfflineItem({ id: txPayload[0].id, txPayload, prodBatch, createdAt: nowIso });
                 }
             })();
         }
@@ -8003,6 +8100,8 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
         toggleCustomDateRange,
         applyCustomDateRange,
         generateInvoiceId,
+        buildMobileCloudRowId,
+        enqueueOfflineItem,
         syncStoreProfile,
         applyStoreProfileToUI,
         handleStatusClick: () => {
@@ -8017,10 +8116,14 @@ ${footer || 'شكراً لتعاملكم الراقي معنا! ✨'}`;
             showToast('جاري إعادة فحص الاتصال بالسحابة...', 'warning');
             const ok = await checkServerInfo();
             if (ok) {
-                await pullMasterData();
-                await processOfflineQueue();
+                const pulledOk = await pullMasterData();
+                const queueResult = await processOfflineQueue();
                 startAutoSyncPoll();
-                showToast('تم الاتصال بالسحابة بنجاح ✅', 'success');
+                if (pulledOk && queueResult && queueResult.remaining === 0) {
+                    showToast('تم الاتصال بالسحابة بنجاح ✅', 'success');
+                } else {
+                    showToast('⚠️ فشلت المزامنة: ' + (_mobSyncError || _mobAuthError || 'بعض العمليات ما زالت معلقة'), 'error', 6000);
+                }
             } else {
                 showToast('تعذر الاتصال بالسحابة ❌', 'error');
             }
