@@ -1867,17 +1867,38 @@ window.editTransaction = async function (invId, type, optTxId = '') {
     }
     const targetType = t.type || typeClean;
 
+    // ⚠️ فاتورة بيع ليها مرتجع غير ملغي: تنبيه قبل فتح التعديل حتى لا يتلخبط المخزون
+    // (نفس فحص حارس حذف فاتورة ليها مرتجع، مع فحص SQLite للمرتجعات خارج نافذة الذاكرة)
+    let linkedReturnForEdit = null;
+    const isSalesInvoiceForEdit = (String(targetType).includes('بيع') || String(targetType).includes('مبيعات')) && !String(targetType).includes('مرتجع');
+    const editInvoiceIdForReturnCheck = (t.invoiceId != null && t.invoiceId !== '') ? t.invoiceId : invId;
+    if (isSalesInvoiceForEdit && editInvoiceIdForReturnCheck != null && editInvoiceIdForReturnCheck !== '') {
+        linkedReturnForEdit = transactions.find(x => x && String(x.originalInvoiceId) === String(editInvoiceIdForReturnCheck) && x.type && String(x.type).includes('مرتجع') && String(x.status || '').toLowerCase() !== 'void') || null;
+        if (!linkedReturnForEdit && window.BayanSQLite && typeof window.BayanSQLite.getInvoiceReturns === 'function') {
+            try {
+                const dbReturns = window.BayanSQLite.getInvoiceReturns(editInvoiceIdForReturnCheck, 'مرتجع بيع') || [];
+                linkedReturnForEdit = dbReturns.find(x => x && String(x.status || '').toLowerCase() !== 'void') || null;
+            } catch (returnCheckErr) {
+                console.warn('[editTransaction] linked return check warning:', returnCheckErr);
+            }
+        }
+    }
+
     showCustomAlert({
 
         type: 'question',
 
-        titleText: '⚠️ تعديل عملية',
+        titleText: linkedReturnForEdit ? '⚠️ الفاتورة ليها مرتجع' : '⚠️ تعديل عملية',
 
-        msg: `هل أنت متأكد من فتح العملية رقم #${invId} للتعديل؟\nسيتم تحميل كافة البيانات في القسم المختص.`,
+        msg: linkedReturnForEdit
+            ? 'الفاتورة دي ليها مرتجع، التعديل ممكن يلخبط المخزون. عايز تكمل؟'
+            : `هل أنت متأكد من فتح العملية رقم #${invId} للتعديل؟\nسيتم تحميل كافة البيانات في القسم المختص.`,
 
         showCancel: true,
 
-        confirmText: 'نعم، ابدأ التعديل',
+        confirmText: linkedReturnForEdit ? 'أيوه كمّل' : 'نعم، ابدأ التعديل',
+
+        cancelText: linkedReturnForEdit ? 'إلغاء' : 'تراجع',
 
         onConfirm: async () => {
 
