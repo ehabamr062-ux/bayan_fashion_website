@@ -3,9 +3,9 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.69';
-const STATIC_CACHE = 'bayan-static-v5.2.69';
-const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.69';
+const CACHE_NAME = 'bayan-pos-v5.2.74';
+const STATIC_CACHE = 'bayan-static-v5.2.74';
+const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.74';
 
 // ملفات الكود الأساسية فقط للكاش المسبق في الخلفية.
 // الصور والخلفيات والشعار لا تُنزَّل إجبارياً عند التثبيت؛ تُخزَّن عند أول استخدام فعلي (runtime cache في fetch)
@@ -70,6 +70,7 @@ const STATIC_FILES = [
     './js/cloud_drive_backup.js',
     './js/supabase_sync.js',
     './js/online_orders.js',
+    './js/employee_card.js',
     './js/login_update_card.js',
     './lib/html2canvas.min.js',
     './lib/sql-wasm-binary.js',

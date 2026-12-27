@@ -471,7 +471,6 @@
                 };
                 this._writeMeta('bayan_shop_pin', pin);
                 this._writeMeta('bayan_shop_pin_meta', JSON.stringify(meta));
-                console.log("🔐 [SupabaseSync] تم توليد رمز PIN جديد (صالح لـ 30 دقيقة / مرتين):", pin);
             }
             return pin;
         },
