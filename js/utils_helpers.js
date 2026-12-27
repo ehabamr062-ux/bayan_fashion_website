@@ -3679,48 +3679,7 @@ function openNewItemModal(product = null) {
     if (typeof window.updateVariantPriceSyncUI === 'function') window.updateVariantPriceSyncUI();
 }
 
-// --- فلترة محتويات السلة في المبيعات والمشتريات ---
-window.filterCartItems = function (query) {
-    const rows = document.querySelectorAll('#cartTableBody tr');
-    const q = (query || '').trim().toLowerCase();
-    let firstMatch = null;
-
-    rows.forEach(row => {
-        const rowText = row.innerText.toLowerCase();
-        if (rowText.includes(q)) {
-            row.style.display = "";
-            row.style.background = q !== "" ? "rgba(39, 174, 96, 0.15)" : "";
-            if (q !== "" && !firstMatch) firstMatch = row;
-        } else {
-            row.style.display = "none";
-        }
-    });
-
-    if (firstMatch && q !== "") {
-        firstMatch.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-};
-
-window.filterPurchaseCartItems = function (query) {
-    const rows = document.querySelectorAll('#purchaseTableBody tr');
-    const q = (query || '').trim().toLowerCase();
-    let firstMatch = null;
-
-    rows.forEach(row => {
-        const rowText = row.innerText.toLowerCase();
-        if (rowText.includes(q)) {
-            row.style.display = "";
-            row.style.background = q !== "" ? "rgba(52, 152, 219, 0.15)" : "";
-            if (q !== "" && !firstMatch) firstMatch = row;
-        } else {
-            row.style.display = "none";
-        }
-    });
-
-    if (firstMatch && q !== "") {
-        firstMatch.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-};
+// --- فلترة محتويات السلة في المبيعات والمشتريات: js/cart_filter.js ---
 
 window.showCustomPrompt = function (message, defaultValue = '', inputType = 'text') {
     return new Promise((resolve) => {

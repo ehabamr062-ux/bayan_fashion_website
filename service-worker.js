@@ -3,7 +3,7 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.102';
+const CACHE_NAME = 'bayan-pos-v5.2.104';
 const STATIC_CACHE = 'bayan-static-v5.2.77';
 const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.77';
 
@@ -33,6 +33,7 @@ const STATIC_FILES = [
     './js/barcode_print.js',
     './js/core.js',
     './js/utils_helpers.js',
+    './js/cart_filter.js',
     './js/app_units_payments.js',
     './js/app_backup.js',
     './js/app_license.js',
@@ -43,6 +44,7 @@ const STATIC_FILES = [
     './js/ui_tabs.js',
     './js/ui_modals_notifications.js',
     './js/ui_auth.js',
+    './js/biometric_login.js',
     './js/ui_calculator.js',
     './js/inv_core.js',
     './js/inv_products.js',

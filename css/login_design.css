@@ -170,3 +170,10 @@ body.dark-mode #loginModal .login-password-wrapper input {
     #loginModal .login-header { margin-bottom: 12px; }
     #loginModal .login-field { margin-bottom: 11px; }
 }
+
+/* أيقونات أول مربعين (المستخدم والمخزن/الفرع) ما تدخلش في الكلام.
+   خانة رمز المرور وأيقونة القفل زي ما هي، مش متلمسة. */
+#loginModal #loginUsernameInput,
+#loginModal #loginWarehouseSelect {
+    padding-right: 56px !important;
+}

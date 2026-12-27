@@ -172,7 +172,7 @@
     <link rel="stylesheet" href="css/treasury_audit.css?v=5.2.67">
     <link rel="stylesheet" href="css/barcode_print.css?v=5.2.67">
     <link rel="stylesheet" href="css/premium.css?v=5.2.93">
-    <link rel="stylesheet" href="css/login_design.css?v=5.2.100">
+    <link rel="stylesheet" href="css/login_design.css?v=5.2.103">
 
     <script src="js/sqlite_manager.js?v=5.2.82" defer></script>
     <script src="js/db_adapter.js?v=5.2.67" defer></script>
@@ -181,14 +181,16 @@
     <script src="js/core.js?v=5.2.68" defer></script>
     <script src="lib/JsBarcode.all.min.js" defer></script>
     <script src="lib/qrcode.min.js" defer></script>
-    <script src="js/utils_helpers.js?v=5.2.67" defer></script>
+    <script src="js/utils_helpers.js?v=5.2.104" defer></script>
+    <script src="js/cart_filter.js?v=5.2.104" defer></script>
     <script src="js/app_units_payments.js?v=5.2.67" defer></script>
     <script src="js/app_license.js?v=5.2.67" defer></script>
     <script src="js/settings.js?v=5.2.67" defer></script>
     <script src="js/ui_theme_custom.js?v=5.2.67" defer></script>
     <script src="js/ui_tabs.js?v=5.2.67" defer></script>
     <script src="js/ui_modals_notifications.js?v=5.2.67" defer></script>
-    <script src="js/ui_auth.js?v=5.2.67" defer></script>
+    <script src="js/ui_auth.js?v=5.2.103" defer></script>
+    <script src="js/biometric_login.js?v=5.2.103" defer></script>
     <script src="js/ui_calculator.js?v=5.2.67" defer></script>
     <script src="js/inv_core.js?v=5.2.67" defer></script>
     <script src="js/inv_products.js?v=5.2.67" defer></script>
@@ -5248,6 +5250,7 @@
             #adjustment-section .adjustment-container {
                 gap: 0 !important;
                 min-height: 0 !important;
+                flex-direction: column !important;
             }
 
             #adjustment-section .adj-vertical-sidebar,
@@ -5259,12 +5262,53 @@
                 min-height: 0 !important;
             }
 
+            /* مربعات التسوية صف أفقي تحت بعرض الشاشة، والجدول ياخد العرض كله */
             #adjustment-section .adj-vertical-sidebar {
+                order: 2 !important;
+                width: 100% !important;
+                height: auto !important;
+                flex: 0 0 auto !important;
+                flex-direction: row !important;
+                justify-content: stretch !important;
+                align-items: stretch !important;
+                gap: 10px !important;
+                padding: 10px !important;
                 border-left: none !important;
+                border-right: none !important;
+                border-bottom: none !important;
+                background: #ffffff !important;
+            }
+
+            body.dark-mode #adjustment-section .adj-vertical-sidebar {
+                background: #1a1a1a !important;
+            }
+
+            #adjustment-section .adj-vertical-sidebar .share-container {
+                flex: 1 1 0 !important;
+                width: auto !important;
+                min-width: 0 !important;
+                display: flex !important;
+            }
+
+            #adjustment-section .adj-vertical-sidebar .adj-sidebar-btn {
+                flex: 1 1 0 !important;
+                width: auto !important;
+                min-width: 0 !important;
+                height: 62px !important;
+                margin: 0 !important;
+            }
+
+            #adjustment-section .adj-vertical-sidebar .share-container .adj-sidebar-btn {
+                width: 100% !important;
             }
 
             #adjustment-section .products-panel {
+                order: 1 !important;
+                flex: 1 1 auto !important;
+                width: 100% !important;
+                min-height: 0 !important;
                 border-right: none !important;
+                border-left: none !important;
             }
 
             #adjustment-section .table-container {
@@ -5276,7 +5320,7 @@
         <div class="adjustment-container"
             style="display: flex; gap: 14px; width: 100%; height: 100%; align-items: stretch;">
 
-            <!-- شريط الأدوات الجانبي (Vertical Sidebar) -->
+            <!-- مربعات التسوية: صف أفقي تحت بعرض الشاشة -->
             <div class="adj-vertical-sidebar"
                 style="width: 78px; flex-shrink: 0; display: flex; flex-direction: column; justify-content: flex-start; gap: 10px; height: 100%; align-items: center; padding: 12px 6px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.04); box-sizing: border-box;">
 
