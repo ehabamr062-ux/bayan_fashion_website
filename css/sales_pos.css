@@ -3344,3 +3344,495 @@
             overflow-y: auto !important;
             overflow-x: hidden !important;
         }
+
+        /* إلغاء شريط تمرير الجزء الجانبي في المرتجعات: ضبط على قد الشاشة */
+        body #sales-return-section .checkout-panel,
+        body #purchase-return-section .checkout-panel {
+            gap: 8px !important;
+            padding: 9px 11px !important;
+            min-height: 0 !important;
+            overflow-y: hidden !important;
+            overflow-x: hidden !important;
+            scrollbar-width: none !important;
+        }
+
+        body #sales-return-section .checkout-panel::-webkit-scrollbar,
+        body #purchase-return-section .checkout-panel::-webkit-scrollbar {
+            display: none !important;
+            width: 0 !important;
+            height: 0 !important;
+        }
+
+        body #sales-return-section .checkout-panel > div,
+        body #purchase-return-section .checkout-panel > div {
+            flex-shrink: 0 !important;
+            min-height: 0 !important;
+            box-sizing: border-box !important;
+        }
+
+        /* بطاقة التاريخ والحساب */
+        body #sales-return-section .checkout-panel > div:first-child,
+        body #purchase-return-section .checkout-panel > div:first-child {
+            padding: 9px !important;
+        }
+
+        body #sales-return-section .checkout-panel > div:first-child > div:first-child,
+        body #purchase-return-section .checkout-panel > div:first-child > div:first-child {
+            margin-bottom: 7px !important;
+        }
+
+        body #sales-return-section .checkout-panel > div:first-child input[type="date"],
+        body #sales-return-section .checkout-panel > div:first-child input[type="time"],
+        body #purchase-return-section .checkout-panel > div:first-child input[type="date"],
+        body #purchase-return-section .checkout-panel > div:first-child input[type="time"] {
+            height: 30px !important;
+            min-width: 0 !important;
+            box-sizing: border-box !important;
+        }
+
+        body #sales-return-section .checkout-panel > div:first-child > div:nth-child(2),
+        body #purchase-return-section .checkout-panel > div:first-child > div:nth-child(2) {
+            padding: 6px 8px !important;
+        }
+
+        /* بطاقتا رصيد الحساب والفاتورة الأصلية لما يظهروا */
+        body #srReturnAccountCard,
+        body #srReturnInvoiceCard,
+        body #prReturnAccountCard,
+        body #prReturnInvoiceCard {
+            margin-top: 6px !important;
+            padding: 7px !important;
+        }
+
+        body #srReturnAccountCard > div,
+        body #srReturnInvoiceCard > div,
+        body #prReturnAccountCard > div,
+        body #prReturnInvoiceCard > div {
+            margin-bottom: 4px !important;
+        }
+
+        body #srReturnAccountCard > div:last-child,
+        body #srReturnInvoiceCard > div:last-child,
+        body #prReturnAccountCard > div:last-child,
+        body #prReturnInvoiceCard > div:last-child {
+            margin-bottom: 0 !important;
+        }
+
+        /* إجمالي المرتجع */
+        body #sales-return-section .checkout-panel .amounts-grid,
+        body #purchase-return-section .checkout-panel .amounts-grid {
+            margin: 0 !important;
+        }
+
+        body #sales-return-section .checkout-panel .amounts-grid .amount-box,
+        body #purchase-return-section .checkout-panel .amounts-grid .amount-box {
+            padding: 8px 10px !important;
+            min-width: 0 !important;
+        }
+
+        body #sales-return-section .checkout-panel .amount-label,
+        body #purchase-return-section .checkout-panel .amount-label {
+            margin-bottom: 2px !important;
+            line-height: 1.2 !important;
+        }
+
+        body #sales-return-section .checkout-panel .amount-value,
+        body #purchase-return-section .checkout-panel .amount-value {
+            font-size: 1.45rem !important;
+            line-height: 1.15 !important;
+        }
+
+        /* سبب الإرجاع وخيارات رد/استرداد المبلغ */
+        body #sales-return-section .checkout-panel > div:nth-child(3),
+        body #sales-return-section .checkout-panel > div:nth-child(4),
+        body #purchase-return-section .checkout-panel > div:nth-child(2),
+        body #purchase-return-section .checkout-panel > div:nth-child(3) {
+            padding: 8px 10px !important;
+            margin-top: 0 !important;
+        }
+
+        body #sales-return-section .checkout-panel > div:nth-child(3) label,
+        body #sales-return-section .checkout-panel > div:nth-child(4) label,
+        body #purchase-return-section .checkout-panel > div:nth-child(2) label,
+        body #purchase-return-section .checkout-panel > div:nth-child(3) label {
+            margin-bottom: 4px !important;
+            line-height: 1.25 !important;
+        }
+
+        body #salesReturnReason,
+        body #purReturnReason,
+        body #sales-return-sectionPaymentMethodSelect,
+        body #purchase-return-sectionPaymentMethodSelect {
+            height: 40px !important;
+            min-height: 0 !important;
+            box-sizing: border-box !important;
+        }
+
+        /* الملاحظات هي الجزء المرن اللي يصغر ويكبر حسب الشاشة */
+        body #sales-return-section .return-notes-card,
+        body #purchase-return-section .return-notes-card {
+            flex: 1 1 auto !important;
+            min-height: 64px !important;
+            padding: 8px 10px !important;
+        }
+
+        body #sales-return-section .return-notes-card label,
+        body #purchase-return-section .return-notes-card label {
+            margin-bottom: 4px !important;
+            line-height: 1.25 !important;
+        }
+
+        body #sales-return-section .return-notes-card textarea,
+        body #purchase-return-section .return-notes-card textarea {
+            flex: 1 1 auto !important;
+            min-height: 34px !important;
+        }
+
+        /* الأزرار */
+        body #sales-return-section .checkout-panel .action-bar,
+        body #purchase-return-section .checkout-panel .action-bar {
+            padding-top: 6px !important;
+            gap: 6px !important;
+        }
+
+        body #sales-return-section .checkout-panel .action-bar .btn-save,
+        body #purchase-return-section .checkout-panel .action-bar .btn-save,
+        body #sales-return-section .checkout-panel .action-bar .btn-print,
+        body #purchase-return-section .checkout-panel .action-bar .btn-print,
+        body #sales-return-section .checkout-panel .action-bar .btn-new,
+        body #purchase-return-section .checkout-panel .action-bar .btn-new {
+            min-height: 48px !important;
+        }
+
+        body #sales-return-section .checkout-panel .action-bar .share-btn-container,
+        body #purchase-return-section .checkout-panel .action-bar .share-btn-container {
+            min-height: 44px !important;
+        }
+
+        /* لما بطاقة الحساب أو الفاتورة تظهر: عمودان بدل عمود طويل */
+        @media (max-height: 980px) and (min-width: 700px) {
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]),
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]),
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]),
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) {
+                display: grid !important;
+                grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) !important;
+                grid-template-rows: auto auto minmax(64px, 1fr) auto !important;
+                flex: 0 1 450px !important;
+                min-width: min(400px, 46vw) !important;
+                align-content: stretch !important;
+            }
+
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]) > div:first-child,
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]) > div:first-child,
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]) > div:first-child,
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) > div:first-child,
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]) .action-bar,
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]) .action-bar,
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]) .action-bar,
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) .action-bar {
+                grid-column: 1 / -1 !important;
+            }
+
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]) > div:nth-child(2),
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]) > div:nth-child(2) {
+                grid-row: 2 !important;
+                grid-column: 1 !important;
+            }
+
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]) > div:nth-child(3),
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]) > div:nth-child(3) {
+                grid-row: 2 !important;
+                grid-column: 2 !important;
+            }
+
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]) > div:nth-child(4),
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]) > div:nth-child(4) {
+                grid-row: 3 !important;
+                grid-column: 1 !important;
+            }
+
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]) > div:nth-child(2),
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) > div:nth-child(2) {
+                grid-row: 2 !important;
+                grid-column: 1 !important;
+            }
+
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]) > div:nth-child(3),
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) > div:nth-child(3) {
+                grid-row: 2 !important;
+                grid-column: 2 !important;
+            }
+
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]) > div:nth-child(4),
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) > div:nth-child(4) {
+                grid-row: 3 !important;
+                grid-column: 1 !important;
+            }
+
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]) .return-notes-card,
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]) .return-notes-card,
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]) .return-notes-card,
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) .return-notes-card {
+                grid-row: 3 !important;
+                grid-column: 2 !important;
+                min-height: 0 !important;
+                height: 100% !important;
+            }
+
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]) .amounts-grid,
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]) .amounts-grid,
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]) .amounts-grid,
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) .amounts-grid,
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]) .amount-box,
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]) .amount-box,
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]) .amount-box,
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) .amount-box {
+                height: 100% !important;
+                box-sizing: border-box !important;
+            }
+
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]) .action-bar,
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]) .action-bar,
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]) .action-bar,
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) .action-bar {
+                grid-row: 4 !important;
+                margin-top: 0 !important;
+            }
+        }
+
+        /* شاشات قصيرة: ضغط تدريجي من غير قص */
+        @media (max-height: 760px) {
+            body #sales-return-section .checkout-panel,
+            body #purchase-return-section .checkout-panel {
+                gap: 6px !important;
+                padding: 7px 10px !important;
+            }
+
+            body #sales-return-section .checkout-panel > div:first-child,
+            body #purchase-return-section .checkout-panel > div:first-child {
+                padding: 7px !important;
+            }
+
+            body #sales-return-section .checkout-panel > div:first-child > div:first-child,
+            body #purchase-return-section .checkout-panel > div:first-child > div:first-child {
+                margin-bottom: 5px !important;
+            }
+
+            body #sales-return-section .checkout-panel > div:first-child input[type="date"],
+            body #sales-return-section .checkout-panel > div:first-child input[type="time"],
+            body #purchase-return-section .checkout-panel > div:first-child input[type="date"],
+            body #purchase-return-section .checkout-panel > div:first-child input[type="time"] {
+                height: 28px !important;
+            }
+
+            body #sales-return-section .checkout-panel > div:first-child > div:nth-child(2),
+            body #purchase-return-section .checkout-panel > div:first-child > div:nth-child(2) {
+                padding: 5px 7px !important;
+            }
+
+            body #srReturnAccountCard,
+            body #srReturnInvoiceCard,
+            body #prReturnAccountCard,
+            body #prReturnInvoiceCard {
+                margin-top: 5px !important;
+                padding: 6px !important;
+            }
+
+            body #sales-return-section .checkout-panel .amounts-grid .amount-box,
+            body #purchase-return-section .checkout-panel .amounts-grid .amount-box {
+                padding: 6px 8px !important;
+            }
+
+            body #sales-return-section .checkout-panel .amount-value,
+            body #purchase-return-section .checkout-panel .amount-value {
+                font-size: 1.25rem !important;
+            }
+
+            body #sales-return-section .checkout-panel > div:nth-child(3),
+            body #sales-return-section .checkout-panel > div:nth-child(4),
+            body #purchase-return-section .checkout-panel > div:nth-child(2),
+            body #purchase-return-section .checkout-panel > div:nth-child(3) {
+                padding: 6px 8px !important;
+            }
+
+            body #salesReturnReason,
+            body #purReturnReason,
+            body #sales-return-sectionPaymentMethodSelect,
+            body #purchase-return-sectionPaymentMethodSelect {
+                height: 36px !important;
+            }
+
+            body #sales-return-section .return-notes-card,
+            body #purchase-return-section .return-notes-card {
+                min-height: 52px !important;
+                padding: 6px 8px !important;
+            }
+
+            body #sales-return-section .return-notes-card textarea,
+            body #purchase-return-section .return-notes-card textarea {
+                min-height: 26px !important;
+                font-size: 0.8rem !important;
+            }
+
+            body #sales-return-section .checkout-panel .action-bar,
+            body #purchase-return-section .checkout-panel .action-bar {
+                padding-top: 5px !important;
+                gap: 5px !important;
+            }
+
+            body #sales-return-section .checkout-panel .action-bar .btn-save,
+            body #purchase-return-section .checkout-panel .action-bar .btn-save,
+            body #sales-return-section .checkout-panel .action-bar .btn-print,
+            body #purchase-return-section .checkout-panel .action-bar .btn-print,
+            body #sales-return-section .checkout-panel .action-bar .btn-new,
+            body #purchase-return-section .checkout-panel .action-bar .btn-new {
+                min-height: 42px !important;
+            }
+
+            body #sales-return-section .checkout-panel .action-bar .share-btn-container,
+            body #purchase-return-section .checkout-panel .action-bar .share-btn-container {
+                min-height: 38px !important;
+            }
+        }
+
+        @media (max-height: 640px) {
+            body #sales-return-section .checkout-panel,
+            body #purchase-return-section .checkout-panel {
+                gap: 5px !important;
+                padding: 6px 9px !important;
+            }
+
+            body #sales-return-section .checkout-panel > div:first-child,
+            body #purchase-return-section .checkout-panel > div:first-child {
+                padding: 6px !important;
+            }
+
+            body #sales-return-section .checkout-panel > div:first-child input[type="date"],
+            body #sales-return-section .checkout-panel > div:first-child input[type="time"],
+            body #purchase-return-section .checkout-panel > div:first-child input[type="date"],
+            body #purchase-return-section .checkout-panel > div:first-child input[type="time"] {
+                height: 26px !important;
+                font-size: 0.78rem !important;
+            }
+
+            body #sales-return-section .checkout-panel .amount-value,
+            body #purchase-return-section .checkout-panel .amount-value {
+                font-size: 1.1rem !important;
+            }
+
+            body #salesReturnReason,
+            body #purReturnReason,
+            body #sales-return-sectionPaymentMethodSelect,
+            body #purchase-return-sectionPaymentMethodSelect {
+                height: 33px !important;
+                font-size: 0.82rem !important;
+            }
+
+            body #sales-return-section .return-notes-card,
+            body #purchase-return-section .return-notes-card {
+                min-height: 44px !important;
+            }
+
+            body #sales-return-section .return-notes-card textarea,
+            body #purchase-return-section .return-notes-card textarea {
+                min-height: 20px !important;
+                padding: 5px 7px !important;
+            }
+
+            body #sales-return-section .checkout-panel .action-bar .btn-save,
+            body #purchase-return-section .checkout-panel .action-bar .btn-save,
+            body #sales-return-section .checkout-panel .action-bar .btn-print,
+            body #purchase-return-section .checkout-panel .action-bar .btn-print,
+            body #sales-return-section .checkout-panel .action-bar .btn-new,
+            body #purchase-return-section .checkout-panel .action-bar .btn-new {
+                min-height: 38px !important;
+            }
+
+            body #sales-return-section .checkout-panel .action-bar .share-btn-container,
+            body #purchase-return-section .checkout-panel .action-bar .share-btn-container {
+                min-height: 34px !important;
+            }
+        }
+
+        /* قصيرة قوي: الأزرار الأربعة في صف واحد */
+        @media (max-height: 560px) {
+            body #sales-return-section .checkout-panel .action-bar,
+            body #purchase-return-section .checkout-panel .action-bar {
+                grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+            }
+
+            body #sales-return-section .checkout-panel .action-bar .share-btn-container,
+            body #purchase-return-section .checkout-panel .action-bar .share-btn-container {
+                grid-column: auto !important;
+                min-height: 42px !important;
+            }
+
+            body #sales-return-section .checkout-panel .action-bar .btn-save,
+            body #purchase-return-section .checkout-panel .action-bar .btn-save,
+            body #sales-return-section .checkout-panel .action-bar .btn-print,
+            body #purchase-return-section .checkout-panel .action-bar .btn-print,
+            body #sales-return-section .checkout-panel .action-bar .btn-new,
+            body #purchase-return-section .checkout-panel .action-bar .btn-new {
+                min-height: 42px !important;
+                font-size: 0.74rem !important;
+                padding: 3px 2px !important;
+            }
+        }
+
+        @media (max-height: 500px) {
+            body #sales-return-section .checkout-panel,
+            body #purchase-return-section .checkout-panel {
+                gap: 4px !important;
+                padding: 5px 8px !important;
+            }
+
+            body #sales-return-section .checkout-panel > div:first-child input[type="date"],
+            body #sales-return-section .checkout-panel > div:first-child input[type="time"],
+            body #purchase-return-section .checkout-panel > div:first-child input[type="date"],
+            body #purchase-return-section .checkout-panel > div:first-child input[type="time"] {
+                height: 24px !important;
+            }
+
+            body #salesReturnReason,
+            body #purReturnReason,
+            body #sales-return-sectionPaymentMethodSelect,
+            body #purchase-return-sectionPaymentMethodSelect {
+                height: 30px !important;
+            }
+
+            body #sales-return-section .return-notes-card,
+            body #purchase-return-section .return-notes-card {
+                min-height: 38px !important;
+                padding: 5px 7px !important;
+            }
+
+            body #sales-return-section .return-notes-card textarea,
+            body #purchase-return-section .return-notes-card textarea {
+                min-height: 16px !important;
+            }
+
+            body #sales-return-section .checkout-panel .amount-value,
+            body #purchase-return-section .checkout-panel .amount-value {
+                font-size: 1rem !important;
+            }
+        }
+
+        /* حد أخير: أقصر من كده أو ضيقة وقصيرة مع بطاقتين، التمرير يرجع بدل قص أي حاجة */
+        @media (max-height: 460px), (max-width: 699px) and (max-height: 760px) {
+            body #sales-return-section .checkout-panel:has(#srReturnAccountCard[style*="display: block"]),
+            body #sales-return-section .checkout-panel:has(#srReturnInvoiceCard[style*="display: block"]),
+            body #purchase-return-section .checkout-panel:has(#prReturnAccountCard[style*="display: block"]),
+            body #purchase-return-section .checkout-panel:has(#prReturnInvoiceCard[style*="display: block"]) {
+                overflow-y: auto !important;
+                scrollbar-width: thin !important;
+            }
+        }
+
+        @media (max-height: 460px) {
+            body #sales-return-section .checkout-panel,
+            body #purchase-return-section .checkout-panel {
+                overflow-y: auto !important;
+                scrollbar-width: thin !important;
+            }
+        }

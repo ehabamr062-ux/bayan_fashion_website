@@ -2049,7 +2049,7 @@
 
             let auditBadgeHtml = '';
             if (liveActual === null) {
-                auditBadgeHtml = `<span id="opsRowAuditStatusBadge" style="background:#e2e8f0; color:#475569; border:1px solid #cbd5e1; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:800;">⏳ بانتظار العد</span>`;
+                auditBadgeHtml = `<span id="opsRowAuditStatusBadge" class="ops-audit-badge ops-audit-pending" style="background:#fef3c7; color:#92400e; border:1.5px solid #f59e0b; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:900;">⏳ بانتظار العد</span>`;
             } else {
                 const currentExpected = window.currentDrawerClosingState?.includePrevBalance ? (previousBalance + dailyTotal) : dailyTotal;
                 const diff = liveActual - Number(currentExpected || 0);
@@ -2096,10 +2096,10 @@
                             <span style="display:inline-flex; align-items:center; gap:8px;">
                                 <span style="font-size:1.15rem;">🎯</span>
                                 <span style="color:#1e293b; font-weight:900; font-size:0.95rem;">صافي نقدية اليومية (المطلوب بالدرج)</span>
-                                <button type="button" onclick="showDailyTotalBreakdown()"
-                                    style="background:#e2e8f0; color:#1e293b; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:800; border:1px solid rgba(255,255,255,0.38); cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:0.2s;"
-                                    onmouseover="this.style.background='rgba(255,255,255,0.35)'"
-                                    onmouseout="this.style.background='rgba(255,255,255,0.2)'"
+                                <button type="button" class="ops-details-btn" onclick="showDailyTotalBreakdown()"
+                                    style="background:#2563eb; color:#ffffff; padding:3px 10px; border-radius:6px; font-size:0.75rem; font-weight:900; border:1.5px solid #1d4ed8; cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:0.2s;"
+                                    onmouseover="this.style.background='#1d4ed8'"
+                                    onmouseout="this.style.background='#2563eb'"
                                     title="عرض تفاصيل احتساب صافي نقدية اليومية والدرج">
                                     🔍 عرض التفاصيل
                                 </button>
@@ -3861,9 +3861,10 @@
                 const opsBadge = document.getElementById('opsRowAuditStatusBadge');
                 if (opsBadge) {
                     opsBadge.innerHTML = '⏳ بانتظار العد';
-                    opsBadge.style.background = 'rgba(255,255,255,0.18)';
-                    opsBadge.style.color = '#f8fafc';
-                    opsBadge.style.borderColor = 'rgba(255,255,255,0.3)';
+                    opsBadge.className = 'ops-audit-badge ops-audit-pending';
+                    opsBadge.style.background = '#fef3c7';
+                    opsBadge.style.color = '#92400e';
+                    opsBadge.style.borderColor = '#f59e0b';
                 }
                 const modalInput = document.getElementById('modalDrawerActualCashInput');
                 if (modalInput && modalInput.value !== '') {
@@ -3906,6 +3907,7 @@
                 }
                 if (opsBadge) {
                     opsBadge.innerHTML = '✅ متطابق تماماً';
+                    opsBadge.className = 'ops-audit-badge';
                     opsBadge.style.background = '#ecfdf5';
                     opsBadge.style.color = '#059669';
                     opsBadge.style.borderColor = '#10b981';
@@ -3926,6 +3928,7 @@
                 }
                 if (opsBadge) {
                     opsBadge.innerHTML = `⚠️ عجز: -${absDiff.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} ج.م`;
+                    opsBadge.className = 'ops-audit-badge';
                     opsBadge.style.background = '#fee2e2';
                     opsBadge.style.color = '#dc2626';
                     opsBadge.style.borderColor = '#ef4444';
@@ -3946,6 +3949,7 @@
                 }
                 if (opsBadge) {
                     opsBadge.innerHTML = `💡 زيادة: +${absDiff.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} ج.م`;
+                    opsBadge.className = 'ops-audit-badge';
                     opsBadge.style.background = '#eff6ff';
                     opsBadge.style.color = '#2563eb';
                     opsBadge.style.borderColor = '#3b82f6';
@@ -4481,16 +4485,19 @@
             if (opsBadge) {
                 if (absDiff < 0.01) {
                     opsBadge.innerHTML = '✅ متطابق تماماً';
+                    opsBadge.className = 'ops-audit-badge';
                     opsBadge.style.background = '#ecfdf5';
                     opsBadge.style.color = '#059669';
                     opsBadge.style.borderColor = '#10b981';
                 } else if (diff < 0) {
                     opsBadge.innerHTML = `⚠️ عجز: -${absDiff.toFixed(2)} ج.م`;
+                    opsBadge.className = 'ops-audit-badge';
                     opsBadge.style.background = '#fee2e2';
                     opsBadge.style.color = '#dc2626';
                     opsBadge.style.borderColor = '#ef4444';
                 } else {
                     opsBadge.innerHTML = `💡 زيادة: +${absDiff.toFixed(2)} ج.م`;
+                    opsBadge.className = 'ops-audit-badge';
                     opsBadge.style.background = '#eff6ff';
                     opsBadge.style.color = '#2563eb';
                     opsBadge.style.borderColor = '#3b82f6';

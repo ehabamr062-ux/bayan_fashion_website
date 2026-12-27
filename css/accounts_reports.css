@@ -248,6 +248,27 @@
             text-shadow: 0 0 10px rgba(254, 240, 138, 0.6) !important;
         }
 
+        /* زرار عرض التفاصيل وشارة بانتظار العد: باينين بوضوح في العادي فاتح وداكن، من غير وقوف أو ضغط */
+        #daily-report-section .ops-details-btn {
+            background: #2563eb !important;
+            color: #ffffff !important;
+            border: 1.5px solid #1d4ed8 !important;
+            opacity: 1 !important;
+        }
+
+        #daily-report-section .ops-details-btn:hover,
+        #daily-report-section .ops-details-btn:active {
+            background: #1d4ed8 !important;
+            color: #ffffff !important;
+        }
+
+        #daily-report-section .ops-audit-pending {
+            background: #fef3c7 !important;
+            color: #92400e !important;
+            border: 1.5px solid #f59e0b !important;
+            opacity: 1 !important;
+        }
+
         /* 🌟 توزيع جداول تقرير الحركة اليومية جنباً إلى جنب في شاشة واحدة متناسقة */
         .daily-tables-row {
             display: flex;
