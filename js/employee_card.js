@@ -1386,6 +1386,7 @@
             .slip-info .v{display:block;font-size:15px;font-weight:900;line-height:1.55;overflow-wrap:anywhere}
             .slip-info .sub{display:block;color:#475569;font-size:12px;font-weight:700;line-height:1.6}
             .sign{display:flex;justify-content:space-between;flex-wrap:wrap;gap:24px;margin-top:42px;font-weight:900}
+            .slip-report{margin-top:18px}.slip-report table{margin-top:8px}.slip-report .slip-stats{margin-bottom:4px}
             @media(max-width:600px){body{padding:10px}.slip{padding:14px}.slip-meta{grid-template-columns:1fr 1fr}
             .slip-period{grid-column:1/-1}.slip-stats{grid-template-columns:1fr 1fr}.slip-money{grid-template-columns:1fr}}
             @media print{body{padding:0}.slip{border-color:#000}.slip-info{break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${bodyHtml}</body></html>`);
@@ -1401,21 +1402,19 @@
         if (document.getElementById('empAllPreset')) return readPeriodControls('empAll', emp);
         return currentDetailPeriod || monthPeriod(todayStr().slice(0, 7));
     }
-    window.empCardPrintSlip = function (id) {
-        if (!requireManager()) return;
-        const emp = getEmp(id); if (!emp) return;
-        const period = selectedPrintPeriod(emp);
-        const pay = payrollPeriod(emp, period, true);
+    // مصدر واحد لتصميم كشف المرتب وطباعة التقرير، عشان الشكل ما يتكررش ولا يرجع قديم في مكان منهم.
+    function buildEmployeeSlipHtml(emp, period, pay, options) {
+        const opts = options || {};
         const rep = pay.rep, sales = pay.sales, adj = pay.adj;
         const adjRows = adj.list.length ? adj.list.map(a => `<tr>
             <td>${esc(a.adj_date)}</td><td>${a.adj_type === 'bonus' ? 'مكافأة' : 'سلفة'}</td>
             <td>${a.adj_type === 'bonus' ? '+' : '−'} ${money(Math.abs(Number(a.amount) || 0))}</td>
             <td>${esc(a.note || '—')}</td></tr>`).join('')
             : '<tr><td colspan="4">مفيش سلف أو مكافآت في الفترة دي</td></tr>';
-        openPrintWindow('كشف مرتب ' + emp.name + ' ' + period.label, `<div class="slip">
+        return `<div class="slip">
             <div class="slip-head">
                 ${validEmployeePhoto(emp.photo_data) ? `<img class="slip-photo" src="${emp.photo_data}" alt="صورة ${esc(emp.name)}">` : ''}
-                <h2>كشف مرتب</h2>
+                <h2>${esc(opts.title || 'كشف مرتب')}</h2>
                 <div class="slip-name">الموظف: ${esc(emp.name)}</div>
             </div>
             <div class="slip-meta">
@@ -1454,8 +1453,16 @@
             </table>
             <h3>تفاصيل السلف والمكافآت</h3>
             <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th></tr>${adjRows}</table>
+            ${opts.extraHtml || ''}
             <div class="sign"><span>توقيع الموظف: ....................</span><span>توقيع المدير: ....................</span></div>
-        </div>`);
+        </div>`;
+    }
+    window.empCardPrintSlip = function (id) {
+        if (!requireManager()) return;
+        const emp = getEmp(id); if (!emp) return;
+        const period = selectedPrintPeriod(emp);
+        const pay = payrollPeriod(emp, period, true);
+        openPrintWindow('كشف مرتب ' + emp.name + ' ' + period.label, buildEmployeeSlipHtml(emp, period, pay));
     };
     window.empCardPrintAll = function () {
         if (!requireManager()) return;
@@ -1505,33 +1512,7 @@
         const pay = payrollPeriod(emp, period, true);
         const rep = pay.rep;
         const sales = pay.sales;
-        const adj = pay.adj;
-        const totalDue = pay.totalDue;
-        const w = window.open('', '_blank');
-        if (!w) { alert('المتصفح منع نافذة الطباعة، اسمح بالنوافذ المنبثقة وجرّب تاني.'); return; }
-        w.document.write(`<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
-            <title>تقرير موظف ${esc(emp.name)} ${esc(period.label)}</title>
-            <style>body{font-family:Cairo,Tahoma,sans-serif;padding:20px;color:#0f172a}
-            table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #94a3b8;padding:5px;text-align:center}
-            th{background:#e0f2fe}h2{margin:0 0 4px}.sum{font-weight:900;margin:8px 0}</style></head><body>
-            <h2>🪪 تقرير كارت موظف — ${esc(emp.name)}</h2>
-            <div>الفترة: ${esc(period.label)} (${esc(period.from)} إلى ${esc(period.to)}) | المرتب الشهري ${money(emp.monthly_salary)} جنيه | مرتب الفترة قبل الخصم ${money(rep.baseSalary)} جنيه | سعر الساعة ${money(rep.hourlyRate)} جنيه | تكلفة ساعة الشغل الفعلية ${money(pay.effectiveHourlyCost)} جنيه |
-            الحساب المعتمد: ${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'} | ميعاد الحضور ${esc(emp.shift_start)}</div>
-            <div class="sum">حاضر ${rep.presentDays} يوم | غياب ${rep.absentDays} يوم | إجازة ${rep.leaveDays + rep.weeklyOffDays} يوم (أسبوعية ${rep.weeklyOffDays}) |
-            إجمالي التأخير ${rep.lateTotal} دقيقة (${fmtHours(rep.lateTotal)}) | اشتغل فعلياً ${fmtHours(rep.workedMinutes)} |
-            دخول ${rep.checkInCount} مرة | خروج ${rep.checkOutCount} مرة${rep.incompleteDays ? ' | ' + rep.incompleteDays + ' يوم بلا خروج' : ''}</div>
-            <div class="sum">إجمالي الخصومات ${money(rep.totalDeduction)} جنيه | باقي مرتب الفترة ${money(rep.remaining)} جنيه |
-            بالساعة ${rep.workedHours.toFixed(2)} ساعة × ${money(rep.hourlyRate)} = ${money(rep.hourlyTotal)} جنيه |
-            الإجمالي المعتمد ${money(rep.approvedTotal)} جنيه</div>
-            <div class="sum">المبيعات باسم «${esc(sales.name)}»: ${sales.invoices} فاتورة بإجمالي ${money(sales.salesTotal)} جنيه |
-            مرتجع ${sales.returnsCount} بإجمالي ${money(sales.returnsTotal)} جنيه يخصم من العمولة |
-            صافي ${money(sales.netSales)} جنيه | عمولة ${esc(sales.pct)}% = ${money(sales.commission)} جنيه |
-            مكافآت ${money(adj.bonuses)} جنيه | سلف ${money(adj.advances)} جنيه |
-            إجمالي المستحق (المعتمد + العمولة + المكافآت − السلف) ${money(totalDue)} جنيه</div>
-            ${adj.list.length ? `<table style="margin-bottom:12px"><tr><th>تاريخ السلفة / المكافأة</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th></tr>
-            ${adj.list.map(a => `<tr><td>${esc(a.adj_date)}</td><td>${a.adj_type === 'bonus' ? 'مكافأة +' : 'سلفة −'}</td><td>${money(Math.abs(Number(a.amount) || 0))}</td><td>${esc(a.note || '—')}</td></tr>`).join('')}
-            </table>` : ''}
-            ${pay.monthlyBreakdown.length ? `<table>
+        const detailTable = pay.monthlyBreakdown.length ? `<table>
                 <tr><th>الشهر</th><th>حاضر</th><th>غياب</th><th>تأخير</th><th>اشتغل</th><th>دخول / خروج</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>المستحق</th></tr>
                 ${pay.monthlyBreakdown.map(m => `<tr><td>${esc(m.ym)}</td><td>${m.pay.rep.presentDays}</td><td>${m.pay.rep.absentDays}</td>
                     <td>${m.pay.rep.lateTotal} دقيقة</td><td>${fmtHours(m.pay.rep.workedMinutes)}</td>
@@ -1544,10 +1525,24 @@
                 <td>${esc(d.check_in || '—')}</td><td>${esc(d.check_out || '—')}</td>
                 <td>${d.workedMinutes ? fmtHours(d.workedMinutes) : '—'}</td>
                 <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${d.deduction ? money(d.deduction) : '—'}</td></tr>`).join('')}
-            </table>`}</body></html>`);
-        w.document.close();
-        w.focus();
-        setTimeout(() => w.print(), 300);
+            </table>`;
+        const extraHtml = `<div class="slip-report">
+            <div class="slip-group">تفاصيل التقرير</div>
+            <div class="slip-stats">
+                <div class="slip-info"><span class="k">ميعاد الحضور</span><span class="v">${esc(emp.shift_start)}</span></div>
+                <div class="slip-info"><span class="k">باقي مرتب الفترة</span><span class="v">${money(rep.remaining)} جنيه</span></div>
+                <div class="slip-info"><span class="k">الحساب بالساعة</span><span class="v">${rep.workedHours.toFixed(2)} ساعة</span><span class="sub">× ${money(rep.hourlyRate)} = ${money(rep.hourlyTotal)} جنيه</span></div>
+                <div class="slip-info"><span class="k">اسم البائع</span><span class="v">${esc(sales.name)}</span></div>
+                <div class="slip-info"><span class="k">فواتير البيع</span><span class="v">${sales.invoices} فاتورة</span><span class="sub">بإجمالي ${money(sales.salesTotal)} جنيه</span></div>
+                <div class="slip-info"><span class="k">المرتجع</span><span class="v">${sales.returnsCount} بإجمالي ${money(sales.returnsTotal)} جنيه</span><span class="sub">يخصم من العمولة</span></div>
+                <div class="slip-info"><span class="k">صافي المبيعات</span><span class="v">${money(sales.netSales)} جنيه</span></div>
+                <div class="slip-info"><span class="k">العمولة</span><span class="v">${esc(sales.pct)}% = ${money(sales.commission)} جنيه</span></div>
+            </div>
+            <div class="slip-group">${pay.monthlyBreakdown.length ? 'تفاصيل الشهور' : 'تفاصيل أيام الفترة'}</div>
+            ${detailTable}
+        </div>`;
+        openPrintWindow('تقرير موظف ' + emp.name + ' ' + period.label,
+            buildEmployeeSlipHtml(emp, period, pay, { title: 'تقرير كارت موظف', extraHtml }));
     };
 
     // زر القسم يُحقن ديناميكياً جنب زر الإعدادات في الشاشة الرئيسية

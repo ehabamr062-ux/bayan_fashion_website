@@ -3,7 +3,7 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.98';
+const CACHE_NAME = 'bayan-pos-v5.2.101';
 const STATIC_CACHE = 'bayan-static-v5.2.77';
 const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.77';
 
@@ -23,6 +23,7 @@ const STATIC_FILES = [
     './css/ui_modals.css',
     './css/scrollbars.css',
     './css/premium.css',
+    './css/login_design.css',
     './css/treasury_audit.css',
     './css/barcode_print.css',
     './mobile/index.html',

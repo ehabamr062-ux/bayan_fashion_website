@@ -172,6 +172,7 @@
     <link rel="stylesheet" href="css/treasury_audit.css?v=5.2.67">
     <link rel="stylesheet" href="css/barcode_print.css?v=5.2.67">
     <link rel="stylesheet" href="css/premium.css?v=5.2.93">
+    <link rel="stylesheet" href="css/login_design.css?v=5.2.100">
 
     <script src="js/sqlite_manager.js?v=5.2.82" defer></script>
     <script src="js/db_adapter.js?v=5.2.67" defer></script>
@@ -5828,6 +5829,36 @@
 
         <style>
             /* 🔍 نظام تصميم شاشة استعلام وفحص الأصناف الفائق (Premium Fashion Inquiry) */
+            /* القسم ده بس يملأ المساحة: اللوحتان لازقين من غير فاصل يبين الخلفية */
+            #product-inquiry-section {
+                gap: 0 !important;
+                background: #ffffff !important;
+            }
+
+            body.dark-mode #product-inquiry-section {
+                background: #1e293b !important;
+            }
+
+            #product-inquiry-section .inquiry-sidebar-panel,
+            #product-inquiry-section .inquiry-details-panel {
+                border-radius: 0 !important;
+                box-shadow: none !important;
+                box-sizing: border-box !important;
+                min-width: 0 !important;
+            }
+
+            #product-inquiry-section .inquiry-sidebar-panel {
+                border-left: none !important;
+            }
+
+            #product-inquiry-section #inquiryProductList {
+                min-height: 0 !important;
+            }
+
+            #product-inquiry-section #inquiryProductList>div:only-child {
+                margin-block: auto !important;
+            }
+
             #product-inquiry-section .inquiry-sidebar-panel {
                 background: #ffffff !important;
                 border: 1.5px solid #cbd5e1 !important;
@@ -11680,12 +11711,15 @@
                         <h1
                             style="color: #fde68a; font-size: 1.3rem; letter-spacing: 0.5px; margin-top: 2px; font-weight: 900; text-shadow: 0 0 12px rgba(253, 230, 138, 0.35);">
                             تسجيل الدخول</h1>
+                        <p class="login-subtitle">اختر المستخدم واكتب رمز المرور للدخول</p>
                     </div>
                 </div>
 
                 <!-- نموذج تسجيل الدخول المعتاد (Clean Modern Minimalist) -->
                 <div class="login-form" id="standardLoginForm">
                     <!-- حقل اختيار المستخدم -->
+                    <div class="login-field">
+                    <label class="login-field-label" for="loginUsernameInput">المستخدم</label>
                     <div class="login-input-group"
                         style="position: relative; display: flex; align-items: center; margin-bottom: 12px;">
                         <span
@@ -11698,7 +11732,10 @@
                             style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); font-size: 0.95rem; color: #94a3b8; pointer-events: none; z-index: 5;">⌄</span>
                     </div>
 
+                    </div>
                     <!-- حقل المخزن/الفرع -->
+                    <div class="login-field">
+                    <label class="login-field-label" for="loginWarehouseSelect">المخزن / الفرع</label>
                     <div class="login-input-group"
                         style="position: relative; display: flex; align-items: center; margin-bottom: 12px;">
                         <span
@@ -11711,7 +11748,10 @@
                             style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); font-size: 0.95rem; color: #94a3b8; pointer-events: none; z-index: 5;">⌄</span>
                     </div>
 
+                    </div>
                     <!-- حقل رمز المرور -->
+                    <div class="login-field">
+                    <label class="login-field-label" for="loginPinInput">رمز المرور</label>
                     <div class="login-input-group"
                         style="position: relative; display: flex; align-items: center; margin-bottom: 14px;">
                         <div class="login-password-wrapper" style="position: relative; width: 100%;">
@@ -11722,6 +11762,7 @@
                             <span id="eyeIcon" class="login-eye-icon" onclick="toggleLoginPassword()"
                                 style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #94a3b8; font-size: 1.15rem; z-index: 10;">👁️</span>
                         </div>
+                    </div>
                     </div>
                     <!-- رسالة خطأ تسجيل الدخول -->
                     <div id="loginErrorMsg"
@@ -20700,7 +20741,7 @@
     <script src="js/product_media_gallery.js?v=5.2.67"></script>
     <script src="js/fraud_radar.js?v=5.2.67"></script>
     <script src="js/layaway_bookings.js?v=5.2.67"></script>
-    <script src="js/employee_card.js?v=5.2.98"></script>
+    <script src="js/employee_card.js?v=5.2.101"></script>
 </body>
 
 </html>
