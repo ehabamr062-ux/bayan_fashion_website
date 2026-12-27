@@ -713,8 +713,9 @@
         const tile = document.createElement('div');
         tile.id = 'empCardTile';
         tile.className = 'dm-mid-tile';
-        tile.setAttribute('style', 'flex:1;height:95px;min-width:0;cursor:pointer');
-        tile.innerHTML = `<span class="icon" style="font-size:26px;line-height:1">🪪</span>
+        tile.setAttribute('style', 'flex:1;height:95px;min-width:0;cursor:pointer;position:relative');
+        tile.innerHTML = `<span aria-label="جديد" style="position:absolute;top:6px;inset-inline-start:6px;background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;font-size:0.6rem;font-weight:900;letter-spacing:0.06em;line-height:1;padding:3px 7px;border-radius:999px;box-shadow:0 2px 6px rgba(220,38,38,0.45);pointer-events:none">NEW</span>
+            <span class="icon" style="font-size:26px;line-height:1">🪪</span>
             <span class="label" style="font-size:0.95rem;font-weight:800">كارت موظف</span>`;
         tile.addEventListener('click', window.openEmployeeCard);
         settingsTile.parentNode.insertBefore(tile, settingsTile);

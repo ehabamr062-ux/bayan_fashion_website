@@ -7478,15 +7478,22 @@
                 try {
                     const bakPath = this.dbPath + '.bak';
                     if (this.isNative && this.nativeDb) {
-                        try { this.nativeDb.pragma('wal_checkpoint(TRUNCATE)'); } catch (e) { }
+                        let checkpointComplete = false;
+                        try {
+                            const rows = this.nativeDb.pragma('wal_checkpoint(TRUNCATE)');
+                            const row = Array.isArray(rows) ? rows[0] : rows;
+                            checkpointComplete = !!row && Number(row.busy || 0) === 0 && Number(row.log || 0) <= Number(row.checkpointed || 0);
+                        } catch (e) { }
                         if (typeof this.nativeDb.backup === 'function') {
                             try {
                                 await this.nativeDb.backup(bakPath);
                                 return true;
                             } catch (backupErr) {
-                                console.warn('[SQLite] nativeDb.backup notice, fallback to copyFileSync:', backupErr.message);
+                                console.warn('[SQLite] nativeDb.backup notice:', backupErr.message);
                             }
                         }
+                        // النسخ الخام آمن فقط لو WAL اتفرغ بالكامل؛ غير كده لا نكتب فوق نسخة طوارئ سليمة بنسخة ناقصة
+                        if (!checkpointComplete) return false;
                     }
                     this.fs.copyFileSync(this.dbPath, bakPath);
                     return true;

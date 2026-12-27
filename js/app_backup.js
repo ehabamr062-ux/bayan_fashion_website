@@ -52,6 +52,93 @@ async function _createPreRestoreSafetyBackup() {
 }
 window._createPreRestoreSafetyBackup = _createPreRestoreSafetyBackup;
 
+// كارت الموظف في JSON: إنشاء الجداول وكتابتها بأعمدتها الحقيقية (bulkPut العام يفترض raw_json فلا يناسبها)
+function _ensureEmployeeTablesForRestore(d) {
+    d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT);`);
+    d.run(`CREATE TABLE IF NOT EXISTS employee_attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, work_date TEXT NOT NULL, check_in TEXT, check_out TEXT, late_minutes INTEGER DEFAULT 0, deduction REAL DEFAULT 0, note TEXT, status TEXT DEFAULT 'present');`);
+    d.run(`CREATE TABLE IF NOT EXISTS salespeople (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);`);
+    ['CREATE INDEX IF NOT EXISTS idx_employees_active_name ON employees(is_active DESC, name ASC);',
+     'CREATE INDEX IF NOT EXISTS idx_employees_name ON employees(name);',
+     'CREATE INDEX IF NOT EXISTS idx_salespeople_active_name ON salespeople(is_active DESC, name ASC);',
+     'CREATE INDEX IF NOT EXISTS idx_att_emp_date ON employee_attendance(employee_id, work_date);',
+     'CREATE INDEX IF NOT EXISTS idx_att_emp_date_status ON employee_attendance(employee_id, work_date, status);',
+     'CREATE INDEX IF NOT EXISTS idx_att_emp_status_date ON employee_attendance(employee_id, status, work_date);',
+     'CREATE INDEX IF NOT EXISTS idx_att_date_status ON employee_attendance(work_date, status);',
+     'CREATE INDEX IF NOT EXISTS idx_att_date ON employee_attendance(work_date);',
+     'CREATE INDEX IF NOT EXISTS idx_att_status_date ON employee_attendance(status, work_date);'
+    ].forEach(sql => { try { d.run(sql); } catch (e) {} });
+}
+function _restoreEmployeeTables(data) {
+    // نسخة قديمة من غير الجداول: لا نمس الحالي. جدول حاضر (حتى فاضي) يستبدل بنسخته بأرقامه وروابطه.
+    const present = ['employees','employeeAttendance','salespeople'].filter(k => Array.isArray(data[k]));
+    if (!present.length) return false;
+    const d = window.BayanSQLite && window.BayanSQLite.db;
+    if (!d) throw new Error('قاعدة SQLite غير جاهزة لاسترداد بيانات الموظفين');
+    _ensureEmployeeTablesForRestore(d);
+    if (Array.isArray(data.employees)) {
+        d.run('DELETE FROM employees;');
+        data.employees.filter(e => e && e.id != null && e.name).forEach(e => d.run(
+            'INSERT OR REPLACE INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+            [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null]));
+    }
+    if (Array.isArray(data.employeeAttendance)) {
+        d.run('DELETE FROM employee_attendance;');
+        data.employeeAttendance.filter(a => a && a.id != null && a.employee_id != null && a.work_date).forEach(a => d.run(
+            'INSERT OR REPLACE INTO employee_attendance (id,employee_id,work_date,check_in,check_out,late_minutes,deduction,note,status) VALUES (?,?,?,?,?,?,?,?,?);',
+            [a.id, a.employee_id, String(a.work_date), a.check_in||null, a.check_out||null, Number(a.late_minutes)||0, Number(a.deduction)||0, a.note||null, a.status||'present']));
+    }
+    if (Array.isArray(data.salespeople)) {
+        d.run('DELETE FROM salespeople;');
+        data.salespeople.filter(x => x && x.name).forEach(x => d.run(
+            'INSERT OR IGNORE INTO salespeople (id,name,is_active,created_at,updated_at) VALUES (?,?,?,?,?);',
+            [x.id != null ? x.id : null, String(x.name).trim(), x.is_active==null?1:Number(x.is_active), x.created_at||null, x.updated_at||null]));
+    }
+    return true;
+}
+function _rebuildSalespeopleCache() {
+    try {
+        const d = window.BayanSQLite && window.BayanSQLite.db; if (!d) return;
+        _ensureEmployeeTablesForRestore(d);
+        const names = new Set();
+        const collect = (sql) => { const st=d.prepare(sql); while(st.step()){const r=st.getAsObject(); const n=String(r.name||'').trim(); if(n) names.add(n);} st.free(); };
+        collect('SELECT name FROM salespeople WHERE is_active = 1 ORDER BY name ASC;');
+        collect("SELECT COALESCE(NULLIF(TRIM(salesperson_name), ''), name) AS name FROM employees WHERE is_active = 1;");
+        const list=[...names];
+        if (typeof setStore === 'function') setStore('bayan_salespeople_list', JSON.stringify(list));
+        try { localStorage.setItem('bayan_salespeople_list', JSON.stringify(list)); } catch(e) {}
+        if (typeof window.refreshPosSalespersonDropdown === 'function') window.refreshPosSalespersonDropdown();
+    } catch (e) { console.warn('[Restore] salespeople cache rebuild:', e); }
+}
+
+
+// أقسام جديدة في JSON: رادار الرقابة والحجز والعربون وحالة تفعيل المتجر (مفاتيح settings/localStorage)
+const _SECTION_BACKUP_KEYS = ['bayan_fraud_radar_events_v1','bayan_fraud_radar_config_v1','bayan_layaway_bookings_v1','bayan_layaway_phone_required_v1','bayan_store_vip_code','bayan_store_vip_unlocked','bayan_store_trial_start','bayan_online_store_url'];
+function _collectSectionSettings() {
+    const out = {};
+    _SECTION_BACKUP_KEYS.forEach(k => {
+        let v = null;
+        try { v = (typeof getStore === 'function') ? getStore(k) : null; } catch(e) {}
+        if (v === null || v === undefined) { try { v = localStorage.getItem(k); } catch(e) {} }
+        if (v !== null && v !== undefined) out[k] = String(v);
+    });
+    return out;
+}
+function _restoreSectionSettings(data) {
+    // نسخة قديمة من غير المفاتيح: لا نمس الحالي. مفتاح حاضر (حتى فارغ) يستبدل بنسخته.
+    const src = data && data.sectionSettings;
+    if (!src || typeof src !== 'object') return false;
+    let applied = false;
+    _SECTION_BACKUP_KEYS.forEach(k => {
+        if (Object.prototype.hasOwnProperty.call(src, k) && src[k] !== null && src[k] !== undefined) {
+            const v = String(src[k]);
+            if (typeof setStore === 'function') setStore(k, v);
+            try { localStorage.setItem(k, v); } catch(e) {}
+            applied = true;
+        }
+    });
+    return applied;
+}
+
 async function restoreData(input) {
     if (!(await _ensureRestoreAuthorized())) {
         if (input) input.value = '';
@@ -315,6 +402,9 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
         const cleanAuditLogs = Array.isArray(data.auditLogs) ? data.auditLogs.filter(l => l && typeof l === 'object') : [];
         const cleanWarehouses = Array.isArray(data.warehouses) ? data.warehouses.filter(w => w && typeof w === 'object') : [];
         const cleanWallpapers = Array.isArray(data.wallpapers) ? data.wallpapers.filter(w => w && typeof w === 'object') : [];
+        const cleanEmployees = Array.isArray(data.employees) ? data.employees.filter(e => e && typeof e === 'object' && e.id != null && e.name) : [];
+        const cleanAttendance = Array.isArray(data.employeeAttendance) ? data.employeeAttendance.filter(a => a && typeof a === 'object' && a.id != null && a.employee_id != null && a.work_date) : [];
+        const cleanSalespeople = Array.isArray(data.salespeople) ? data.salespeople.filter(x => x && typeof x === 'object' && x.name) : [];
 
         const prodCount = cleanProducts.length;
         const txCount = cleanTransactions.length;
@@ -335,7 +425,10 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
             data.backupCounts.transactions !== txCount ||
             data.backupCounts.accounts !== accCount ||
             data.backupCounts.users !== (Array.isArray(data.users) ? data.users.length : -1) ||
-            data.backupCounts.warehouses !== cleanWarehouses.length
+            data.backupCounts.warehouses !== cleanWarehouses.length ||
+            (data.backupCounts.employees !== undefined && data.backupCounts.employees !== cleanEmployees.length) ||
+            (data.backupCounts.employeeAttendance !== undefined && data.backupCounts.employeeAttendance !== cleanAttendance.length) ||
+            (data.backupCounts.salespeople !== undefined && data.backupCounts.salespeople !== cleanSalespeople.length)
         );
         if (missingCore.length > 0 || !hasSettings || invalidCoreRows || countsMismatch) {
             if (typeof window.resetLoginEmergencyRestoreCard === 'function') {
@@ -563,6 +656,7 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
                     if (cleanAuditLogs.length > 0) window.BayanSQLite.bulkPut('auditLogs', cleanAuditLogs);
                     if (cleanWarehouses.length > 0) window.BayanSQLite.bulkPut('warehouses', cleanWarehouses);
                     if (cleanWallpapers.length > 0) window.BayanSQLite.bulkPut('wallpapers', cleanWallpapers);
+                    _restoreEmployeeTables(data);
                     };
                     if (typeof window.BayanSQLite.runInTransaction === 'function') {
                         await window.BayanSQLite.runInTransaction(_runSqliteRestoreBody);
@@ -616,6 +710,7 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
                     if (db.auditLogs && cleanAuditLogs.length > 0) await db.auditLogs.bulkPut(cleanAuditLogs);
                     if (db.warehouses && cleanWarehouses.length > 0) await db.warehouses.bulkPut(cleanWarehouses);
                     if (db.wallpapers && cleanWallpapers.length > 0) await db.wallpapers.bulkPut(cleanWallpapers);
+                    _restoreEmployeeTables(data);
                 }
 
                 // ⚡ 3. تحديث مصفوفات الذاكرة العامة قبل إعادة التشغيل
@@ -917,6 +1012,14 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
                 if (subEl) {
                     subEl.innerHTML = `يرجى الانتظار ثوانٍ لتثبيت كافة الجداول في الذاكرة الدائمة...`;
                 }
+
+                // إعادة بناء نسخة عرض أسماء السيلز من القاعدة بعد الاسترداد، ونسبة العمولة العامة إن وجدت
+                if (data.salespeopleCommPct !== undefined && data.salespeopleCommPct !== null && data.salespeopleCommPct !== '') {
+                    setStore('bayan_salespeople_comm_pct', String(data.salespeopleCommPct));
+                    try { localStorage.setItem('bayan_salespeople_comm_pct', String(data.salespeopleCommPct)); } catch(e) {}
+                }
+                _rebuildSalespeopleCache();
+                _restoreSectionSettings(data);
 
                 // 💾 طلب إذن التخزين الدائم بالمتصفح لمنع حذفه
                 if (navigator.storage && navigator.storage.persist) {
@@ -1570,6 +1673,21 @@ window.compileBayanBackupPayload = async function() {
         return copy;
     });
 
+    // كارت الموظف: جداول حقيقية في JSON حتى تشمل نسخة المتصفح وDrive ونسخة الأمان
+    let employeesData = await _readTableChunked('employees', null, []);
+    employeesData = (employeesData || []).filter(e => e && typeof e === 'object' && e.id != null && e.name);
+    let employeeAttendanceData = await _readTableChunked('employee_attendance', null, []);
+    employeeAttendanceData = (employeeAttendanceData || []).filter(a => a && typeof a === 'object' && a.id != null && a.employee_id != null && a.work_date);
+    let salespeopleData = await _readTableChunked('salespeople', null, []);
+    salespeopleData = (salespeopleData || []).filter(x => x && typeof x === 'object' && x.name);
+    // لو الجدول لسه ما اتعملش والأسماء في نسخة العرض فقط، صدّرها حتى لا تضيع
+    if (salespeopleData.length === 0) {
+        try {
+            const cached = JSON.parse(getStore('bayan_salespeople_list') || localStorage.getItem('bayan_salespeople_list') || '[]');
+            if (Array.isArray(cached)) salespeopleData = cached.map((n,i)=>({id:i+1,name:String(n),is_active:1})).filter(x=>x.name.trim());
+        } catch(e) {}
+    }
+
     const _safeParse = (val, fallback) => {
         if (val === null || val === undefined || val === '') return fallback;
         if (typeof val === 'object') return val;
@@ -1605,7 +1723,10 @@ window.compileBayanBackupPayload = async function() {
             transactions: transactionsData.length,
             accounts: accountsData.length,
             users: securedUsers.length,
-            warehouses: warehousesData.length
+            warehouses: warehousesData.length,
+            employees: employeesData.length,
+            employeeAttendance: employeeAttendanceData.length,
+            salespeople: salespeopleData.length
         },
         hwid: activeHwid,
         deviceMachineId: activeHwid,
@@ -1619,6 +1740,11 @@ window.compileBayanBackupPayload = async function() {
         auditLogs: auditLogData,
         warehouses: warehousesData,
         wallpapers: wallpapersData,
+        employees: employeesData,
+        employeeAttendance: employeeAttendanceData,
+        salespeople: salespeopleData,
+        sectionSettings: _collectSectionSettings(),
+        salespeopleCommPct: getStore('bayan_salespeople_comm_pct') || localStorage.getItem('bayan_salespeople_comm_pct') || '',
         inventoryCategories: (window.inventoryCategories && window.inventoryCategories.length > 0) ? window.inventoryCategories : _safeParse(getStore('bayan_inventory_categories'), []),
         barcodeLabelSettings: _safeParse(getStore('bayan_barcode_label_settings'), {}),
         paymentMethods: _safeParse(getStore('bayan_payment_methods'), []),
@@ -2007,6 +2133,18 @@ window.executeAutoBackupToFile = async function(silent = false, isManual = false
                 } else {
                     alert(`✅ تم حفظ النسخة الاحتياطية بنجاح في: ${backupDirDisplay}`);
                 }
+            } else {
+                // فشل بصوت عالٍ: لا نسخة ناقصة تبدو ناجحة، والمستخدم يعرف ويحاول تاني
+                if (typeof showCustomAlert === 'function') {
+                    showCustomAlert({
+                        type: 'error',
+                        titleText: '❌ النسخة الاحتياطية فشلت',
+                        msg: 'النسخة الاحتياطية فشلت، حاول تاني. لم يتم حفظ أي نسخة ناقصة.',
+                        confirmText: 'تم ✖️'
+                    });
+                } else {
+                    alert('❌ النسخة الاحتياطية فشلت، حاول تاني. لم يتم حفظ أي نسخة ناقصة.');
+                }
             }
         }
         
@@ -2014,6 +2152,18 @@ window.executeAutoBackupToFile = async function(silent = false, isManual = false
         return success;
     } catch(globalBackupErr) {
         console.error("Global backup error:", globalBackupErr);
+        if (!silent) {
+            if (typeof showCustomAlert === 'function') {
+                showCustomAlert({
+                    type: 'error',
+                    titleText: '❌ النسخة الاحتياطية فشلت',
+                    msg: 'النسخة الاحتياطية فشلت، حاول تاني. لم يتم حفظ أي نسخة ناقصة.',
+                    confirmText: 'تم ✖️'
+                });
+            } else {
+                alert('❌ النسخة الاحتياطية فشلت، حاول تاني. لم يتم حفظ أي نسخة ناقصة.');
+            }
+        }
         return false;
     } finally {
         if (!silent) {

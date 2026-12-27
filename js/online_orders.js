@@ -82,6 +82,59 @@
             try { window.open(url, '_blank', 'noopener'); } catch (_) { }
         },
 
+        // بداية الفترة التجريبية: الأصل جدول settings في قاعدة البيانات (زي كود المتجر)،
+        // وlocalStorage مرآة بس. القيمة القديمة في localStorage تترحل للقاعدة مرة واحدة
+        // بنفس قيمتها من غير ما تبدأ من الأول (getStore بيعمل الترحيل ده تلقائياً).
+        _getTrialStartTs() {
+            try {
+                const stored = (typeof getStore === 'function') ? getStore('bayan_store_trial_start') : null;
+                const ts = Number(stored || 0);
+                if (ts > 0) return ts;
+                const localTs = Number(localStorage.getItem('bayan_store_trial_start') || 0);
+                if (localTs > 0) {
+                    if (typeof setStore === 'function') setStore('bayan_store_trial_start', String(localTs));
+                    return localTs;
+                }
+            } catch (_) { }
+            return 0;
+        },
+
+        _setTrialStartTs(ts) {
+            const val = String(ts);
+            try { localStorage.setItem('bayan_store_trial_start', val); } catch (_) { }
+            if (typeof setStore === 'function') setStore('bayan_store_trial_start', val);
+        },
+
+        // كود VIP: الأصل جدول settings في قاعدة البيانات، وlocalStorage مرآة بس.
+        // الكود المتفعل من إصدار قديم وموجود في localStorage بس يترحل للقاعدة مرة
+        // واحدة بنفس قيمته (getStore بيعمل الترحيل ده، وترحيل بدء التشغيل في store.js
+        // بيغطيه حتى لو القسم ما اتفتحش)، فبيدخل النسخة الاحتياطية زي أي إعداد.
+        _getVipCode() {
+            try {
+                const stored = (typeof getStore === 'function') ? getStore('bayan_store_vip_code') : null;
+                if (stored) {
+                    try { localStorage.setItem('bayan_store_vip_code', String(stored)); } catch (_) { }
+                    return String(stored);
+                }
+                const local = localStorage.getItem('bayan_store_vip_code') || '';
+                if (local && typeof setStore === 'function') setStore('bayan_store_vip_code', local);
+                return local;
+            } catch (_) { return ''; }
+        },
+
+        _isVipUnlockedFlag() {
+            try {
+                const stored = (typeof getStore === 'function') ? getStore('bayan_store_vip_unlocked') : null;
+                if (stored !== null && stored !== undefined && stored !== '') {
+                    try { localStorage.setItem('bayan_store_vip_unlocked', String(stored)); } catch (_) { }
+                    return String(stored) === '1';
+                }
+                const local = localStorage.getItem('bayan_store_vip_unlocked') || '';
+                if (local && typeof setStore === 'function') setStore('bayan_store_vip_unlocked', local);
+                return local === '1';
+            } catch (_) { return false; }
+        },
+
         _esc(str) {
             if (typeof escapeHtml === 'function') return escapeHtml(str);
             return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -306,7 +359,7 @@
                                 lastOrderCustomer: latest.customerName || '-',
                                 lastOrderTotal: parseFloat(latest.grandTotal) || 0
                             });
-                        } else if (list.length > 0 || localStorage.getItem('bayan_store_trial_start') || localStorage.getItem('bayan_store_vip_unlocked') === '1') {
+                        } else if (list.length > 0 || this._getTrialStartTs() > 0 || this._isVipUnlockedFlag()) {
                             this.checkDailyTelemetryHeartbeat();
                         }
 
@@ -389,11 +442,10 @@
             let vipCode = '';
             let trialStartTs = 0;
             try {
-                vipCode = localStorage.getItem('bayan_store_vip_code')
-                    || (typeof getStore === 'function' ? (getStore('bayan_store_vip_code') || '') : '');
+                vipCode = this._getVipCode();
                 const cachedHw = this._getSyncMachineId();
                 isVip = Boolean(vipCode && cachedHw && this.verifyOnlineVipCode(vipCode, this.getShopId(), cachedHw));
-                trialStartTs = Number(localStorage.getItem('bayan_store_trial_start') || 0);
+                trialStartTs = this._getTrialStartTs();
             } catch (_) { }
 
             const hasStarted = isVip || trialStartTs > 0 || this.orders.length > 0;
@@ -791,15 +843,14 @@
 
         isStoreUnlocked() {
             try {
-                const savedCode = localStorage.getItem('bayan_store_vip_code')
-                    || (typeof getStore === 'function' ? (getStore('bayan_store_vip_code') || '') : '');
+                const savedCode = this._getVipCode();
                 const cachedHw = this._getSyncMachineId();
                 if (savedCode && cachedHw && this.verifyOnlineVipCode(savedCode, this.getShopId(), cachedHw)) {
                     return true;
                 }
-                const startTs = Number(localStorage.getItem('bayan_store_trial_start') || 0);
+                const startTs = this._getTrialStartTs();
                 if (!startTs) {
-                    localStorage.setItem('bayan_store_trial_start', String(Date.now()));
+                    this._setTrialStartTs(Date.now());
                     return true;
                 }
                 const daysUsed = (Date.now() - startTs) / (1000 * 60 * 60 * 24);

@@ -50,7 +50,8 @@ function initAppStore() {
                             'license_info', 'bayan_used_license_codes', 'bayan_trial_consumed',
                             'bayan_trial_final_count', 'bayan_active', 'bayan_master_license',
                             'bayan_remote_extra_trial_limit', 'bayan_drawer_closures', 'bayan_zreport_saved_phones',
-                            'bayan_shop_id', 'bayan_shop_pin', 'bayan_supabase_config'
+                            'bayan_shop_id', 'bayan_shop_pin', 'bayan_supabase_config',
+                            'bayan_store_trial_start', 'bayan_store_vip_code', 'bayan_store_vip_unlocked'
                         ];
                         const toInsert = [];
                         legacyKeys.forEach(k => {
