@@ -164,7 +164,7 @@
     <link rel="stylesheet" href="fonts/cairo.css?v=5.2.70">
 
     <link rel="stylesheet" href="css/theme_base.css?v=5.2.67">
-    <link rel="stylesheet" href="css/sales_pos.css?v=5.2.67">
+    <link rel="stylesheet" href="css/sales_pos.css?v=5.2.87">
     <link rel="stylesheet" href="css/inventory_products.css?v=5.2.67">
     <link rel="stylesheet" href="css/accounts_reports.css?v=5.2.67">
     <link rel="stylesheet" href="css/ui_modals.css?v=5.2.67">
@@ -1545,10 +1545,10 @@
                     <table class="invoice-table"
                         style="width: 100%; border-collapse: separate; border-spacing: 0; border: 1.5px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.02);">
                         <thead
-                            style="background: linear-gradient(135deg, #0f172a, #1e293b); position: sticky; top: 0; z-index: 10; border-bottom: 2px solid #ef4444;">
+                            style="background: linear-gradient(135deg, #059669, #047857); color: white; position: sticky; top: 0; z-index: 10; border-bottom: 2px solid rgba(255, 255, 255, 0.1);">
                             <tr>
                                 <th
-                                    style="padding: 12px 6px; text-align: center; color: #94a3b8; font-size: 0.8rem; width: 45px;">
+                                    style="padding: 12px 6px; text-align: center; color: white; font-size: 0.8rem; width: 45px;">
                                     #</th>
                                 <th
                                     style="padding: 12px 8px; text-align: center; color: white; font-weight: 800; width: 100px;">
@@ -1556,10 +1556,10 @@
                                 <th style="padding: 12px 10px; text-align: right; color: white; font-weight: 800;">
                                     الصنف</th>
                                 <th class="col-variant-size"
-                                    style="padding: 12px 6px; text-align: center; color: white; font-weight: 800; width: 78px; background: #064e3b;">
+                                    style="padding: 12px 6px; text-align: center; color: white; font-weight: 800; width: 78px;">
                                     المقاس</th>
                                 <th class="col-variant-color"
-                                    style="padding: 12px 6px; text-align: center; color: white; font-weight: 800; width: 118px; min-width: 108px; background: #1e3a8a;">
+                                    style="padding: 12px 6px; text-align: center; color: white; font-weight: 800; width: 118px; min-width: 108px;">
                                     اللون</th>
                                 <th
                                     style="padding: 12px 8px; text-align: center; color: white; font-weight: 800; width: 100px;">
@@ -1577,7 +1577,7 @@
                                     حذف</th>
                             </tr>
                         </thead>
-                        <tbody id="returnCartBody" style="background: white;"></tbody>
+                        <tbody id="returnCartBody"></tbody>
                     </table>
                 </div>
 
@@ -1902,14 +1902,14 @@
                     style="flex: 1; min-height: 0; overflow-y: auto; border: 1.5px solid #e2e8f0; border-radius: 12px; background: white; box-shadow: 0 4px 15px rgba(0,0,0,0.02); margin-top: 10px;">
                     <table class="invoice-table">
                         <thead
-                            style="position: sticky; top: 0; z-index: 10; background: linear-gradient(135deg, #0f172a, #1e293b); color: white; border-bottom: 2px solid #e11d48;">
+                            style="position: sticky; top: 0; z-index: 10; background: linear-gradient(135deg, #059669, #047857); color: white; border-bottom: 2px solid rgba(255, 255, 255, 0.1);">
                             <tr>
-                                <th style="width: 40px; padding: 10px 4px;">#</th>
-                                <th style="width: 100px; padding: 10px 6px;">الكود</th>
-                                <th style="text-align: right; padding: 10px 12px;">الصنف</th>
-                                <th class="col-variant-size" style="width: 78px; background: #064e3b; color: white;">
+                                <th style="width: 40px; padding: 10px 4px; color: white;">#</th>
+                                <th style="width: 100px; padding: 10px 6px; color: white;">الكود</th>
+                                <th style="text-align: right; padding: 10px 12px; color: white;">الصنف</th>
+                                <th class="col-variant-size" style="width: 78px; color: white;">
                                     المقاس</th>
-                                <th class="col-variant-color" style="width: 118px; min-width: 108px; background: #1e3a8a; color: white;">
+                                <th class="col-variant-color" style="width: 118px; min-width: 108px; color: white;">
                                     اللون</th>
                                 <th style="width: 110px;">الوحدة</th>
                                 <th style="width: 90px;" data-i18n="qty">الكمية</th>
