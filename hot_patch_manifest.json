@@ -1,10 +1,10 @@
 {
   "version": "5.2.66",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-27T17:49:33.504Z",
+  "generatedAt": "2026-12-27T18:17:11.852Z",
   "fileCount": 62,
   "files": {
-    "index.html": "1eaf10d66a8fe9a6a44f74ab38e08ca9d6375ad80619d73b33484071666f8086",
+    "index.html": "524e65ef31e928ecb1f4a5784b90322153ca863f3e9e361162a7d5c5cbe3b467",
     "version.json": "a8fb7f622e64c2e344522196758b7a128237352a388493f1d590a31669bedbe2",
     "js/acc_invoices.js": "440f7f93e15b4ae7c7c7166b678a8bcb0d26c09e1a0c9093cd3ab07996ec44d4",
     "js/acc_partners.js": "a506a3e584efbc31ce572d72282e21fb186d448187a3a80fa16e0a927e1491aa",
@@ -61,7 +61,7 @@
     "css/barcode_print.css": "d245b0320389d2e459c8efea883a2a7c85ea718887fb4a3e078db1f2fb1e90fe",
     "css/inventory_products.css": "7ff6b9034962489df9505d206ad74dc66ba67b1ee787cf7c7ab2e7fcfe0591a9",
     "css/premium.css": "8f21e5f73737949644c9d6d2293047af29f6fe9c765f9efa41fb028c4dd22b50",
-    "css/sales_pos.css": "9c1ab09f16e6fc171f2771f355c6100edcd6db1799dfad1d9e0f7f17559a5b8e",
+    "css/sales_pos.css": "1ac1f825dd67f932005343dcdaa47f3ccb7a87c303fa582993eef36f60536acd",
     "css/scrollbars.css": "0e70826796b7738a3b2e4ed301a989c78488db927027b3c856638843473610eb",
     "css/theme_base.css": "d8719e00bef58b0b60d895dc0b44899c2e9e4a98449df4670a4667d23b0a81f0",
     "css/treasury_audit.css": "1e38f65820ea2e63bc068f9c870734d3a1d1c12b6a0152936837e733b99579f9",
