@@ -3,9 +3,9 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.74';
-const STATIC_CACHE = 'bayan-static-v5.2.74';
-const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.74';
+const CACHE_NAME = 'bayan-pos-v5.2.76';
+const STATIC_CACHE = 'bayan-static-v5.2.76';
+const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.76';
 
 // ملفات الكود الأساسية فقط للكاش المسبق في الخلفية.
 // الصور والخلفيات والشعار لا تُنزَّل إجبارياً عند التثبيت؛ تُخزَّن عند أول استخدام فعلي (runtime cache في fetch)

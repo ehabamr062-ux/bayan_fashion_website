@@ -1065,10 +1065,10 @@
                     }
                 } catch (_) { }
                 sec.innerHTML = `
-                    <div class="products-panel" style="width:100%; min-height:70vh; background:#f8fafc; border-radius:16px; border:1.5px solid #e2e8f0; padding:32px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:14px;">
+                    <div class="products-panel" style="width:100%; box-sizing:border-box; min-height:calc(100dvh - var(--header-height, 48px) - 24px); background:var(--surface-color, #f8fafc); border-radius:16px; border:1.5px solid var(--border-color, #e2e8f0); padding:clamp(20px, 4vh, 40px) clamp(16px, 4vw, 32px); display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:14px;">
                         <div style="font-size:3rem;">🔒</div>
-                        <h2 style="margin:0; font-size:1.4rem; font-weight:900; color:#0f172a;">انتهت الفترة التجريبية لباقة المتجر الإلكتروني</h2>
-                        <p style="margin:0; color:#475569; max-width:460px; font-weight:700; line-height:1.7;">للاستمرار في استقبال طلبات الأونلاين ومزامنة الأصناف مع متجرك الإلكتروني، يرجى إدخال كود التفعيل الخاص بك.</p>
+                        <h2 style="margin:0; font-size:clamp(1.15rem, 3vw, 1.4rem); font-weight:900; color:var(--text-primary, #0f172a);">انتهت الفترة التجريبية لباقة المتجر الإلكتروني</h2>
+                        <p style="margin:0; color:var(--text-secondary, #475569); opacity:0.88; max-width:460px; font-weight:700; line-height:1.7;">للاستمرار في استقبال طلبات الأونلاين ومزامنة الأصناف مع متجرك الإلكتروني، يرجى إدخال كود التفعيل الخاص بك.</p>
                         <button type="button" onclick="BayanOnlineOrders.activateStoreVip()" style="background:#059669; color:white; border:none; padding:12px 26px; border-radius:12px; font-weight:900; font-size:1rem; cursor:pointer; font-family:'Cairo',sans-serif;">🔑 إدخال كود التفعيل الآن</button>
                     </div>`;
                 return;

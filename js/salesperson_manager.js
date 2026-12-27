@@ -31,6 +31,13 @@
     }
 
     function safeGetList() {
+        // قاعدة البيانات هي الأصل متى جهزت، وlocalStorage نسخة عرض سريعة فقط
+        try {
+            if (window.BayanSalespeopleDB) {
+                const fromDb = window.BayanSalespeopleDB.list();
+                if (Array.isArray(fromDb)) return fromDb;
+            }
+        } catch (e) { }
         try {
             const raw = typeof getStore === 'function'
                 ? getStore(STORAGE_KEY)
@@ -44,6 +51,12 @@
 
     function safeSaveList(list) {
         const clean = [...new Set(list.map(s => String(s || '').trim()).filter(Boolean))];
+        try {
+            if (window.BayanSalespeopleDB) {
+                const saved = window.BayanSalespeopleDB.save(clean);
+                if (Array.isArray(saved)) return saved;
+            }
+        } catch (e) { }
         try {
             if (typeof setStore === 'function') {
                 setStore(STORAGE_KEY, JSON.stringify(clean));

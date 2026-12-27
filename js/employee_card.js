@@ -9,7 +9,13 @@
     function db() {
         return (window.BayanSQLite && window.BayanSQLite.db) ? window.BayanSQLite.db : null;
     }
-    function markDirty() { if (window.BayanSQLite) window.BayanSQLite._isDirty = true; }
+    function markDirty() {
+        // حفظ فوري في نسخة المتصفح بنفس آلية البرنامج، حتى لا يضيع آخر تسجيل لو أُغلق فجأة.
+        // في desktop الكتابة على القرص فورية أصلاً وschedulePersist لا يضر.
+        if (!window.BayanSQLite) return;
+        window.BayanSQLite._isDirty = true;
+        if (typeof window.BayanSQLite.schedulePersist === 'function') window.BayanSQLite.schedulePersist(50);
+    }
     function esc(s) {
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
             .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -56,11 +62,20 @@
         if (!empCols.includes('salesperson_name')) d.run('ALTER TABLE employees ADD COLUMN salesperson_name TEXT;');
         const attCols = query('PRAGMA table_info(employee_attendance);').map(c => c.name);
         if (!attCols.includes('status')) d.run("ALTER TABLE employee_attendance ADD COLUMN status TEXT DEFAULT 'present';");
+        // أسماء السيلز: قاعدة البيانات هي الأصل، وlocalStorage نسخة عرض سريعة لشاشة البيع
+        d.run(`CREATE TABLE IF NOT EXISTS salespeople (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            is_active INTEGER DEFAULT 1,
+            created_at TEXT,
+            updated_at TEXT
+        );`);
         // فهارس قوية حسب الاستعلامات الفعلية، وإنشاؤها آمن على قاعدة موجودة (IF NOT EXISTS)
         const indexes = [
             // قائمة الموظفين مرتبة بالمفعّل ثم الاسم
             'CREATE INDEX IF NOT EXISTS idx_employees_active_name ON employees(is_active DESC, name ASC);',
             'CREATE INDEX IF NOT EXISTS idx_employees_name ON employees(name);',
+            'CREATE INDEX IF NOT EXISTS idx_salespeople_active_name ON salespeople(is_active DESC, name ASC);',
             // تقرير موظف في شهر وحضور يوم بعينه: أهم استعلام
             'CREATE INDEX IF NOT EXISTS idx_att_emp_date ON employee_attendance(employee_id, work_date);',
             // نفس التقرير مع فلترة/تجميع بالحالة من غير رجوع للجدول
@@ -98,6 +113,68 @@
         if (!ensureTables()) return null;
         return query('SELECT * FROM employees ORDER BY is_active DESC, name ASC;');
     }
+
+    // ---------- أسماء السيلز: القاعدة أصل وlocalStorage نسخة عرض ----------
+    function salesCacheRead() {
+        try {
+            const raw = typeof getStore === 'function' ? getStore('bayan_salespeople_list') : localStorage.getItem('bayan_salespeople_list');
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed.map(x => String(x || '').trim()).filter(Boolean) : [];
+        } catch (e) { return []; }
+    }
+    function salesCacheWrite(list) {
+        try {
+            if (typeof setStore === 'function') setStore('bayan_salespeople_list', JSON.stringify(list));
+            else localStorage.setItem('bayan_salespeople_list', JSON.stringify(list));
+        } catch (e) { }
+    }
+    function dbSalesNames() {
+        if (!ensureTables()) return null;
+        return query('SELECT name FROM salespeople WHERE is_active = 1 ORDER BY name ASC;')
+            .map(r => String(r.name || '').trim()).filter(Boolean);
+    }
+    // ترحيل أي أسماء قديمة في localStorage للقاعدة مرة، ثم كتابة نسخة العرض من القاعدة.
+    // لو اتمسح localStorage أو اختلف، الأسماء ترجع من القاعدة تلقائياً هنا.
+    let salesSynced = false;
+    function syncSalespeople() {
+        if (!ensureTables()) return null;
+        const now = new Date().toISOString();
+        const d = db();
+        salesCacheRead().forEach(n => {
+            try { d.run('INSERT OR IGNORE INTO salespeople (name, is_active, created_at, updated_at) VALUES (?,1,?,?);', [n, now, now]); } catch (e) { }
+        });
+        // أسماء سيلز الموظفين المفعّلين تدخل القاعدة أيضاً
+        query("SELECT COALESCE(NULLIF(TRIM(salesperson_name), ''), name) AS n FROM employees WHERE is_active = 1;")
+            .forEach(r => { const n = String(r.n || '').trim(); if (n) { try { d.run('INSERT OR IGNORE INTO salespeople (name, is_active, created_at, updated_at) VALUES (?,1,?,?);', [n, now, now]); } catch (e) { } } });
+        const list = dbSalesNames() || [];
+        salesCacheWrite(list);
+        salesSynced = true;
+        markDirty();
+        if (typeof window.refreshPosSalespersonDropdown === 'function') window.refreshPosSalespersonDropdown();
+        return list;
+    }
+    window.BayanSalespeopleDB = {
+        list: function () {
+            const list = salesSynced ? dbSalesNames() : syncSalespeople();
+            if (list) salesCacheWrite(list);
+            return list;
+        },
+        save: function (names) {
+            if (!ensureTables()) return null;
+            const clean = [...new Set((names || []).map(x => String(x || '').trim()).filter(Boolean))];
+            const now = new Date().toISOString();
+            const d = db();
+            // القائمة القادمة من إدارة السيلز هي المعتمدة: إدخال الجديد وحذف المحذوف من القاعدة
+            const existing = dbSalesNames() || [];
+            existing.filter(n => !clean.includes(n)).forEach(n => d.run('DELETE FROM salespeople WHERE name = ?;', [n]));
+            clean.forEach(n => d.run('INSERT OR IGNORE INTO salespeople (name, is_active, created_at, updated_at) VALUES (?,1,?,?);', [n, now, now]));
+            salesSynced = true;
+            const list = dbSalesNames() || clean;
+            salesCacheWrite(list);
+            markDirty();
+            return list;
+        }
+    };
 
     function rates(emp) {
         const salary = Number(emp.monthly_salary) || 0;
@@ -472,14 +549,9 @@
         markDirty();
         // يظهر اسم السيلز في قائمة شاشة البيع من غير لمس شاشة البيع
         try {
-            const raw = typeof getStore === 'function' ? getStore('bayan_salespeople_list') : localStorage.getItem('bayan_salespeople_list');
-            const list = raw ? JSON.parse(raw) : [];
-            if (Array.isArray(list) && !list.includes(salesName)) {
-                list.push(salesName);
-                if (typeof setStore === 'function') setStore('bayan_salespeople_list', JSON.stringify(list));
-                else localStorage.setItem('bayan_salespeople_list', JSON.stringify(list));
-                if (typeof window.refreshPosSalespersonDropdown === 'function') window.refreshPosSalespersonDropdown();
-            }
+            const cur = window.BayanSalespeopleDB.list() || [];
+            if (!cur.includes(salesName)) window.BayanSalespeopleDB.save([...cur, salesName]);
+            if (typeof window.refreshPosSalespersonDropdown === 'function') window.refreshPosSalespersonDropdown();
         } catch (e) { }
         document.getElementById('empCardForm').innerHTML = '';
         renderList();
@@ -651,7 +723,7 @@
 
     function boot() {
         injectTile();
-        ensureTables();
+        if (ensureTables()) syncSalespeople();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
     else boot();
@@ -661,6 +733,7 @@
         tries++;
         const okTile = injectTile();
         const okDb = ensureTables();
+        if (okDb && !salesSynced) syncSalespeople();
         if ((okTile && okDb) || tries > 30) clearInterval(timer);
     }, 1000);
 })();
