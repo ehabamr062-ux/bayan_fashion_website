@@ -1116,7 +1116,7 @@
                     }
                 } catch (_) { }
                 sec.innerHTML = `
-                    <div class="products-panel" style="width:100%; box-sizing:border-box; min-height:calc(100dvh - var(--header-height, 48px) - 24px); background:var(--surface-color, #f8fafc); border-radius:16px; border:1.5px solid var(--border-color, #e2e8f0); padding:clamp(20px, 4vh, 40px) clamp(16px, 4vw, 32px); display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:14px;">
+                    <div class="products-panel" style="width:100%; box-sizing:border-box; align-self:stretch; background:var(--surface-color, #f8fafc) !important; border-radius:16px 16px 0 0; border:1.5px solid var(--border-color, #e2e8f0); padding:clamp(20px, 4vh, 40px) clamp(16px, 4vw, 32px); display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:14px;">
                         <div style="font-size:3rem;">🔒</div>
                         <h2 style="margin:0; font-size:clamp(1.15rem, 3vw, 1.4rem); font-weight:900; color:var(--text-primary, #0f172a);">انتهت الفترة التجريبية لباقة المتجر الإلكتروني</h2>
                         <p style="margin:0; color:var(--text-secondary, #475569); opacity:0.88; max-width:460px; font-weight:700; line-height:1.7;">للاستمرار في استقبال طلبات الأونلاين ومزامنة الأصناف مع متجرك الإلكتروني، يرجى إدخال كود التفعيل الخاص بك.</p>
@@ -1139,7 +1139,7 @@
             const profileCardHtml = this._buildMerchantProfileCardHtml(usageStats, this.getShopId());
 
             sec.innerHTML = `
-                <div class="products-panel" style="width:100%; min-height:85vh; background:#f8fafc; border-radius:16px; border:1.5px solid #e2e8f0; padding:16px; display:flex; flex-direction:column; gap:14px;">
+                <div class="products-panel" style="width:100%; box-sizing:border-box; align-self:stretch; background:#f8fafc !important; border-radius:16px 16px 0 0; border:1.5px solid #e2e8f0; padding:16px; display:flex; flex-direction:column; gap:14px;">
                     <!-- الشريط العلوي الموحد والنظيف -->
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%); padding:14px 18px; border-radius:16px; border:1.5px solid #e2e8f0; box-shadow:0 8px 24px rgba(15,23,42,0.06);">
                         <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
