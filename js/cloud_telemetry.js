@@ -8,6 +8,26 @@
     // يمكن تغييره هنا مباشرة أو حفظه في المخزن المحلي 'bayan_telemetry_url'
     const DEFAULT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwVhB9z3O87FZbW6N5AZYYafHBwGWQxirrkpQAW9mm1iCzZ4HzsyJ4nI_8d7GyQmZaurw/exec";
 
+
+    // تحقق صارم من أمر الإدارة قبل تطبيقه: نوع معروف وحدود معقولة فقط
+    const sanitizeRemoteCommand = (result) => {
+        if (!result || typeof result !== 'object') return null;
+        const allowed = ['NORMAL','BLOCK','UNBLOCK','EXTEND_TRIAL','RESET_TRIAL','ACTIVATE'];
+        const command = String(result.command || '').toUpperCase();
+        if (!allowed.includes(command)) return null;
+        const plans = ['الباقة مدى الحياة','الباقة الشهرية','الباقة السنوية'];
+        return {
+            command,
+            rawCommand: String(result.rawCommand || '').slice(0, 120),
+            extraLimit: Math.max(0, Math.min(1000, parseInt(result.extraLimit, 10) || 0)),
+            totalLimit: Math.max(0, Math.min(1200, parseInt(result.totalLimit, 10) || 0)),
+            commandId: String(result.commandId || '').slice(0, 160),
+            plan: plans.includes(result.plan) ? result.plan : '',
+            message: String(result.message || '').slice(0, 300)
+        };
+    };
+    window.__bayanSanitizeRemoteCommand = sanitizeRemoteCommand;
+
     window.CloudTelemetry = {
         _lastPingCount: -1,
         _lastPingTime: 0,
@@ -277,8 +297,9 @@
                 } catch(e) {}
             }
 
-            if (result && result.command && typeof window.applyRemoteAdminCommand === 'function') {
-                window.applyRemoteAdminCommand(result);
+            const safeCmd = sanitizeRemoteCommand(result);
+            if (safeCmd && typeof window.applyRemoteAdminCommand === 'function') {
+                window.applyRemoteAdminCommand(safeCmd);
             }
             return result;
         },
@@ -325,8 +346,9 @@
                 const response = await this.postPayload(url, payload);
 
                 // تطبيق أمر الإدارة عن بُعد إذا كان الرد يحتوي على أمر صالح
-                if (response && response.command && typeof window.applyRemoteAdminCommand === 'function') {
-                    window.applyRemoteAdminCommand(response);
+                const safeResponse = sanitizeRemoteCommand(response);
+                if (safeResponse && typeof window.applyRemoteAdminCommand === 'function') {
+                    window.applyRemoteAdminCommand(safeResponse);
                 }
 
                 this._lastPingCount = trialCount;
@@ -426,7 +448,7 @@
     // 🔒 ممنوع وضع توكن بوت تليجرام بشكل صريح في كود GitHub العام لتجنب سرقته من روبوتات الفحص التلقائي
     // يمر الإرسال تلقائياً عبر خادم Google Apps Script الخاص بالمطور (أو وسيط سري محلي عند التخصيص)
     const RELAY_URL = "";
-    const CHAT_ID = "7322434131";
+    const CHAT_ID = ""; // الشات يقرأ من خصائص Apps Script فقط، لا قيمة ثابتة في الكود العام
 
     const isTestEnvironment = () => {
         try {
@@ -461,7 +483,7 @@
     const TelegramDevNotify = {
         relayUrl: RELAY_URL,
         token: "",
-        chatId: CHAT_ID,
+        chatId: (typeof localStorage !== 'undefined' ? (localStorage.getItem('bayan_tg_dev_chat_id') || '') : ''),
         _lastSentTime: {},
         _firstLaunchScheduled: false,
         _updateAlertScheduled: false,
@@ -653,22 +675,70 @@
             }
             this._lastSentTime[type] = now;
 
-            const payload = {
-                action: target.isDirectTg ? undefined : 'telegram_notify',
+            // الوسيط الجديد لا يقبل وجهة من العميل: الشات من خصائص Apps Script فقط.
+            // النص الحر مسار انتقالي مقيد في الوسيط، والأحداث المنظمة عبر sendEvent.
+            const payload = target.isDirectTg ? {
                 chat_id: this.chatId,
-                text: text,
+                text: String(text).slice(0, 3500),
                 parse_mode: options.parseMode || 'HTML',
-                disable_web_page_preview: options.disablePreview !== false,
-                event_type: type,
-                platform: this.detectPlatform().kind
+                disable_web_page_preview: options.disablePreview !== false
+            } : {
+                action: 'telegram_notify',
+                v: 2,
+                legacy_text: String(text).slice(0, 1000),
+                text: String(text).slice(0, 1000), // توافق انتقالي مع الوسيط القديم، الجديد يتجاهله
+                event_type: String(type).slice(0, 60),
+                platform: this.detectPlatform().kind,
+                machine_id: readSafeStore('bayan_master_hwid') || readSafeStore('bayan_hwid') || readSafeStore('bayan_machine_id') || 'UNKNOWN',
+                nonce: Date.now().toString(36) + Math.random().toString(36).slice(2, 12),
+                ts: Date.now()
             };
-            if (!payload.action) delete payload.action;
 
             try {
                 return await this._postToTarget(target, payload);
             } catch (e) {
                 return false;
             }
+        },
+
+
+        // حدث منظم: الوسيط يبني الرسالة بنفسه من حقول مقيدة، لا نص حر ولا وجهة من العميل
+        sendEvent: async function (eventType, fields = {}, options = {}) {
+            if (isTestEnvironment()) return false;
+            if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+            const target = this._resolveTarget();
+            if (!target) return false;
+            const type = String(eventType || 'general').slice(0, 60);
+            const minInterval = options.minInterval != null ? options.minInterval : 60000;
+            const now = Date.now();
+            if (this._lastSentTime[type] && (now - this._lastSentTime[type] < minInterval)) return false;
+            this._lastSentTime[type] = now;
+            const clean = {};
+            Object.keys(fields || {}).slice(0, 20).forEach((k) => {
+                const v = fields[k];
+                clean[String(k).slice(0, 40)] = (typeof v === 'number' && isFinite(v)) ? v : String(v == null ? '' : v).slice(0, 300);
+            });
+            if (target.isDirectTg) {
+                // مسار مباشر على جهاز المطور فقط: نص مبني محلياً من نفس الحقول
+                const lines = Object.keys(clean).map((k) => k + ': ' + escapeHtml(clean[k]));
+                return this._postToTarget(target, {
+                    chat_id: this.chatId,
+                    text: ('<b>' + escapeHtml(type) + '</b>\n' + lines.join('\n')).slice(0, 3500),
+                    parse_mode: 'HTML',
+                    disable_web_page_preview: true
+                });
+            }
+            return this._postToTarget(target, {
+                action: 'telegram_notify',
+                v: 2,
+                event_type: type,
+                fields: clean,
+                text: ('<b>' + escapeHtml(type) + '</b>\n' + Object.keys(clean).map((k) => k + ': ' + escapeHtml(clean[k])).join('\n')).slice(0, 1000), // توافق انتقالي فقط
+                platform: this.detectPlatform().kind,
+                machine_id: readSafeStore('bayan_master_hwid') || readSafeStore('bayan_hwid') || readSafeStore('bayan_machine_id') || 'UNKNOWN',
+                nonce: Date.now().toString(36) + Math.random().toString(36).slice(2, 12),
+                ts: Date.now()
+            });
         },
 
         /**
@@ -690,7 +760,7 @@
                             `❌ <b>الخطأ:</b> <code>${escapeHtml(errMsg)}</code>\n` +
                             (stack ? `📑 <code>${escapeHtml(stack)}</code>` : '');
 
-                this.send(msg, { type: 'err_' + errMsg.substring(0, 30), minInterval: 10 * 60 * 1000 });
+                this.sendEvent('error', { shop, version, platform: platform.label, context, error: errMsg, stack }, { minInterval: 10 * 60 * 1000 });
             } catch (e) {}
         },
 
@@ -735,7 +805,7 @@
                                 `🌐 <b>المسار:</b> <code>${escapeHtml(originUrl)}</code>\n` +
                                 `🕒 <b>التاريخ:</b> ${new Date().toLocaleString('ar-EG')}`;
 
-                    const sent = await TelegramDevNotify.send(msg, { type: 'first_launch', minInterval: 0 });
+                    const sent = await TelegramDevNotify.sendEvent('first_launch', { platform: platform.label, version, plan, shop, phone, machine: mId, path: originUrl }, { minInterval: 0 });
                     if (sent) {
                         localStorage.setItem('bayan_dev_first_launch_notified', new Date().toISOString());
                         const curVer = await TelegramDevNotify._resolveCurrentVersion();
@@ -817,7 +887,7 @@
                                 `🌐 <b>المسار:</b> <code>${escapeHtml(originUrl)}</code>\n` +
                                 `🕒 <b>الوقت:</b> ${new Date().toLocaleString('ar-EG')}`;
 
-                    const sent = await TelegramDevNotify.send(msg, { type: 'app_version_update_' + curVer, minInterval: 0 });
+                    const sent = await TelegramDevNotify.sendEvent('app_version_update', { platform: platform.label, fromVersion: latestStored, toVersion: curVer, shop, phone, user: activeUser, shopId, plan, machine: mId, path: originUrl }, { minInterval: 0 });
                     if (sent) {
                         localStorage.setItem('bayan_dev_last_reported_version', curVer);
                         if (typeof setStore === 'function') {
@@ -880,7 +950,7 @@
                             `🕒 <b>الوقت:</b> ${new Date().toLocaleString('ar-EG')}`;
 
                 const throttleMs = (eventType === 'first_invoice') ? 0 : (eventType === 'trial_expired' ? 6 * 60 * 60 * 1000 : 120000);
-                return await this.send(msg, { type: 'pos_invoice_' + eventType, minInterval: throttleMs });
+                return await this.sendEvent('pos_invoice_' + eventType, { shop, phone, machine: mId, version, plan, count, maxLimit, remaining: Math.max(0, maxLimit - count) }, { minInterval: throttleMs });
             } catch (e) {
                 return false;
             }

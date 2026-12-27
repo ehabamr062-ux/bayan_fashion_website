@@ -623,6 +623,19 @@
                 };
                 const minInterval = throttleMap[eventType] != null ? throttleMap[eventType] : 60000;
 
+                if (typeof window.TelegramDevNotify.sendEvent === 'function') {
+                    return await window.TelegramDevNotify.sendEvent('online_store_' + eventType, {
+                        shop: profile.shopName, user: profile.userName, phone: profile.phones,
+                        address: profile.shopAddress, shopId: profile.shopId, machine: profile.machineId,
+                        platform: profile.platform, plan: profile.plan, version: profile.appVersion,
+                        storeUrl: profile.storeUrl, status: stats.statusLabel,
+                        daysUsed: stats.daysUsed, daysMax: stats.daysMax,
+                        ordersUsed: stats.ordersUsed, ordersMax: stats.ordersMax,
+                        totalSales: stats.totalSales, publishedProducts: stats.publishedProductsCount,
+                        totalProducts: stats.totalProductsCount,
+                        extra: extraBlock.replace(/<[^>]+>/g, '').trim()
+                    }, { minInterval });
+                }
                 return await window.TelegramDevNotify.send(msg, {
                     type: `online_store_${eventType}`,
                     minInterval
