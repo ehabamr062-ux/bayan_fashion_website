@@ -57,6 +57,13 @@ function _ensureEmployeeTablesForRestore(d) {
     d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, work_date TEXT NOT NULL, check_in TEXT, check_out TEXT, late_minutes INTEGER DEFAULT 0, deduction REAL DEFAULT 0, note TEXT, status TEXT DEFAULT 'present');`);
     d.run(`CREATE TABLE IF NOT EXISTS salespeople (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);`);
+    d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, adj_date TEXT NOT NULL, adj_type TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
+    try {
+        const st=d.prepare('PRAGMA table_info(employees);'); const cols=[];
+        while(st.step()) cols.push(st.getAsObject().name);
+        st.free();
+        if (!cols.includes('attendance_pin_hash')) d.run('ALTER TABLE employees ADD COLUMN attendance_pin_hash TEXT;');
+    } catch(e) {}
     ['CREATE INDEX IF NOT EXISTS idx_employees_active_name ON employees(is_active DESC, name ASC);',
      'CREATE INDEX IF NOT EXISTS idx_employees_name ON employees(name);',
      'CREATE INDEX IF NOT EXISTS idx_salespeople_active_name ON salespeople(is_active DESC, name ASC);',
@@ -65,12 +72,21 @@ function _ensureEmployeeTablesForRestore(d) {
      'CREATE INDEX IF NOT EXISTS idx_att_emp_status_date ON employee_attendance(employee_id, status, work_date);',
      'CREATE INDEX IF NOT EXISTS idx_att_date_status ON employee_attendance(work_date, status);',
      'CREATE INDEX IF NOT EXISTS idx_att_date ON employee_attendance(work_date);',
-     'CREATE INDEX IF NOT EXISTS idx_att_status_date ON employee_attendance(status, work_date);'
+     'CREATE INDEX IF NOT EXISTS idx_att_status_date ON employee_attendance(status, work_date);',
+     'CREATE INDEX IF NOT EXISTS idx_adj_emp_date_type ON employee_adjustments(employee_id, adj_date, adj_type);',
+     'CREATE INDEX IF NOT EXISTS idx_adj_date_type_emp ON employee_adjustments(adj_date, adj_type, employee_id);',
+     'CREATE INDEX IF NOT EXISTS idx_att_emp_period_cover ON employee_attendance(employee_id, work_date, id, status, check_in, check_out, late_minutes, deduction, note);',
+     'CREATE INDEX IF NOT EXISTS idx_att_period_emp_cover ON employee_attendance(work_date, employee_id, id, status, check_in, check_out, late_minutes, deduction, note);',
+     'CREATE INDEX IF NOT EXISTS idx_adj_emp_period_cover ON employee_adjustments(employee_id, adj_date, id, adj_type, amount, note, created_by, created_at, updated_at);',
+     'CREATE INDEX IF NOT EXISTS idx_adj_period_emp_cover ON employee_adjustments(adj_date, employee_id, id, adj_type, amount);',
+     'CREATE INDEX IF NOT EXISTS idx_emp_active_id_name ON employees(is_active DESC, id, name, salesperson_name);',
+     'CREATE INDEX IF NOT EXISTS idx_tx_salesperson_period_cover ON transactions(salesperson, dateISO, type, status, invoiceId, total, partner);',
+     'CREATE INDEX IF NOT EXISTS idx_tx_return_period_cover ON transactions(originalInvoiceId, dateISO, type, status, invoiceId, total);'
     ].forEach(sql => { try { d.run(sql); } catch (e) {} });
 }
 function _restoreEmployeeTables(data) {
     // نسخة قديمة من غير الجداول: لا نمس الحالي. جدول حاضر (حتى فاضي) يستبدل بنسخته بأرقامه وروابطه.
-    const present = ['employees','employeeAttendance','salespeople'].filter(k => Array.isArray(data[k]));
+    const present = ['employees','employeeAttendance','employeeAdjustments','salespeople'].filter(k => Array.isArray(data[k]));
     if (!present.length) return false;
     const d = window.BayanSQLite && window.BayanSQLite.db;
     if (!d) throw new Error('قاعدة SQLite غير جاهزة لاسترداد بيانات الموظفين');
@@ -78,14 +94,20 @@ function _restoreEmployeeTables(data) {
     if (Array.isArray(data.employees)) {
         d.run('DELETE FROM employees;');
         data.employees.filter(e => e && e.id != null && e.name).forEach(e => d.run(
-            'INSERT OR REPLACE INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
-            [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null]));
+            'INSERT OR REPLACE INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,attendance_pin_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+            [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null, e.attendance_pin_hash||null]));
     }
     if (Array.isArray(data.employeeAttendance)) {
         d.run('DELETE FROM employee_attendance;');
         data.employeeAttendance.filter(a => a && a.id != null && a.employee_id != null && a.work_date).forEach(a => d.run(
             'INSERT OR REPLACE INTO employee_attendance (id,employee_id,work_date,check_in,check_out,late_minutes,deduction,note,status) VALUES (?,?,?,?,?,?,?,?,?);',
             [a.id, a.employee_id, String(a.work_date), a.check_in||null, a.check_out||null, Number(a.late_minutes)||0, Number(a.deduction)||0, a.note||null, a.status||'present']));
+    }
+    if (Array.isArray(data.employeeAdjustments)) {
+        d.run('DELETE FROM employee_adjustments;');
+        data.employeeAdjustments.filter(a => a && a.id != null && a.employee_id != null && a.adj_date && (a.adj_type === 'advance' || a.adj_type === 'bonus')).forEach(a => d.run(
+            'INSERT OR REPLACE INTO employee_adjustments (id,employee_id,adj_date,adj_type,amount,note,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?);',
+            [a.id, a.employee_id, String(a.adj_date), a.adj_type, Math.abs(Number(a.amount)||0), a.note||null, a.created_by||null, a.created_at||null, a.updated_at||null]));
     }
     if (Array.isArray(data.salespeople)) {
         d.run('DELETE FROM salespeople;');
@@ -405,6 +427,7 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
         const cleanEmployees = Array.isArray(data.employees) ? data.employees.filter(e => e && typeof e === 'object' && e.id != null && e.name) : [];
         const cleanAttendance = Array.isArray(data.employeeAttendance) ? data.employeeAttendance.filter(a => a && typeof a === 'object' && a.id != null && a.employee_id != null && a.work_date) : [];
         const cleanSalespeople = Array.isArray(data.salespeople) ? data.salespeople.filter(x => x && typeof x === 'object' && x.name) : [];
+        const cleanAdjustments = Array.isArray(data.employeeAdjustments) ? data.employeeAdjustments.filter(a => a && typeof a === 'object' && a.id != null && a.employee_id != null && a.adj_date && (a.adj_type === 'advance' || a.adj_type === 'bonus')) : [];
 
         const prodCount = cleanProducts.length;
         const txCount = cleanTransactions.length;
@@ -428,7 +451,8 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
             data.backupCounts.warehouses !== cleanWarehouses.length ||
             (data.backupCounts.employees !== undefined && data.backupCounts.employees !== cleanEmployees.length) ||
             (data.backupCounts.employeeAttendance !== undefined && data.backupCounts.employeeAttendance !== cleanAttendance.length) ||
-            (data.backupCounts.salespeople !== undefined && data.backupCounts.salespeople !== cleanSalespeople.length)
+            (data.backupCounts.salespeople !== undefined && data.backupCounts.salespeople !== cleanSalespeople.length) ||
+            (data.backupCounts.employeeAdjustments !== undefined && data.backupCounts.employeeAdjustments !== cleanAdjustments.length)
         );
         if (missingCore.length > 0 || !hasSettings || invalidCoreRows || countsMismatch) {
             if (typeof window.resetLoginEmergencyRestoreCard === 'function') {
@@ -1678,6 +1702,8 @@ window.compileBayanBackupPayload = async function() {
     employeesData = (employeesData || []).filter(e => e && typeof e === 'object' && e.id != null && e.name);
     let employeeAttendanceData = await _readTableChunked('employee_attendance', null, []);
     employeeAttendanceData = (employeeAttendanceData || []).filter(a => a && typeof a === 'object' && a.id != null && a.employee_id != null && a.work_date);
+    let employeeAdjustmentsData = await _readTableChunked('employee_adjustments', null, []);
+    employeeAdjustmentsData = (employeeAdjustmentsData || []).filter(a => a && typeof a === 'object' && a.id != null && a.employee_id != null && a.adj_date && (a.adj_type === 'advance' || a.adj_type === 'bonus'));
     let salespeopleData = await _readTableChunked('salespeople', null, []);
     salespeopleData = (salespeopleData || []).filter(x => x && typeof x === 'object' && x.name);
     // لو الجدول لسه ما اتعملش والأسماء في نسخة العرض فقط، صدّرها حتى لا تضيع
@@ -1726,6 +1752,7 @@ window.compileBayanBackupPayload = async function() {
             warehouses: warehousesData.length,
             employees: employeesData.length,
             employeeAttendance: employeeAttendanceData.length,
+            employeeAdjustments: employeeAdjustmentsData.length,
             salespeople: salespeopleData.length
         },
         hwid: activeHwid,
@@ -1742,6 +1769,7 @@ window.compileBayanBackupPayload = async function() {
         wallpapers: wallpapersData,
         employees: employeesData,
         employeeAttendance: employeeAttendanceData,
+        employeeAdjustments: employeeAdjustmentsData,
         salespeople: salespeopleData,
         sectionSettings: _collectSectionSettings(),
         salespeopleCommPct: getStore('bayan_salespeople_comm_pct') || localStorage.getItem('bayan_salespeople_comm_pct') || '',
