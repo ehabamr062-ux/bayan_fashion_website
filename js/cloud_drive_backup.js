@@ -556,6 +556,15 @@
          * @param {string} triggerType 'manual' | 'auto_shift' | 'auto_interval' | 'auto_resume'
          */
         uploadBackup: async function (triggerType = 'manual') {
+            // الرفع اليدوي للمدير فقط لأن النسخة فيها مرتبات وبيانات كل الموظفين؛ التلقائي يفضل شغال.
+            const u = window.currentUser;
+            const role = u ? String(u.role || '').toLowerCase().trim() : '';
+            const isManager = !!u && (role === 'admin' || role === 'manager' || role === 'owner' ||
+                role === 'مدير' || role === 'مدير النظام' || u.isAdmin === true || u.id === 'admin');
+            if (triggerType === 'manual' && u && !isManager) {
+                this.showNotification("🚫 رفع النسخة الاحتياطية يدوياً للمدير فقط لحماية خصوصية الموظفين!", "error");
+                return false;
+            }
             if (this.state.isUploading) {
                 if (triggerType === 'manual') this.showNotification("⏳ جاري رفع نسخة احتياطية بالفعل، يرجى الانتظار...", "warning");
                 return false;

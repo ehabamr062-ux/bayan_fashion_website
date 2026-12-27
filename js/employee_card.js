@@ -24,6 +24,23 @@
         const v = Number(n) || 0;
         return v.toLocaleString('ar-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
+    // صورة الموظف/الكاشير: نسخة مصغرة فقط في قاعدة البيانات حتى يفضل البرنامج خفيفاً
+    const EMP_PHOTO_MAX_CHARS = 360000;
+    function validEmployeePhoto(value) {
+        return typeof value === 'string' && value.length <= EMP_PHOTO_MAX_CHARS &&
+            /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
+    }
+    function employeeInitial(name) {
+        const clean = String(name || '').trim();
+        return clean ? Array.from(clean)[0] : '؟';
+    }
+    function employeePhotoHtml(emp, className) {
+        const cls = className || 'emp-avatar';
+        if (emp && validEmployeePhoto(emp.photo_data)) {
+            return `<img class="${cls}" src="${emp.photo_data}" alt="صورة ${esc(emp.name || 'الموظف')}">`;
+        }
+        return `<span class="${cls} emp-avatar-fallback" aria-hidden="true">${esc(employeeInitial(emp && emp.name))}</span>`;
+    }
 
     // ---------- الصلاحيات: نفس نظام البرنامج (currentUser.role) ----------
     function currentAppUser() {
@@ -45,6 +62,22 @@
     function actorName() {
         const u = currentAppUser();
         return u && (u.name || u.username) ? String(u.name || u.username) : '';
+    }
+    function normalizeIdentity(value) {
+        return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    }
+    // الكاشير لا يرى قائمة الموظفين أبداً: إما كرته وحده لو اسمه مربوط بموظف واحد،
+    // أو شاشة رقم سري عامة من غير أي اسم لو الربط غير مؤكد.
+    function currentCashierEmployee(list) {
+        if (isManager()) return null;
+        const u = currentAppUser();
+        const identities = [u && u.name, u && u.username].map(normalizeIdentity).filter(Boolean);
+        if (!identities.length) return null;
+        const employees = Array.isArray(list) ? list : (listEmployees() || []);
+        const matches = employees.filter(emp =>
+            identities.includes(normalizeIdentity(emp.name)) ||
+            identities.includes(normalizeIdentity(emp.salesperson_name)));
+        return matches.length === 1 ? matches[0] : null;
     }
     // بصمة الرقم السري (لا يُحفظ الرقم نفسه أبداً في القاعدة أو النسخة الاحتياطية)
     function pinHash(pin) {
@@ -98,6 +131,8 @@
         if (!empCols.includes('salesperson_name')) d.run('ALTER TABLE employees ADD COLUMN salesperson_name TEXT;');
         // الرقم السري للحضور: يُحفظ كبصمة فقط، لا كنص صريح
         if (!empCols.includes('attendance_pin_hash')) d.run('ALTER TABLE employees ADD COLUMN attendance_pin_hash TEXT;');
+        // صورة الموظف/الكاشير المصغرة (data URL صغيرة) داخل نفس جدول الموظفين
+        if (!empCols.includes('photo_data')) d.run('ALTER TABLE employees ADD COLUMN photo_data TEXT;');
         // السلف والمكافآت: سجلات حقيقية في قاعدة البيانات تدخل النسخ الاحتياطي والاستعادة
         d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -299,26 +334,45 @@
         return true;
     }
 
-    // الدخول والخروج لا يتمّان إلا برقم الموظف السري نفسه
+    // الدخول والخروج لا يتمّان إلا برقم الموظف السري نفسه.
+    // الكاشير لا يختار موظفاً من قائمة: إما كرته وحده، أو الرقم السري يعرّفه من غير عرض أي أسماء.
     let pendingPinAction = null;
     const pinAttempts = {};
     function requestPin(id, action) {
-        const emp = getEmp(id); if (!emp) return;
-        if (!emp.attendance_pin_hash) {
-            alert('الموظف ده لسه ما عندوش رقم سري للحضور. المدير يضبطه من «تعديل» الموظف الأول.');
+        const manager = isManager();
+        let emp = null;
+        if (!manager) {
+            const own = currentCashierEmployee();
+            if (id != null && (!own || String(own.id) !== String(id))) {
+                alert('تقدر تسجل دخول وخروج لنفسك بس برقمك السري.');
+                return;
+            }
+            emp = own;
+            id = own ? own.id : null;
+        } else {
+            emp = getEmp(id);
+            if (!emp) return;
+        }
+        if (emp && !emp.attendance_pin_hash) {
+            alert(manager
+                ? 'الموظف ده لسه ما عندوش رقم سري للحضور. المدير يضبطه من «تعديل» الموظف الأول.'
+                : 'رقمك السري للحضور لسه ما اتضبطش. كلّم المدير يضبطه لك الأول.');
             return;
         }
-        const lock = pinAttempts[id];
+        const attemptKey = id == null ? 'pin-only' : String(id);
+        const lock = pinAttempts[attemptKey];
         if (lock && lock.until > Date.now()) {
             alert('محاولات غلط كتير. استنى دقيقة وجرّب تاني.');
             return;
         }
-        pendingPinAction = { id, action };
+        pendingPinAction = { id, action, attemptKey };
         ensureOverlay();
         const box = document.getElementById('empPinBox');
         if (!box) return;
+        const title = (action === 'in' ? '🟢 تسجيل دخول' : '🟠 تسجيل خروج') +
+            (emp ? ' — ' + esc(emp.name) : ' برقمك السري');
         box.innerHTML = `<form class="emp-form" style="border-style:solid" onsubmit="return window.empCardPinSubmit(event)">
-            <label>${action === 'in' ? '🟢 تسجيل دخول' : '🟠 تسجيل خروج'} — ${esc(emp.name)}
+            <label>${title}
                 <input id="empPinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8" required placeholder="اكتب رقمك السري">
             </label>
             <div style="display:flex;gap:8px;align-items:end">
@@ -336,27 +390,41 @@
     window.empCardPinSubmit = function (ev) {
         ev.preventDefault();
         if (!pendingPinAction) return false;
-        const emp = getEmp(pendingPinAction.id);
         const input = document.getElementById('empPinInput');
         const pin = input ? input.value.trim() : '';
-        if (!emp || !emp.attendance_pin_hash || pinHash(pin) !== emp.attendance_pin_hash) {
-            const rec = pinAttempts[pendingPinAction.id] || { count: 0, until: 0 };
+        const hash = pinHash(pin);
+        let emp = null;
+        if (pendingPinAction.id != null) {
+            emp = getEmp(pendingPinAction.id);
+            if (emp && emp.attendance_pin_hash !== hash) emp = null;
+        } else {
+            const matches = query(
+                'SELECT * FROM employees WHERE attendance_pin_hash = ? ORDER BY id ASC LIMIT 2;', [hash]);
+            emp = matches.length === 1 ? matches[0] : null;
+        }
+        if (emp && !isManager()) {
+            const own = currentCashierEmployee();
+            if (own && String(own.id) !== String(emp.id)) emp = null;
+        }
+        if (!emp) {
+            const key = pendingPinAction.attemptKey || 'pin-only';
+            const rec = pinAttempts[key] || { count: 0, until: 0 };
             rec.count++;
             if (rec.count >= 5) { rec.until = Date.now() + 60000; rec.count = 0; }
-            pinAttempts[pendingPinAction.id] = rec;
+            pinAttempts[key] = rec;
             alert('الرقم السري غلط. كل موظف يسجل برقمه هو بس.');
             if (input) { input.value = ''; input.focus(); }
             return false;
         }
-        delete pinAttempts[pendingPinAction.id];
+        delete pinAttempts[pendingPinAction.attemptKey];
         const action = pendingPinAction.action;
-        const id = pendingPinAction.id;
+        const id = emp.id;
         window.empCardPinCancel();
         if (action === 'in') doCheckIn(id); else doCheckOut(id);
         return false;
     };
-    window.empCardCheckIn = function (id) { requestPin(id, 'in'); };
-    window.empCardCheckOut = function (id) { requestPin(id, 'out'); };
+    window.empCardCheckIn = function (id) { requestPin(id == null ? null : id, 'in'); };
+    window.empCardCheckOut = function (id) { requestPin(id == null ? null : id, 'out'); };
 
     function doCheckIn(id) {
         const emp = getEmp(id); if (!emp) return;
@@ -631,6 +699,11 @@
         body.dark-mode .emp-wrap{background:#0f172a;color:#f1f5f9}
         .emp-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
         .emp-title{font-size:1.35rem;font-weight:950}
+        .emp-add-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;padding:12px 14px;border:1.5px solid #bae6fd;border-radius:14px;background:#f0f9ff}
+        body.dark-mode .emp-add-bar{background:#082f49;border-color:#0369a1}
+        .emp-add-bar-text{font-weight:950;font-size:1rem;line-height:1.5}
+        .emp-add-bar .emp-btn{padding:11px 22px;font-size:1rem;white-space:nowrap}
+        @media (max-width:560px){.emp-add-bar{align-items:stretch}.emp-add-bar-text{width:100%;text-align:center}.emp-add-bar .emp-btn{width:100%}}
         .emp-btn{border:none;border-radius:10px;padding:9px 16px;font-family:inherit;font-weight:900;cursor:pointer;font-size:.92rem}
         .emp-btn-primary{background:#0284c7;color:#fff}
         .emp-btn-ghost{background:#e2e8f0;color:#0f172a}
@@ -642,6 +715,17 @@
         body.dark-mode .emp-card{background:#1e293b;border-color:#334155}
         .emp-card.off{opacity:.55}
         .emp-name{font-size:1.1rem;font-weight:950;margin-bottom:6px}
+        .emp-person{display:flex;align-items:center;gap:11px;margin-bottom:8px;min-width:0}
+        .emp-person .emp-name{margin:0;overflow-wrap:anywhere}
+        .emp-avatar{width:54px;height:54px;flex:0 0 54px;border-radius:50%;object-fit:cover;border:2.5px solid #38bdf8;background:#e0f2fe}
+        .emp-avatar-fallback{display:inline-flex;align-items:center;justify-content:center;color:#0369a1;font-size:1.45rem;font-weight:950}
+        body.dark-mode .emp-avatar{background:#082f49}
+        body.dark-mode .emp-avatar-fallback{color:#7dd3fc}
+        .emp-avatar-lg{width:76px;height:76px;flex-basis:76px;font-size:2rem}
+        .emp-photo-field{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+        .emp-photo-field .emp-avatar{width:76px;height:76px;flex-basis:76px}
+        .emp-photo-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+        .emp-photo-note{font-size:.82rem;font-weight:800;opacity:.78;line-height:1.6}
         .emp-row{display:flex;justify-content:space-between;gap:8px;font-size:.92rem;padding:3px 0}
         .emp-row b{font-weight:900}
         .emp-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
@@ -691,6 +775,7 @@
                 <div class="emp-title">🪪 كارت موظف</div>
                 <div id="empManagerTools" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"></div>
             </div>
+            <div id="empAddEmployeeBar"></div>
             <div id="empPinBox"></div>
             <div id="empCardForm"></div>
             <div id="empCardDetail"></div>
@@ -753,14 +838,21 @@
 
     function renderManagerTools() {
         const tools = document.getElementById('empManagerTools');
+        const addBar = document.getElementById('empAddEmployeeBar');
         if (!tools) return;
         if (!isManager()) {
+            if (addBar) addBar.innerHTML = '';
             tools.innerHTML = '<button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardClose()">✕ إغلاق</button>';
             return;
         }
+        if (addBar) {
+            addBar.innerHTML = `<div class="emp-add-bar">
+                <div class="emp-add-bar-text">موظف جديد؟ ضيفه من هنا</div>
+                <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardShowForm()">➕ إضافة موظف</button>
+            </div>`;
+        }
         const period = allPeriodState || monthPeriod(todayStr().slice(0, 7));
         tools.innerHTML = `
-            <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardShowForm()">➕ إضافة موظف</button>
             <label style="display:flex;flex-direction:column;gap:4px;font-weight:900;font-size:.85rem">فترة تقرير الكل
                 <select id="empAllPreset" onchange="window.empCardAllPresetChange()" style="padding:8px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit">${periodOptions(period.preset)}</select>
             </label>
@@ -782,6 +874,36 @@
         if (!manager) {
             const form = document.getElementById('empCardForm'); if (form) form.innerHTML = '';
             const detail = document.getElementById('empCardDetail'); if (detail) detail.innerHTML = '';
+            if (!ensureTables()) {
+                box.innerHTML = '<div class="emp-empty">قاعدة البيانات لسه بتجهز… افتح القسم تاني بعد ثواني.</div>';
+                return;
+            }
+            const own = currentCashierEmployee();
+            if (!own) {
+                box.innerHTML = `<div class="emp-grid"><div class="emp-card">
+                    <div class="emp-name">🪪 تسجيل حضورك</div>
+                    <div class="emp-row"><span>الخصوصية</span><b>بيانات الموظفين التانيين مش بتظهر هنا</b></div>
+                    <div class="emp-row"><span>الدخول والخروج</span><b>برقمك السري بس</b></div>
+                    <div class="emp-actions">
+                        <button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn()">🟢 دخول</button>
+                        <button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut()">🟠 خروج</button>
+                    </div>
+                </div></div>`;
+                return;
+            }
+            const att = getAttendance(own.id, todayStr());
+            const todayTxt = !att || !att.check_in ? 'لسه ما حضرتش النهاردة'
+                : 'دخول ' + att.check_in + (att.check_out ? ' / خروج ' + att.check_out : ' / لسه شغال');
+            box.innerHTML = `<div class="emp-grid"><div class="emp-card ${own.is_active ? '' : 'off'}">
+                <div class="emp-person">${employeePhotoHtml(own)}<div class="emp-name">${esc(own.name)} ${own.is_active ? '' : '(موقوف)'}</div></div>
+                <div class="emp-row"><span>النهاردة</span><b>${esc(todayTxt)}</b></div>
+                <div class="emp-row"><span>الخصوصية</span><b>ده كرتك انت بس</b></div>
+                <div class="emp-actions">
+                    <button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${own.id})">🟢 دخول</button>
+                    <button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${own.id})">🟠 خروج</button>
+                </div>
+            </div></div>`;
+            return;
         }
         const list = listEmployees();
         if (list === null) {
@@ -789,7 +911,7 @@
             return;
         }
         if (!list.length) {
-            box.innerHTML = '<div class="emp-empty">' + (manager ? 'لسه مفيش موظفين. دوس «إضافة موظف» وابدأ.' : 'لسه مفيش موظفين. المدير يضيفهم الأول.') + '</div>';
+            box.innerHTML = '<div class="emp-empty">لسه مفيش موظفين. دوس «إضافة موظف» وابدأ.</div>';
             return;
         }
         box.innerHTML = '<div class="emp-grid">' + list.map(emp => {
@@ -797,19 +919,8 @@
             const att = getAttendance(emp.id, todayStr());
             const todayTxt = !att || !att.check_in ? 'لسه ما حضرش النهاردة'
                 : 'دخول ' + att.check_in + (att.check_out ? ' / خروج ' + att.check_out : ' / لسه شغال');
-            if (!manager) {
-                return `<div class="emp-card ${emp.is_active ? '' : 'off'}">
-                    <div class="emp-name">${esc(emp.name)} ${emp.is_active ? '' : '(موقوف)'}</div>
-                    <div class="emp-row"><span>النهاردة</span><b>${esc(todayTxt)}</b></div>
-                    <div class="emp-row"><span>الرقم السري</span><b>${emp.attendance_pin_hash ? 'محفوظ ✓' : 'لسه ما اتضبطش'}</b></div>
-                    <div class="emp-actions">
-                        <button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 دخول</button>
-                        <button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 خروج</button>
-                    </div>
-                </div>`;
-            }
             return `<div class="emp-card ${emp.is_active ? '' : 'off'}">
-                <div class="emp-name">${esc(emp.name)} ${emp.is_active ? '' : '(موقوف)'}</div>
+                <div class="emp-person">${employeePhotoHtml(emp)}<div class="emp-name">${esc(emp.name)} ${emp.is_active ? '' : '(موقوف)'}</div></div>
                 <div class="emp-row"><span>المرتب الشهري</span><b>${money(emp.monthly_salary)} جنيه</b></div>
                 <div class="emp-row"><span>الحساب المعتمد</span><b>${r.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'} — الساعة ${money(r.hourlyRate)} جنيه${r.manualHour ? ' (يدوي)' : ' (من المرتب)'}</b></div>
                 <div class="emp-row"><span>ميعاد الحضور</span><b>${esc(emp.shift_start || '—')}</b></div>
@@ -843,10 +954,92 @@
         if (ov) ov.classList.remove('open');
     };
 
+    // undefined = الصورة الحالية تفضل، نص = صورة جديدة مصغرة، null = حذف الصورة
+    let pendingEmployeePhoto = undefined;
+    function setEmployeePhotoPreview(photoData, name) {
+        const box = document.getElementById('empPhotoPreview');
+        if (!box) return;
+        box.innerHTML = employeePhotoHtml({ name: name || 'الموظف', photo_data: photoData }, 'emp-avatar emp-avatar-lg');
+        const removeBtn = document.getElementById('empPhotoRemoveBtn');
+        if (removeBtn) removeBtn.style.display = validEmployeePhoto(photoData) ? '' : 'none';
+    }
+    window.empCardPhotoRemove = function () {
+        if (!requireManager()) return;
+        pendingEmployeePhoto = null;
+        const input = document.getElementById('empFPhoto');
+        if (input) input.value = '';
+        const nameEl = document.getElementById('empFName');
+        setEmployeePhotoPreview(null, nameEl ? nameEl.value : '');
+    };
+    window.empCardPhotoChange = async function (input) {
+        if (!requireManager()) { if (input) input.value = ''; return; }
+        const file = input && input.files && input.files[0];
+        if (!file) return;
+        if (!/^image\//.test(file.type || '')) {
+            alert('اختر ملف صورة بس.');
+            input.value = '';
+            return;
+        }
+        if (file.size > 15 * 1024 * 1024) {
+            alert('الصورة كبيرة قوي. اختر صورة أقل من 15 ميجا.');
+            input.value = '';
+            return;
+        }
+        try {
+            let bitmap = null;
+            let img = null;
+            let objectUrl = '';
+            if (typeof createImageBitmap === 'function') {
+                try { bitmap = await createImageBitmap(file); } catch (e) { bitmap = null; }
+            }
+            if (!bitmap) {
+                objectUrl = URL.createObjectURL(file);
+                img = new Image();
+                await new Promise((resolve, reject) => {
+                    img.onload = resolve;
+                    img.onerror = reject;
+                    img.src = objectUrl;
+                });
+            }
+            const source = bitmap || img;
+            const srcW = source.width || source.naturalWidth;
+            const srcH = source.height || source.naturalHeight;
+            if (!srcW || !srcH) throw new Error('bad image size');
+            const side = Math.min(srcW, srcH);
+            const sx = Math.round((srcW - side) / 2);
+            const sy = Math.round((srcH - side) / 2);
+            let outSize = 320;
+            let dataUrl = '';
+            while (outSize >= 160) {
+                const canvas = document.createElement('canvas');
+                canvas.width = outSize;
+                canvas.height = outSize;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, outSize, outSize);
+                ctx.drawImage(source, sx, sy, side, side, 0, 0, outSize, outSize);
+                dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                if (dataUrl.length <= 300000) break;
+                outSize = Math.round(outSize * 0.75);
+            }
+            if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            if (!validEmployeePhoto(dataUrl)) throw new Error('photo too large');
+            pendingEmployeePhoto = dataUrl;
+            const nameEl = document.getElementById('empFName');
+            setEmployeePhotoPreview(dataUrl, nameEl ? nameEl.value : '');
+        } catch (e) {
+            console.error('[EmployeeCard photo]', e);
+            alert('ما قدرناش نقرأ الصورة دي. جرّب صورة JPG أو PNG تانية.');
+            input.value = '';
+        }
+    };
+
     window.empCardShowForm = function (id) {
         if (!requireManager()) return;
         ensureOverlay();
-        let emp = { name: '', monthly_salary: '', shift_start: '09:00', work_hours: 8, commission_pct: 0, is_active: 1, late_grace_minutes: 0, weekly_off_day: 5, hourly_rate: '', pay_mode: 'monthly', salesperson_name: '' };
+        let emp = { name: '', monthly_salary: '', shift_start: '09:00', work_hours: 8, commission_pct: 0, is_active: 1, late_grace_minutes: 0, weekly_off_day: 5, hourly_rate: '', pay_mode: 'monthly', salesperson_name: '', photo_data: null };
+        pendingEmployeePhoto = undefined;
         if (id) {
             const rows = query('SELECT * FROM employees WHERE id = ?;', [id]);
             if (rows.length) emp = rows[0];
@@ -854,6 +1047,18 @@
         document.getElementById('empCardForm').innerHTML = `
         <form class="emp-form" onsubmit="return window.empCardSave(event, ${id || 'null'})">
             <label>اسم الموظف<input id="empFName" required value="${esc(emp.name)}" placeholder="مثال: أحمد"></label>
+            <div>
+                <div style="font-weight:900;font-size:.9rem;margin-bottom:7px">صورة الموظف / الكاشير</div>
+                <div class="emp-photo-field">
+                    <span id="empPhotoPreview">${employeePhotoHtml(emp, 'emp-avatar emp-avatar-lg')}</span>
+                    <span class="emp-photo-actions">
+                        <label class="emp-btn emp-btn-primary" for="empFPhoto" style="cursor:pointer">📷 ${validEmployeePhoto(emp.photo_data) ? 'تغيير الصورة' : 'رفع صورة'}</label>
+                        <button type="button" id="empPhotoRemoveBtn" class="emp-btn emp-btn-danger" onclick="window.empCardPhotoRemove()" style="${validEmployeePhoto(emp.photo_data) ? '' : 'display:none'}">حذف الصورة</button>
+                    </span>
+                </div>
+                <input id="empFPhoto" type="file" accept="image/*" onchange="window.empCardPhotoChange(this)" style="display:none">
+                <div class="emp-photo-note">المدير بس يرفعها أو يغيرها أو يحذفها، وبتتصغر قبل الحفظ عشان البرنامج يفضل خفيف.</div>
+            </div>
             <label>المرتب الشهري (جنيه)<input id="empFSalary" type="number" min="0" step="any" required value="${esc(emp.monthly_salary)}" placeholder="4000"></label>
             <label>سعر الساعة يدوياً (جنيه) — فاضي يعني من المرتب<input id="empFHourly" type="number" min="0" step="any" value="${esc(emp.hourly_rate || '')}" placeholder="مثال: 25"></label>
             <div>
@@ -881,7 +1086,9 @@
                 <button type="button" class="emp-btn emp-btn-ghost" onclick="document.getElementById('empCardForm').innerHTML=''">إلغاء</button>
             </div>
         </form>`;
-        const n = document.getElementById('empFName'); if (n) n.focus();
+        const formBox = document.getElementById('empCardForm');
+        if (formBox && formBox.scrollIntoView) formBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const n = document.getElementById('empFName'); if (n) n.focus({ preventScroll: true });
     };
 
     window.empCardSave = function (ev, id) {
@@ -919,11 +1126,14 @@
         if (id) {
             const oldEmp = getEmp(id);
             const finalPinHash = clearPin ? null : (newPinHash || (oldEmp ? oldEmp.attendance_pin_hash || null : null));
-            d.run('UPDATE employees SET name=?, monthly_salary=?, shift_start=?, work_hours=?, commission_pct=?, is_active=?, late_grace_minutes=?, weekly_off_day=?, hourly_rate=?, pay_mode=?, salesperson_name=?, attendance_pin_hash=?, updated_at=? WHERE id=?;',
-                [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, finalPinHash, now, id]);
+            const finalPhoto = pendingEmployeePhoto === undefined
+                ? (oldEmp && validEmployeePhoto(oldEmp.photo_data) ? oldEmp.photo_data : null)
+                : pendingEmployeePhoto;
+            d.run('UPDATE employees SET name=?, monthly_salary=?, shift_start=?, work_hours=?, commission_pct=?, is_active=?, late_grace_minutes=?, weekly_off_day=?, hourly_rate=?, pay_mode=?, salesperson_name=?, attendance_pin_hash=?, photo_data=?, updated_at=? WHERE id=?;',
+                [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, finalPinHash, finalPhoto, now, id]);
         } else {
-            d.run('INSERT INTO employees (name, monthly_salary, shift_start, work_hours, commission_pct, is_active, late_grace_minutes, weekly_off_day, hourly_rate, pay_mode, salesperson_name, attendance_pin_hash, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
-                [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, newPinHash, now, now]);
+            d.run('INSERT INTO employees (name, monthly_salary, shift_start, work_hours, commission_pct, is_active, late_grace_minutes, weekly_off_day, hourly_rate, pay_mode, salesperson_name, attendance_pin_hash, photo_data, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+                [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, newPinHash, validEmployeePhoto(pendingEmployeePhoto) ? pendingEmployeePhoto : null, now, now]);
         }
         markDirty();
         // يظهر اسم السيلز في قائمة شاشة البيع من غير لمس شاشة البيع
@@ -932,6 +1142,7 @@
             if (!cur.includes(salesName)) window.BayanSalespeopleDB.save([...cur, salesName]);
             if (typeof window.refreshPosSalespersonDropdown === 'function') window.refreshPosSalespersonDropdown();
         } catch (e) { }
+        pendingEmployeePhoto = undefined;
         document.getElementById('empCardForm').innerHTML = '';
         renderList();
         return false;
@@ -969,7 +1180,7 @@
         const totalDue = pay.totalDue;
         const offName = parseInt(emp.weekly_off_day, 10) >= 0 ? DAY_NAMES[parseInt(emp.weekly_off_day, 10)] : 'مفيش';
         box.innerHTML = `<div class="emp-detail">
-            <div class="emp-name">🪪 كارت ${esc(emp.name)}</div>
+            <div class="emp-person">${employeePhotoHtml(emp, 'emp-avatar emp-avatar-lg')}<div class="emp-name">🪪 كارت ${esc(emp.name)}</div></div>
             <div class="emp-row"><span>الحالة</span><b>${emp.is_active ? 'مفعّل ✓' : 'موقوف'}</b></div>
             <div class="emp-row"><span>المرتب الشهري</span><b>${money(emp.monthly_salary)} جنيه</b></div>
             <div class="emp-row"><span>قيمة اليوم (المرتب ÷ 30) / الساعة / الدقيقة</span><b>${money(r.day)} / ${money(r.hour)} / ${money(r.minute)} جنيه</b></div>
@@ -1157,12 +1368,27 @@
         if (!w) { alert('المتصفح منع نافذة الطباعة، اسمح بالنوافذ المنبثقة وجرّب تاني.'); return false; }
         w.document.write(`<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
             <title>${esc(title)}</title>
-            <style>body{font-family:Cairo,Tahoma,sans-serif;padding:20px;color:#0f172a}
+            <style>*{box-sizing:border-box}body{font-family:Cairo,Tahoma,sans-serif;padding:20px;color:#0f172a;line-height:1.6}
             table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #94a3b8;padding:5px;text-align:center}
             th{background:#e0f2fe}h2{margin:0 0 4px}.sum{font-weight:900;margin:8px 0}
             .slip{max-width:760px;margin:0 auto;border:2px solid #0f172a;border-radius:14px;padding:20px}
-            .sign{display:flex;justify-content:space-between;gap:30px;margin-top:42px;font-weight:900}
-            @media print{body{padding:0}.slip{border-color:#000}}</style></head><body>${bodyHtml}</body></html>`);
+            .slip-head{text-align:center;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:14px}
+            .slip-head h2{font-size:24px;line-height:1.4;margin:0}
+            .slip-name{font-size:18px;font-weight:900;margin-top:2px}
+            .slip-photo{width:76px;height:76px;border-radius:50%;object-fit:cover;border:2.5px solid #0284c7;display:block;margin:0 auto 7px}
+            .slip-group{font-size:15px;font-weight:900;margin:14px 0 7px}
+            .slip-meta,.slip-stats,.slip-money{display:grid;gap:8px}
+            .slip-meta{grid-template-columns:2fr 1fr 1fr}
+            .slip-stats{grid-template-columns:repeat(4,1fr)}
+            .slip-money{grid-template-columns:repeat(2,1fr)}
+            .slip-info{border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;padding:9px 10px;min-width:0}
+            .slip-info .k{display:block;color:#475569;font-size:12px;font-weight:800;margin-bottom:2px}
+            .slip-info .v{display:block;font-size:15px;font-weight:900;line-height:1.55;overflow-wrap:anywhere}
+            .slip-info .sub{display:block;color:#475569;font-size:12px;font-weight:700;line-height:1.6}
+            .sign{display:flex;justify-content:space-between;flex-wrap:wrap;gap:24px;margin-top:42px;font-weight:900}
+            @media(max-width:600px){body{padding:10px}.slip{padding:14px}.slip-meta{grid-template-columns:1fr 1fr}
+            .slip-period{grid-column:1/-1}.slip-stats{grid-template-columns:1fr 1fr}.slip-money{grid-template-columns:1fr}}
+            @media print{body{padding:0}.slip{border-color:#000}.slip-info{break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${bodyHtml}</body></html>`);
         w.document.close();
         w.focus();
         setTimeout(() => w.print(), 300);
@@ -1187,13 +1413,34 @@
             <td>${esc(a.note || '—')}</td></tr>`).join('')
             : '<tr><td colspan="4">مفيش سلف أو مكافآت في الفترة دي</td></tr>';
         openPrintWindow('كشف مرتب ' + emp.name + ' ' + period.label, `<div class="slip">
-            <h2>🧾 كشف مرتب — ${esc(emp.name)}</h2>
-            <div>الفترة: ${esc(period.label)} (${esc(period.from)} إلى ${esc(period.to)}) | الحالة: ${emp.is_active ? 'مفعّل' : 'موقوف'} | الحساب المعتمد: ${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'}</div>
-            <div class="sum">حاضر ${rep.presentDays} يوم | غياب ${rep.absentDays} يوم | إجازة ${rep.leaveDays + rep.weeklyOffDays} يوم |
-            إجمالي التأخير ${rep.lateTotal} دقيقة (${fmtHours(rep.lateTotal)}) | اشتغل فعلياً ${fmtHours(rep.workedMinutes)} |
-            دخول ${rep.checkInCount} مرة | خروج ${rep.checkOutCount} مرة${rep.incompleteDays ? ' | ' + rep.incompleteDays + ' يوم بلا خروج' : ''}</div>
-            <div class="sum">مرتبه واقف في الساعة ${money(rep.hourlyRate)} جنيه |
-            تكلفة ساعة شغله الفعلية بالمستحق كله ${money(pay.effectiveHourlyCost)} جنيه</div>
+            <div class="slip-head">
+                ${validEmployeePhoto(emp.photo_data) ? `<img class="slip-photo" src="${emp.photo_data}" alt="صورة ${esc(emp.name)}">` : ''}
+                <h2>كشف مرتب</h2>
+                <div class="slip-name">الموظف: ${esc(emp.name)}</div>
+            </div>
+            <div class="slip-meta">
+                <div class="slip-info slip-period"><span class="k">الفترة</span><span class="v">${esc(period.label)}</span>
+                    <span class="sub">من <span dir="ltr">${esc(period.from)}</span> إلى <span dir="ltr">${esc(period.to)}</span></span></div>
+                <div class="slip-info"><span class="k">الحالة</span><span class="v">${emp.is_active ? 'مفعّل' : 'موقوف'}</span></div>
+                <div class="slip-info"><span class="k">الحساب المعتمد</span><span class="v">${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'}</span></div>
+            </div>
+            <div class="slip-group">الحضور والشغل</div>
+            <div class="slip-stats">
+                <div class="slip-info"><span class="k">حاضر</span><span class="v">${rep.presentDays} يوم</span></div>
+                <div class="slip-info"><span class="k">غياب</span><span class="v">${rep.absentDays} يوم</span></div>
+                <div class="slip-info"><span class="k">إجازة</span><span class="v">${rep.leaveDays + rep.weeklyOffDays} يوم</span></div>
+                <div class="slip-info"><span class="k">إجمالي التأخير</span><span class="v">${rep.lateTotal} دقيقة</span><span class="sub">${fmtHours(rep.lateTotal)}</span></div>
+                <div class="slip-info"><span class="k">اشتغل فعلياً</span><span class="v">${fmtHours(rep.workedMinutes)}</span></div>
+                <div class="slip-info"><span class="k">دخول</span><span class="v">${rep.checkInCount} مرة</span></div>
+                <div class="slip-info"><span class="k">خروج</span><span class="v">${rep.checkOutCount} مرة</span></div>
+                <div class="slip-info"><span class="k">أيام بلا خروج</span><span class="v">${rep.incompleteDays} يوم</span></div>
+            </div>
+            <div class="slip-group">سعر الساعة</div>
+            <div class="slip-money">
+                <div class="slip-info"><span class="k">مرتبه واقف في الساعة</span><span class="v">${money(rep.hourlyRate)} جنيه</span></div>
+                <div class="slip-info"><span class="k">تكلفة ساعة شغله الفعلية بالمستحق كله</span><span class="v">${money(pay.effectiveHourlyCost)} جنيه</span></div>
+            </div>
+            <div class="slip-group">بنود المرتب</div>
             <table>
                 <tr><th>البند</th><th>المبلغ (جنيه)</th></tr>
                 <tr><td>المرتب الشهري</td><td>${money(emp.monthly_salary)}</td></tr>

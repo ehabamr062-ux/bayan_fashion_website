@@ -4,17 +4,27 @@
 
 
 
+function _isBayanManagerUser() {
+    const u = window.currentUser;
+    if (!u) return false;
+    const role = String(u.role || '').toLowerCase().trim();
+    return role === 'admin' || role === 'manager' || role === 'owner' ||
+        role === 'مدير' || role === 'مدير النظام' || u.isAdmin === true || u.id === 'admin';
+}
+window._isBayanManagerUser = _isBayanManagerUser;
+
 async function backupData() {
-    if (typeof checkPermission === 'function' && !checkPermission('general_settings')) {
-        return showToast("🚫 ليس لديك صلاحية تصدير النسخ الاحتياطية!", "error");
+    // النسخة اليدوية فيها مرتبات وبيانات كل الموظفين، فهي للمدير فقط حتى لو الكاشير معاه صلاحية إعدادات.
+    if (!_isBayanManagerUser()) {
+        return showToast("🚫 النسخ الاحتياطي اليدوي للمدير فقط لحماية خصوصية الموظفين!", "error");
     }
     await window.executeAutoBackupToFile(false, true);
 }
 
 async function _ensureRestoreAuthorized() {
     if (window.currentUser) {
-        if (typeof checkPermission === 'function' && !checkPermission('general_settings')) {
-            if (typeof showToast === 'function') showToast("🚫 ليس لديك صلاحية استعادة النسخ الاحتياطية!", "error");
+        if (!_isBayanManagerUser()) {
+            if (typeof showToast === 'function') showToast("🚫 استعادة النسخ الاحتياطية للمدير فقط لحماية خصوصية الموظفين!", "error");
             return false;
         }
         return true;
@@ -54,7 +64,7 @@ window._createPreRestoreSafetyBackup = _createPreRestoreSafetyBackup;
 
 // كارت الموظف في JSON: إنشاء الجداول وكتابتها بأعمدتها الحقيقية (bulkPut العام يفترض raw_json فلا يناسبها)
 function _ensureEmployeeTablesForRestore(d) {
-    d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT);`);
+    d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT, attendance_pin_hash TEXT, photo_data TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, work_date TEXT NOT NULL, check_in TEXT, check_out TEXT, late_minutes INTEGER DEFAULT 0, deduction REAL DEFAULT 0, note TEXT, status TEXT DEFAULT 'present');`);
     d.run(`CREATE TABLE IF NOT EXISTS salespeople (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, adj_date TEXT NOT NULL, adj_type TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
@@ -63,6 +73,7 @@ function _ensureEmployeeTablesForRestore(d) {
         while(st.step()) cols.push(st.getAsObject().name);
         st.free();
         if (!cols.includes('attendance_pin_hash')) d.run('ALTER TABLE employees ADD COLUMN attendance_pin_hash TEXT;');
+        if (!cols.includes('photo_data')) d.run('ALTER TABLE employees ADD COLUMN photo_data TEXT;');
     } catch(e) {}
     ['CREATE INDEX IF NOT EXISTS idx_employees_active_name ON employees(is_active DESC, name ASC);',
      'CREATE INDEX IF NOT EXISTS idx_employees_name ON employees(name);',
@@ -84,6 +95,10 @@ function _ensureEmployeeTablesForRestore(d) {
      'CREATE INDEX IF NOT EXISTS idx_tx_return_period_cover ON transactions(originalInvoiceId, dateISO, type, status, invoiceId, total);'
     ].forEach(sql => { try { d.run(sql); } catch (e) {} });
 }
+function _cleanEmployeePhoto(value) {
+    return (typeof value === 'string' && value.length <= 360000 &&
+        /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) ? value : null;
+}
 function _restoreEmployeeTables(data) {
     // نسخة قديمة من غير الجداول: لا نمس الحالي. جدول حاضر (حتى فاضي) يستبدل بنسخته بأرقامه وروابطه.
     const present = ['employees','employeeAttendance','employeeAdjustments','salespeople'].filter(k => Array.isArray(data[k]));
@@ -94,8 +109,8 @@ function _restoreEmployeeTables(data) {
     if (Array.isArray(data.employees)) {
         d.run('DELETE FROM employees;');
         data.employees.filter(e => e && e.id != null && e.name).forEach(e => d.run(
-            'INSERT OR REPLACE INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,attendance_pin_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
-            [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null, e.attendance_pin_hash||null]));
+            'INSERT OR REPLACE INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,attendance_pin_hash,photo_data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+            [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null, e.attendance_pin_hash||null, _cleanEmployeePhoto(e.photo_data)]));
     }
     if (Array.isArray(data.employeeAttendance)) {
         d.run('DELETE FROM employee_attendance;');
@@ -1154,8 +1169,8 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
 
 // 📂 استعادة النسخة من الإعدادات مع التوجيه التلقائي لمجلد النسخ الاحتياطية في Roaming
 window.triggerAppRestore = async function() {
-    if (typeof checkPermission === 'function' && !checkPermission('general_settings')) {
-        return showToast("🚫 ليس لديك صلاحية استعادة النسخ الاحتياطية!", "error");
+    if (!_isBayanManagerUser()) {
+        return showToast("🚫 استعادة النسخ الاحتياطية للمدير فقط لحماية خصوصية الموظفين!", "error");
     }
 
     let ipc = null;
@@ -1699,7 +1714,8 @@ window.compileBayanBackupPayload = async function() {
 
     // كارت الموظف: جداول حقيقية في JSON حتى تشمل نسخة المتصفح وDrive ونسخة الأمان
     let employeesData = await _readTableChunked('employees', null, []);
-    employeesData = (employeesData || []).filter(e => e && typeof e === 'object' && e.id != null && e.name);
+    employeesData = (employeesData || []).filter(e => e && typeof e === 'object' && e.id != null && e.name)
+        .map(e => ({ ...e, photo_data: _cleanEmployeePhoto(e.photo_data) }));
     let employeeAttendanceData = await _readTableChunked('employee_attendance', null, []);
     employeeAttendanceData = (employeeAttendanceData || []).filter(a => a && typeof a === 'object' && a.id != null && a.employee_id != null && a.work_date);
     let employeeAdjustmentsData = await _readTableChunked('employee_adjustments', null, []);
@@ -1867,6 +1883,11 @@ window.compileBayanBackupPayload = async function() {
 };
 
 window.executeAutoBackupToFile = async function(silent = false, isManual = false) {
+    // اليدوي من واجهة كاشير ممنوع لأنه يصدّر بيانات كل الموظفين؛ التلقائي الصامت يفضل شغال لحماية البيانات.
+    if (isManual && window.currentUser && !_isBayanManagerUser()) {
+        if (typeof showToast === 'function') showToast("🚫 النسخ الاحتياطي اليدوي للمدير فقط لحماية خصوصية الموظفين!", "error");
+        return false;
+    }
     let success = false;
     let savedFilePath = '';
     let backupDirDisplay = '';
