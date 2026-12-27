@@ -1139,11 +1139,11 @@
             const profileCardHtml = this._buildMerchantProfileCardHtml(usageStats, this.getShopId());
 
             sec.innerHTML = `
-                <div class="products-panel" style="width:100%; box-sizing:border-box; align-self:stretch; background:#f8fafc !important; border-radius:16px 16px 0 0; border:1.5px solid #e2e8f0; padding:16px; display:flex; flex-direction:column; gap:14px;">
+                <div class="products-panel" style="width:100%; box-sizing:border-box; align-self:stretch; background:var(--surface-color, #f8fafc) !important; border-radius:0; border:1.5px solid var(--border-color, #e2e8f0); padding:16px; height:100%; min-height:0; overflow:hidden; display:flex; flex-direction:column; gap:14px;">
                     <!-- الشريط العلوي الموحد والنظيف -->
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%); padding:14px 18px; border-radius:16px; border:1.5px solid #e2e8f0; box-shadow:0 8px 24px rgba(15,23,42,0.06);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:var(--surface-color, #ffffff); padding:14px 18px; border-radius:16px; border:1.5px solid var(--border-color, #e2e8f0); box-shadow:0 8px 24px rgba(15,23,42,0.06);">
                         <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-                            <h2 style="margin:0; font-size:1.15rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px;">
+                            <h2 style="margin:0; font-size:1.15rem; font-weight:900; color:var(--text-primary, #0f172a); display:flex; align-items:center; gap:8px;">
                                 <span style="width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#059669,#047857);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:1rem;box-shadow:0 3px 8px rgba(5,150,105,0.25);">🛒</span>
                                 <span>طلبات المتجر الإلكتروني</span>
                             </h2>
@@ -1210,9 +1210,9 @@
                     </div>
 
                     <!-- شريط البحث والفلاتر -->
-                    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:white; padding:12px 16px; border-radius:12px; border:1px solid #e2e8f0;">
-                        <input type="text" id="ooSearchInput" placeholder="🔍 ابحث باسم العميل أو رقم الهاتف أو رقم الطلب..." oninput="BayanOnlineOrders.setSearch(this.value)" style="flex:1; min-width:240px; padding:9px 14px; border-radius:10px; border:1.5px solid #cbd5e1; font-family:'Cairo',sans-serif; font-weight:700;">
-                        <select id="ooStatusFilter" onchange="BayanOnlineOrders.setStatusFilter(this.value)" style="padding:9px 14px; border-radius:10px; border:1.5px solid #cbd5e1; font-family:'Cairo',sans-serif; font-weight:800; background:#f8fafc;">
+                    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--surface-color, #ffffff); padding:12px 16px; border-radius:12px; border:1px solid var(--border-color, #e2e8f0);">
+                        <input type="text" id="ooSearchInput" placeholder="🔍 ابحث باسم العميل أو رقم الهاتف أو رقم الطلب..." oninput="BayanOnlineOrders.setSearch(this.value)" style="flex:1; min-width:240px; padding:9px 14px; border-radius:10px; border:1.5px solid #cbd5e1; font-family:'Cairo',sans-serif; font-weight:700; background:var(--surface-color, #ffffff); color:var(--text-primary, #0f172a);">
+                        <select id="ooStatusFilter" onchange="BayanOnlineOrders.setStatusFilter(this.value)" style="padding:9px 14px; border-radius:10px; border:1.5px solid #cbd5e1; font-family:'Cairo',sans-serif; font-weight:800; background:var(--surface-color, #f8fafc); color:var(--text-primary, #0f172a);">
                             <option value="all">كل الحالات</option>
                             <option value="new">🆕 جديد</option>
                             <option value="processing">📦 قيد التجهيز</option>
@@ -1220,7 +1220,7 @@
                             <option value="confirmed">✅ تم التحويل لفاتورة</option>
                             <option value="cancelled">❌ ملغي</option>
                         </select>
-                        <select id="ooPeriodFilter" onchange="BayanOnlineOrders.setPeriodFilter(this.value)" style="padding:9px 14px; border-radius:10px; border:1.5px solid #cbd5e1; font-family:'Cairo',sans-serif; font-weight:800; background:#f8fafc;">
+                        <select id="ooPeriodFilter" onchange="BayanOnlineOrders.setPeriodFilter(this.value)" style="padding:9px 14px; border-radius:10px; border:1.5px solid #cbd5e1; font-family:'Cairo',sans-serif; font-weight:800; background:var(--surface-color, #f8fafc); color:var(--text-primary, #0f172a);">
                             <option value="all">📅 كل الفترات</option>
                             <option value="today">اليوم</option>
                             <option value="yesterday">الأمس</option>
@@ -1241,7 +1241,7 @@
                     </div>
 
                     <!-- جدول الطلبات -->
-                    <div class="table-container" style="flex:1; overflow:auto; background:white; border-radius:12px; border:1.5px solid #e2e8f0;">
+                    <div class="table-container" style="flex:1; min-height:0; overflow:auto; background:var(--surface-color, #ffffff); border-radius:12px; border:1.5px solid var(--border-color, #e2e8f0);">
                         <table class="invoice-table" style="width:100%; min-width:940px;">
                             <thead style="background:linear-gradient(135deg,#0f172a,#1e293b); color:white; position:sticky; top:0; z-index:5;">
                                 <tr>
