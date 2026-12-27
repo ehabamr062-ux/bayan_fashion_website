@@ -3,11 +3,13 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.67';
-const STATIC_CACHE = 'bayan-static-v5.2.67';
-const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.67';
+const CACHE_NAME = 'bayan-pos-v5.2.68';
+const STATIC_CACHE = 'bayan-static-v5.2.68';
+const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.68';
 
-// كافة ملفات النظام الأساسية المتوفرة محلياً (بدون تكرار لتفادي خطأ Entry already exists على GitHub Pages)
+// ملفات الكود الأساسية فقط للكاش المسبق في الخلفية.
+// الصور والخلفيات والشعار لا تُنزَّل إجبارياً عند التثبيت؛ تُخزَّن عند أول استخدام فعلي (runtime cache في fetch)
+// فيبقى الأوفلاين شغالاً بعد أول فتح من غير ما التحديث يستنى تنزيل صور ثقيلة.
 const STATIC_FILES = [
     './index.html',
     './manifest.json',
@@ -24,8 +26,6 @@ const STATIC_FILES = [
     './css/treasury_audit.css',
     './css/barcode_print.css',
     './mobile/index.html',
-    './mobile/css/mobile_fashion.css?v=5.2.67',
-    './mobile/js/mobile_fashion.js?v=5.2.67',
     './mobile/css/mobile_fashion.css',
     './mobile/js/mobile_fashion.js',
     './js/store.js',
@@ -82,43 +82,53 @@ const STATIC_FILES = [
     './lib/JsBarcode.all.min.js',
     './lib/Sortable.min.js',
     './lib/chart.min.js',
-    './lib/qrcode.min.js',
-    './media/bayan_logo.png',
-    './media/logo.ico',
-    './media/wallpapers/fashion_boutique.jpg',
-    './media/wallpapers/royal_gold.png',
-    './media/wallpapers/neon_abstract.jpg',
-    './media/wallpapers/deep_space.png',
-    './media/wallpapers/emerald_3d.png',
-    './media/wallpapers/cyber_tech.png',
-    './media/wallpapers/mountains.jpg',
-    './media/wallpapers/burj.jpg',
-    './media/wallpapers/beach.jpg',
-    './media/wallpapers/night.jpg',
-    './media/wallpapers/office.jpg',
-    './media/wallpapers/relax.jpg'
+    './lib/qrcode.min.js'
 ];
 
-// تثبيت السيرفس ووركر وتخزين الملفات الأساسية بأمان دون توقف
-self.addEventListener('install', (event) => {
-    // ⚡ تنشيط فوري + تحميل متوازي: التحديث يوصل في ثوانٍ بدل تحميل الملفات واحداً تلو الآخر
-    event.waitUntil(
-        Promise.all([
-            self.skipWaiting(),
-            caches.open(STATIC_CACHE).then(async (cache) => {
-                console.log('[SW] 🚀 جاري تخزين الملفات الأساسية للعمل أوفلاين (بالتوازي)...');
-                const BATCH = 12;
-                for (let i = 0; i < STATIC_FILES.length; i += BATCH) {
-                    await Promise.allSettled(STATIC_FILES.slice(i, i + BATCH).map(async (file) => {
-                        const response = await fetch(file, { cache: 'no-cache' });
-                        if (response && response.status === 200) {
-                            await cache.put(file, response);
-                        }
-                    }));
+// ⚡ كاش مسبق في الخلفية: لا يوقف تفعيل النسخة الجديدة.
+// أي ملف يفشل أو يتأخر لا يعطّل التحديث، وfetch يخزّن ما يُستخدم فعلياً عند أول فتح (runtime cache).
+let precachePromise = null;
+function precacheInBackground() {
+    if (precachePromise) return precachePromise;
+    precachePromise = caches.open(STATIC_CACHE).then(async (cache) => {
+        const BATCH = 12;
+        for (let i = 0; i < STATIC_FILES.length; i += BATCH) {
+            await Promise.allSettled(STATIC_FILES.slice(i, i + BATCH).map(async (file) => {
+                // ملفات المكتبات الثابتة تُنسخ من الكاش القديم إن وُجدت بدل إعادة تنزيلها
+                if (file.startsWith('./lib/')) {
+                    const old = await caches.match(file, { ignoreSearch: true });
+                    if (old) { await cache.put(file, old); return; }
                 }
-            })
-        ])
-    );
+                const response = await fetch(file, { cache: 'no-cache' });
+                if (response && response.status === 200) {
+                    await cache.put(file, response);
+                }
+            }));
+        }
+        // الصور الثقيلة: تُنسخ من كاش النسخة السابقة إن كانت مخزنة أصلاً، ولا تُنزَّل إجبارياً أبداً
+        const RUNTIME_MEDIA = [
+            './media/bayan_logo.png', './media/logo.ico',
+            './media/wallpapers/fashion_boutique.jpg', './media/wallpapers/royal_gold.png',
+            './media/wallpapers/neon_abstract.jpg', './media/wallpapers/deep_space.png',
+            './media/wallpapers/emerald_3d.png', './media/wallpapers/cyber_tech.png',
+            './media/wallpapers/mountains.jpg', './media/wallpapers/burj.jpg',
+            './media/wallpapers/beach.jpg', './media/wallpapers/night.jpg',
+            './media/wallpapers/office.jpg', './media/wallpapers/relax.jpg'
+        ];
+        const dynamic = await caches.open(DYNAMIC_CACHE);
+        await Promise.allSettled(RUNTIME_MEDIA.map(async (file) => {
+            const old = await caches.match(file, { ignoreSearch: true });
+            if (old) await dynamic.put(file, old);
+        }));
+        console.log('[SW] ✅ اكتمل الكاش المسبق في الخلفية');
+    }).catch(() => { precachePromise = null; });
+    return precachePromise;
+}
+
+// تثبيت السيرفس ووركر: تنشيط فوري من غير انتظار تنزيل الكاش المسبق كله
+self.addEventListener('install', (event) => {
+    precacheInBackground();
+    event.waitUntil(self.skipWaiting());
 });
 
 // ⚡ طلب تنشيط فوري من الصفحة عند اكتشاف تحديث
@@ -128,19 +138,17 @@ self.addEventListener('message', (event) => {
     }
 });
 
-// تفعيل السيرفس ووركر وحذف الكاش القديم
+// تفعيل السيرفس ووركر: سيطرة فورية على الصفحات، وحذف الكاش القديم بعد اكتمال الكاش المسبق في الخلفية
+// (حتى يقدر ينسخ ملفات المكتبات الثابتة من الكاش القديم بدل إعادة تنزيلها)
 self.addEventListener('activate', (event) => {
-    event.waitUntil(
-        caches.keys().then((cacheNames) => {
-            return Promise.all(
-                cacheNames.map((cache) => {
-                    if (cache !== STATIC_CACHE && cache !== DYNAMIC_CACHE) {
-                        return caches.delete(cache);
-                    }
-                })
-            );
-        }).then(() => self.clients.claim())
-    );
+    event.waitUntil(self.clients.claim());
+    precacheInBackground().then(() => caches.keys()).then((cacheNames) => Promise.all(
+        cacheNames.map((cache) => {
+            if (cache !== STATIC_CACHE && cache !== DYNAMIC_CACHE) {
+                return caches.delete(cache);
+            }
+        })
+    )).catch(() => { });
 });
 
 // استراتيجية التحكم في الطلبات (Network First للصفحات والموبايل، Cache First للملفات الثابتة الأخرى)

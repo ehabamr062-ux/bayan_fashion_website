@@ -284,10 +284,13 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
         navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
             .then(reg => {
                 console.log('Service Worker: Registered ✅');
-                // ⚡ فحص تحديث فوري: عند الفتح، وعند العودة للتطبيق، وكل 15 ثانية
+                // ⚡ فحص تحديث فوري: عند الفتح، وعند العودة للتطبيق، وكل 5 ثوانٍ والتطبيق ظاهر
+                // (الفحص طلب صغير لملف الـSW فقط؛ والتطبيق مخفي لا فحص حتى لا نغرق الشبكة)
                 const checkForUpdate = () => { reg.update().catch(() => { }); };
                 checkForUpdate();
-                setInterval(checkForUpdate, 1000 * 15);
+                setInterval(() => {
+                    if (document.visibilityState === 'visible') checkForUpdate();
+                }, 1000 * 5);
                 document.addEventListener('visibilitychange', () => {
                     if (document.visibilityState === 'visible') checkForUpdate();
                 });
@@ -307,12 +310,19 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
             .catch(err => console.log('Service Worker: Failed ❌', err));
     });
 
-    // إعادة تحميل الصفحة فوراً عند تحديث ملفات النظام في الخلفية وتنشيط SW الجديد
+    // إعادة تحميل مرة واحدة عند تنشيط SW الجديد، مع تأجيلها لو فيه عملية بيع/شراء/مرتجع جارية
+    // (سلة فيها أصناف) حتى لا تنقطع العملية فجأة؛ تتم تلقائياً أول ما السلة تفضى
     let refreshing = false;
+    const hasOpenCart = () => ['cart', 'purchaseCart', 'salesReturnCart', 'returnCart', 'purReturnCart', 'adjCart']
+        .some(name => Array.isArray(window[name]) && window[name].length > 0);
     navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (refreshing) return;
         refreshing = true;
-        window.location.reload();
+        const reloadWhenSafe = () => {
+            if (!hasOpenCart()) { window.location.reload(); return; }
+            setTimeout(reloadWhenSafe, 1000 * 5);
+        };
+        reloadWhenSafe();
     });
 }
 
