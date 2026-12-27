@@ -1,10 +1,10 @@
 {
   "version": "5.2.66",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-27T17:47:17.298Z",
+  "generatedAt": "2026-12-27T17:49:33.504Z",
   "fileCount": 62,
   "files": {
-    "index.html": "89828ca4299a257155e6bdfa0ece3111194f0928461059af15d5f739783f783a",
+    "index.html": "1eaf10d66a8fe9a6a44f74ab38e08ca9d6375ad80619d73b33484071666f8086",
     "version.json": "a8fb7f622e64c2e344522196758b7a128237352a388493f1d590a31669bedbe2",
     "js/acc_invoices.js": "440f7f93e15b4ae7c7c7166b678a8bcb0d26c09e1a0c9093cd3ab07996ec44d4",
     "js/acc_partners.js": "a506a3e584efbc31ce572d72282e21fb186d448187a3a80fa16e0a927e1491aa",
@@ -32,7 +32,7 @@
     "js/inv_variants.js": "333c048cde1d5bc3f1e7915e0194bd0e5fd05b7b99ab2199359275a730d2c174",
     "js/layaway_bookings.js": "c0fac3edac46f1a9b5cd7430a7e33001665fd08300009e824212a3a9cdfee8c3",
     "js/login_update_card.js": "ca4b041597f8f2de5485043379acea914921ed966942e09a0be4b8e241d5b2b1",
-    "js/online_orders.js": "6e9ce6148e533650a69b33cf3d8d7ed941aa48fcdbf64583bdea4f6e9ba274d5",
+    "js/online_orders.js": "9c10f54851dad87df8396df4d09dddf36548ab5b212098f5c68217d7e5a98e6c",
     "js/print.js": "2e8e14df908c869a8430793426f00c21b3271ef29477bb14ca22188e158b6283",
     "js/product_media_gallery.js": "b188c6f71e7dcc860d4fc27562ce7cde81514b1b1656f573a3922e62fad511a4",
     "js/receipt_disburse_fixes.js": "21c121288c80b2c688eac77aed08b2f9466e81caf1ab850c1fd4278a7f4ee182",
