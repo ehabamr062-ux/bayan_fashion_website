@@ -3,7 +3,7 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.92';
+const CACHE_NAME = 'bayan-pos-v5.2.93';
 const STATIC_CACHE = 'bayan-static-v5.2.77';
 const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.77';
 
