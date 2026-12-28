@@ -104,6 +104,7 @@ function _cleanEmployeePhoto(value) {
 function _restoreEmployeeTables(data) {
     // نسخة قديمة من غير الجداول: لا نمس الحالي. جدول حاضر (حتى فاضي) يستبدل بنسخته بأرقامه وروابطه.
     const present = ['employees','employeeAttendance','employeeAdjustments','salespeople'].filter(k => Array.isArray(data[k]));
+    window._lastEmployeeRestoreReport = { duplicateLinkedUsers: [], duplicateEmployeeIds: [], duplicateAttendanceIds: [], duplicateAdjustmentIds: [] };
     if (!present.length) return false;
     const d = window.BayanSQLite && window.BayanSQLite.db;
     if (!d) throw new Error('قاعدة SQLite غير جاهزة لاسترداد بيانات الموظفين');
@@ -112,29 +113,55 @@ function _restoreEmployeeTables(data) {
         d.run('DELETE FROM employees;');
         // حساب دخول واحد لموظف واحد: لو نسخة فيها ربط مكرر، الأول يحتفظ به والباقي من غير ربط.
         const seenLinkedUsers = new Set();
+        const seenEmployeeIds = new Set();
         data.employees.filter(e => e && e.id != null && e.name).forEach(e => {
+            // نسخة تالفة فيها نفس رقم الموظف مرتين: الأول يفضل، ولا موظف يتبدل بصمت.
+            if (seenEmployeeIds.has(String(e.id))) {
+                window._lastEmployeeRestoreReport.duplicateEmployeeIds.push(String(e.name));
+                return;
+            }
+            seenEmployeeIds.add(String(e.id));
             let linkedUserId = (e.linked_user_id == null || String(e.linked_user_id).trim() === '')
                 ? null : String(e.linked_user_id).trim();
             if (linkedUserId) {
-                if (seenLinkedUsers.has(linkedUserId)) linkedUserId = null;
+                if (seenLinkedUsers.has(linkedUserId)) {
+                    window._lastEmployeeRestoreReport.duplicateLinkedUsers.push(String(e.name));
+                    linkedUserId = null;
+                }
                 else seenLinkedUsers.add(linkedUserId);
             }
             d.run(
-                'INSERT OR REPLACE INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,attendance_pin_hash,photo_data,linked_user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+                'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,attendance_pin_hash,photo_data,linked_user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
                 [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null, e.attendance_pin_hash||null, _cleanEmployeePhoto(e.photo_data), linkedUserId]);
         });
     }
     if (Array.isArray(data.employeeAttendance)) {
         d.run('DELETE FROM employee_attendance;');
-        data.employeeAttendance.filter(a => a && a.id != null && a.employee_id != null && a.work_date).forEach(a => d.run(
-            'INSERT OR REPLACE INTO employee_attendance (id,employee_id,work_date,check_in,check_out,late_minutes,deduction,note,status) VALUES (?,?,?,?,?,?,?,?,?);',
-            [a.id, a.employee_id, String(a.work_date), a.check_in||null, a.check_out||null, Number(a.late_minutes)||0, Number(a.deduction)||0, a.note||null, a.status||'present']));
+        const seenAttendanceIds = new Set();
+        data.employeeAttendance.filter(a => a && a.id != null && a.employee_id != null && a.work_date).forEach(a => {
+            if (seenAttendanceIds.has(String(a.id))) {
+                window._lastEmployeeRestoreReport.duplicateAttendanceIds.push(String(a.work_date));
+                return;
+            }
+            seenAttendanceIds.add(String(a.id));
+            d.run(
+            'INSERT INTO employee_attendance (id,employee_id,work_date,check_in,check_out,late_minutes,deduction,note,status) VALUES (?,?,?,?,?,?,?,?,?);',
+            [a.id, a.employee_id, String(a.work_date), a.check_in||null, a.check_out||null, Number(a.late_minutes)||0, Number(a.deduction)||0, a.note||null, a.status||'present']);
+        });
     }
     if (Array.isArray(data.employeeAdjustments)) {
         d.run('DELETE FROM employee_adjustments;');
-        data.employeeAdjustments.filter(a => a && a.id != null && a.employee_id != null && a.adj_date && (a.adj_type === 'advance' || a.adj_type === 'bonus')).forEach(a => d.run(
-            'INSERT OR REPLACE INTO employee_adjustments (id,employee_id,adj_date,adj_type,amount,note,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?);',
-            [a.id, a.employee_id, String(a.adj_date), a.adj_type, Math.abs(Number(a.amount)||0), a.note||null, a.created_by||null, a.created_at||null, a.updated_at||null]));
+        const seenAdjustmentIds = new Set();
+        data.employeeAdjustments.filter(a => a && a.id != null && a.employee_id != null && a.adj_date && (a.adj_type === 'advance' || a.adj_type === 'bonus')).forEach(a => {
+            if (seenAdjustmentIds.has(String(a.id))) {
+                window._lastEmployeeRestoreReport.duplicateAdjustmentIds.push(String(a.adj_date));
+                return;
+            }
+            seenAdjustmentIds.add(String(a.id));
+            d.run(
+            'INSERT INTO employee_adjustments (id,employee_id,adj_date,adj_type,amount,note,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?);',
+            [a.id, a.employee_id, String(a.adj_date), a.adj_type, Math.abs(Number(a.amount)||0), a.note||null, a.created_by||null, a.created_at||null, a.updated_at||null]);
+        });
     }
     if (Array.isArray(data.salespeople)) {
         d.run('DELETE FROM salespeople;');
@@ -1098,13 +1125,13 @@ window.restoreDataFromContent = async function (jsonContent, fileName = '', inpu
                     showCustomAlert({
                         type: 'success',
                         titleText: '✅ تم استعادة النسخة الاحتياطية بنجاح',
-                        msg: `تمت استعادة كافة البيانات بنجاح!\n• عدد الأصناف: ${prodCount}\n• عدد الفواتير والحركات: ${txCount}\n• عدد الحسابات: ${accCount}${shouldTouchUsers ? `\n• عدد المستخدمين: ${restoredUsers.length}` : '\n• المستخدمون: تم الحفاظ على المستخدمين الحاليين'}\n\nسيتم إعادة تشغيل التطبيق لتطبيق البيانات وتحديث النظام فوراً.`,
+                        msg: `تمت استعادة كافة البيانات بنجاح!\n• عدد الأصناف: ${prodCount}\n• عدد الفواتير والحركات: ${txCount}\n• عدد الحسابات: ${accCount}${shouldTouchUsers ? `\n• عدد المستخدمين: ${restoredUsers.length}` : '\n• المستخدمون: تم الحفاظ على المستخدمين الحاليين'}${window._lastEmployeeRestoreReport && window._lastEmployeeRestoreReport.duplicateLinkedUsers.length ? `\n⚠️ تنبيه: النسخة فيها حساب دخول مربوط بأكتر من موظف، فاحتفظنا بالربط الأول وفكينا الربط المكرر عن: ${window._lastEmployeeRestoreReport.duplicateLinkedUsers.join('، ')}. راجع ربطهم من كارت موظف.` : ''}\n\nسيتم إعادة تشغيل التطبيق لتطبيق البيانات وتحديث النظام فوراً.`,
                         confirmText: 'إعادة التشغيل الآن 🔄',
                         onConfirm: () => location.reload()
                     });
                     setTimeout(() => location.reload(), 2200);
                 } else {
-                    alert("✅ تم استعادة النسخة الاحتياطية بنجاح! سيتم إعادة تحميل الصفحة.");
+                    alert("✅ تم استعادة النسخة الاحتياطية بنجاح! سيتم إعادة تحميل الصفحة." + (window._lastEmployeeRestoreReport && window._lastEmployeeRestoreReport.duplicateLinkedUsers.length ? "\n⚠️ فكينا ربط حساب دخول مكرر عن: " + window._lastEmployeeRestoreReport.duplicateLinkedUsers.join('، ') + ". راجع ربطهم من كارت موظف." : ''));
                     location.reload();
                 }
             } catch (err) {

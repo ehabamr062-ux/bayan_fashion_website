@@ -420,15 +420,67 @@
         const rows = query('SELECT * FROM employee_attendance WHERE employee_id = ? AND work_date = ? ORDER BY id DESC LIMIT 1;', [empId, date]);
         return rows.length ? rows[0] : null;
     }
-    function saveAttendance(emp, date, checkIn, checkOut, status, note) {
+    // أحدث وردية مفتوحة مهما كان تاريخها: نسيان الخروج قبل إجازة المحل
+    // لا يخفي الوردية القديمة ولا يسمح بدخول جديد فوقها.
+    function latestOpenAttendance(empId) {
+        const rows = query(
+            "SELECT * FROM employee_attendance WHERE employee_id = ? AND status = 'present' " +
+            "AND check_in IS NOT NULL AND TRIM(check_in) <> '' " +
+            "AND (check_out IS NULL OR TRIM(check_out) = '') " +
+            'ORDER BY work_date DESC, id DESC;',
+            [empId]);
+        if (!rows.length) return null;
+        rows[0].open_count = rows.length;
+        return rows[0];
+    }
+    function openShiftText(att) {
+        if (!att) return '';
+        const when = att.work_date === todayStr()
+            ? 'من الساعة ' + att.check_in
+            : 'من يوم ' + att.work_date + ' الساعة ' + att.check_in;
+        const extra = Number(att.open_count) > 1
+            ? ' وفيه ' + att.open_count + ' ورديات مفتوحة، الأقدم منها محتاجة تصحيح المدير من كارت الموظف.'
+            : '';
+        return when + extra;
+    }
+    function attendanceRows(empId, date) {
+        return query('SELECT * FROM employee_attendance WHERE employee_id = ? AND work_date = ? ORDER BY id ASC;', [empId, date]);
+    }
+    function attendancePeriodsText(rows) {
+        return (rows || []).filter(r => r && r.status === 'present' && r.check_in)
+            .map(r => r.check_in + ' ← ' + (r.check_out || 'لسه شغال')).join('، ');
+    }
+    // أكتر من فترة حضور في نفس اليوم: كل فترة سجل مستقل.
+    // recordId يعدّل فترة بعينها، وغيابه مع خروج يقفل الوردية المفتوحة المطابقة،
+    // وغيابه مع دخول جديد ينشئ فترة جديدة ولا يمس اللي خلصت.
+    // خصم التأخير على أول دخول حاضر في اليوم فقط.
+    function saveAttendance(emp, date, checkIn, checkOut, status, note, recordId) {
         if (!ensureTables()) return false;
-        const calc = status === 'present' ? lateCalc(emp, checkIn) : { late: 0, deduction: 0 };
-        const existing = getAttendance(emp.id, date);
         const d = db();
-        if (existing) {
+        const dayRows = attendanceRows(emp.id, date);
+        let target = recordId != null
+            ? dayRows.find(r => String(r.id) === String(recordId)) || null
+            : null;
+        if (status === 'leave') {
+            // إجازة يدوية من المدير تعني اليوم كله إجازة، فلا تترك فترات حضور متناقضة.
+            d.run("DELETE FROM employee_attendance WHERE employee_id = ? AND work_date = ? AND status = 'present';", [emp.id, date]);
+            target = attendanceRows(emp.id, date).find(r => r.status === 'leave') || null;
+        } else if (!target && checkOut) {
+            target = dayRows.filter(r => r.status === 'present' && r.check_in && !r.check_out &&
+                (!checkIn || r.check_in === checkIn)).pop() || null;
+        }
+        const presentRows = dayRows.filter(r => r.status === 'present' && r.check_in);
+        const firstPresent = presentRows.slice().sort((a, b) =>
+            String(a.check_in).localeCompare(String(b.check_in)) || Number(a.id) - Number(b.id))[0] || null;
+        const isFirstPresent = status === 'present' && checkIn &&
+            (!firstPresent || (target && String(firstPresent.id) === String(target.id)) ||
+             (!target && String(checkIn) < String(firstPresent.check_in)));
+        const calc = isFirstPresent ? lateCalc(emp, checkIn) : { late: 0, deduction: 0 };
+        if (target) {
             d.run('UPDATE employee_attendance SET check_in=?, check_out=?, late_minutes=?, deduction=?, status=?, note=? WHERE id=?;',
-                [checkIn || null, checkOut || null, calc.late, calc.deduction, status, note || null, existing.id]);
+                [checkIn || null, checkOut || null, calc.late, calc.deduction, status, note || null, target.id]);
         } else {
+            if (status === 'present' && checkIn && !checkOut && latestOpenAttendance(emp.id)) return false;
             d.run('INSERT INTO employee_attendance (employee_id, work_date, check_in, check_out, late_minutes, deduction, status, note) VALUES (?,?,?,?,?,?,?,?);',
                 [emp.id, date, checkIn || null, checkOut || null, calc.late, calc.deduction, status, note || null]);
         }
@@ -538,10 +590,12 @@
         const emp = getEmp(id); if (!emp) return;
         if (!emp.is_active) { alert(emp.name + ' موقوف، فعّله الأول من تعديل الموظف.'); return; }
         const today = todayStr();
-        const att = getAttendance(id, today);
-        if (att && att.status === 'leave') { alert(emp.name + ' متعلم إجازة النهاردة. التغيير من «تعديل يدوي» في الكارت.'); return; }
-        if (att && att.check_in && !att.check_out) { alert(emp.name + ' مسجل دخول النهاردة الساعة ' + att.check_in + ' ولسه ما سجلش خروج.'); return; }
-        if (att && att.check_in && att.check_out) { alert(emp.name + ' خلص يومه النهاردة (دخول ' + att.check_in + ' / خروج ' + att.check_out + '). التعديل من «تعديل يدوي» في الكارت.'); return; }
+        const openAtt = latestOpenAttendance(id);
+        if (openAtt) { alert(emp.name + ' عنده وردية مفتوحة ' + openShiftText(openAtt) + ' ولسه ما سجلش خروج، فمش هنعمل دخول جديد فوقها.'); return; }
+        const todayRows = attendanceRows(id, today);
+        if (todayRows.some(r => r.status === 'leave') && !todayRows.some(r => r.status === 'present' && r.check_in)) {
+            alert(emp.name + ' متعلم إجازة النهاردة. التغيير من «تعديل يدوي» في الكارت.'); return;
+        }
         saveAttendance(emp, today, nowTime(), null, 'present', null);
         renderList();
         if (isManager() && document.getElementById('empCardDetail').innerHTML) window.empCardDetail(id);
@@ -549,17 +603,12 @@
     function doCheckOut(id) {
         const emp = getEmp(id); if (!emp) return;
         const today = todayStr();
-        let att = getAttendance(id, today);
-        let attDate = today;
-        if (!att || !att.check_in) {
-            // وردية ليلية: دخول امبارح ولسه مفتوح، الخروج يقفله
-            const y = new Date(); y.setDate(y.getDate() - 1);
-            const yAtt = getAttendance(id, todayStr(y));
-            if (yAtt && yAtt.check_in && !yAtt.check_out) { att = yAtt; attDate = todayStr(y); }
-            else { alert(emp.name + ' لسه ما سجلش دخول النهاردة.'); return; }
-        }
+        const openAtt = latestOpenAttendance(id);
+        let att = openAtt || getAttendance(id, today);
+        let attDate = att ? att.work_date : today;
+        if (!att || !att.check_in) { alert(emp.name + ' لسه ما سجلش دخول.'); return; }
         if (att.check_out) { alert(emp.name + ' مسجل خروج النهاردة الساعة ' + att.check_out + ' بالفعل.'); return; }
-        saveAttendance(emp, attDate, att.check_in, nowTime(), 'present', att.note);
+        saveAttendance(emp, attDate, att.check_in, nowTime(), 'present', att.note, att.id);
         renderList();
         if (isManager() && document.getElementById('empCardDetail').innerHTML) window.empCardDetail(id);
     };
@@ -567,22 +616,30 @@
     // ---------- نافذة الحضور بعد دخول الكاشير برقمه السري ----------
     // الكاشير لسه مثبت هويته برقم بيان أو NFC، فلا نطلب رقم حضور تاني.
     // حالة قاعدة البيانات هي الحكم، فإعادة فتح البرنامج لا تسجل دخولاً جديداً.
-    function attendancePromptState(emp, todayAtt, yesterdayAtt) {
+    function attendancePromptState(emp, todayAtt, yesterdayAtt, openAtt, todayRows) {
         if (!emp) return { kind: 'unlinked' };
         if (emp.is_active === false || Number(emp.is_active) === 0) {
             return { kind: 'inactive', emp };
         }
-        if (todayAtt && todayAtt.check_in && !todayAtt.check_out) {
-            return { kind: 'inside', emp, att: todayAtt, attDate: todayAtt.work_date, overnight: false };
+        const open = openAtt || (todayAtt && todayAtt.check_in && !todayAtt.check_out ? todayAtt
+            : (yesterdayAtt && yesterdayAtt.check_in && !yesterdayAtt.check_out ? yesterdayAtt : null));
+        if (open) {
+            return {
+                kind: 'inside', emp, att: open, attDate: open.work_date,
+                overnight: open.work_date !== todayStr(),
+                openCount: Number(open.open_count) || 1
+            };
         }
-        if (yesterdayAtt && yesterdayAtt.check_in && !yesterdayAtt.check_out) {
-            return { kind: 'inside', emp, att: yesterdayAtt, attDate: yesterdayAtt.work_date, overnight: true };
+        const rowsToday = Array.isArray(todayRows) ? todayRows : (todayAtt ? [todayAtt] : []);
+        const presentToday = rowsToday.filter(r => r && r.status === 'present' && r.check_in);
+        const completedToday = presentToday.filter(r => r.check_out);
+        if (!presentToday.length && rowsToday.some(r => r && r.status === 'leave')) {
+            const leaveAtt = rowsToday.find(r => r.status === 'leave');
+            return { kind: 'leave', emp, att: leaveAtt, attDate: leaveAtt.work_date };
         }
-        if (todayAtt && todayAtt.status === 'leave') {
-            return { kind: 'leave', emp, att: todayAtt, attDate: todayAtt.work_date };
-        }
-        if (todayAtt && todayAtt.check_in && todayAtt.check_out) {
-            return { kind: 'finished', emp, att: todayAtt, attDate: todayAtt.work_date };
+        if (completedToday.length) {
+            const last = completedToday[completedToday.length - 1];
+            return { kind: 'finished', emp, att: last, attDate: last.work_date, periods: completedToday };
         }
         if (todayAtt && !todayAtt.check_in && todayAtt.check_out) {
             return { kind: 'invalid', emp, att: todayAtt, attDate: todayAtt.work_date };
@@ -601,9 +658,11 @@
         const yesterday = todayStr(yesterdayDate);
         const todayAtt = getAttendance(emp.id, today);
         const yesterdayAtt = getAttendance(emp.id, yesterday);
+        const openAtt = latestOpenAttendance(emp.id);
+        const todayRows = attendanceRows(emp.id, today);
         if (todayAtt && !todayAtt.work_date) todayAtt.work_date = today;
         if (yesterdayAtt && !yesterdayAtt.work_date) yesterdayAtt.work_date = yesterday;
-        return { state: attendancePromptState(emp, todayAtt, yesterdayAtt) };
+        return { state: attendancePromptState(emp, todayAtt, yesterdayAtt, openAtt, todayRows) };
     }
 
     function closeAttendancePrompt() {
@@ -634,17 +693,17 @@
         } else if (state.kind === 'inside') {
             icon = '🟠';
             title = 'أهلاً ' + name;
-            text = state.overnight
-                ? 'انت مسجل دخول من امبارح الساعة ' + esc(state.att.check_in) + ' ولسه الوردية مفتوحة. عند الخروج من البرنامج هنسألك تسجل خروج الحضور ولا لا.'
-                : 'انت مسجل دخول من الساعة ' + esc(state.att.check_in) + ' ولسه شغال. عند الخروج من البرنامج هنسألك تسجل خروج الحضور ولا لا.';
+            text = 'انت مسجل دخول ' + esc(openShiftText(state.att)) +
+                ' ولسه الوردية مفتوحة. عند الخروج من البرنامج هنسألك تسجل خروج الحضور ولا لا.';
             // لا زر خروج هنا حتى لا يُضغط بالغلط عند إعادة فتح البرنامج.
             actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل شغل</button>';
         } else if (state.kind === 'finished') {
             icon = '✅';
-            title = 'خلصت يومك يا ' + name;
-            text = 'دخول ' + esc(state.att.check_in) + ' / خروج ' + esc(state.att.check_out) +
-                '. أي تعديل على الوقت من المدير في كارت الموظف.';
-            actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
+            title = 'رجعت تاني يا ' + name;
+            text = 'فترات حضورك اللي خلصت النهاردة: ' + esc(attendancePeriodsText(state.periods || [state.att])) +
+                '. لو رجعت تشتغل فترة تانية سجل دخول وردية جديدة، ولو داخل البرنامج بس كمّل من غير تسجيل.';
+            actions = '<button type="button" class="emp-btn emp-btn-in" data-att-action="in">تسجيل دخول وردية جديدة</button>' +
+                '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج من غير تسجيل</button>';
         } else if (state.kind === 'leave') {
             icon = '🌴';
             title = 'إجازة النهاردة يا ' + name;
@@ -722,7 +781,7 @@
         }
         const state = fresh.state;
         // نافذة ما بعد الدخول تسجل الدخول فقط؛ الخروج من كارت الموظف.
-        const valid = action === 'in' && state.kind === 'not-in';
+        const valid = action === 'in' && (state.kind === 'not-in' || state.kind === 'finished');
         if (!valid) {
             attendanceToast('حالة الحضور اتغيرت، راجع الاختيار اللي ظاهر دلوقتي.', 'warning');
             renderAttendancePrompt(state);
@@ -732,7 +791,7 @@
         const time = nowTime();
         const saved = action === 'in'
             ? saveAttendance(emp, todayStr(), time, null, 'present', null)
-            : saveAttendance(emp, state.attDate, state.att.check_in, time, 'present', state.att.note);
+            : saveAttendance(emp, state.attDate, state.att.check_in, time, 'present', state.att.note, state.att.id);
         if (!saved) {
             attendanceToast('ما قدرناش نحفظ تسجيل الحضور، جرّب تاني.', 'error');
             return;
@@ -848,9 +907,8 @@
         injectStyles();
         closeLogoutAttendancePrompt();
         const emp = state.emp;
-        const since = state.overnight
-            ? 'انت مسجل دخول حضور من امبارح الساعة ' + esc(state.att.check_in) + ' ولسه الوردية مفتوحة.'
-            : 'انت مسجل دخول حضور من الساعة ' + esc(state.att.check_in) + ' ولسه ما سجلتش خروج.';
+        const since = 'انت مسجل دخول حضور ' + esc(openShiftText(state.att)) +
+            ' ولسه الوردية مفتوحة.';
         const ov = document.createElement('div');
         ov.id = 'empLogoutAttendanceOverlay';
         ov.innerHTML = '<div class="emp-attendance-card emp-logout-card" role="dialog" aria-modal="true" aria-label="تسجيل خروج الحضور">' +
@@ -917,7 +975,7 @@
                 }
                 const time = nowTime();
                 const saved = saveAttendance(fresh.state.emp, fresh.state.attDate,
-                    fresh.state.att.check_in, time, 'present', fresh.state.att.note);
+                    fresh.state.att.check_in, time, 'present', fresh.state.att.note, fresh.state.att.id);
                 if (!saved) {
                     renderLogoutAttendancePrompt(fresh.state, proceedLogout,
                         'ما قدرناش نحفظ تسجيل خروج الحضور، فلسه ما خرجتش من البرنامج. جرّب تاني.');
@@ -996,6 +1054,9 @@
             linkableUsers,
             saveAttendance,
             getAttendance,
+            latestOpenAttendance,
+            attendanceRows,
+            periodReport,
             todayStr
         }
     };
@@ -1099,9 +1160,10 @@
         const byDate = {};
         let checkInCount = 0, checkOutCount = 0;
         rows.forEach(r => {
-            byDate[r.work_date] = r;
-            if (r.check_in) checkInCount++;
-            if (r.check_out) checkOutCount++;
+            if (!byDate[r.work_date]) byDate[r.work_date] = [];
+            byDate[r.work_date].push(r);
+            if (r.status === 'present' && r.check_in) checkInCount++;
+            if (r.status === 'present' && r.check_in && r.check_out) checkOutCount++;
         });
         const r = rates(emp);
         const today = todayStr();
@@ -1114,22 +1176,38 @@
         while (cursor && endDate && cursor <= endDate) {
             const date = todayStr(cursor);
             const dow = cursor.getDay();
-            const att = byDate[date];
+            const dayRows = byDate[date] || [];
+            const presentRows = dayRows.filter(x => x.status === 'present' && x.check_in)
+                .slice().sort((a, b) => String(a.check_in).localeCompare(String(b.check_in)) || Number(a.id) - Number(b.id));
+            const att = presentRows[0] || dayRows[0] || null;
             let status, deduction = 0, late = 0, worked = 0;
-            if (att && att.status === 'leave') { status = 'إجازة'; leaveDays++; }
-            else if (att && att.check_in) {
+            if (!presentRows.length && dayRows.some(x => x.status === 'leave')) { status = 'إجازة'; leaveDays++; }
+            else if (presentRows.length) {
                 status = 'حاضر'; presentDays++;
-                const calc = lateCalc(emp, att.check_in);
+                // التأخير على أول دخول في اليوم فقط، وباقي الفترات تتجمع ساعاتها.
+                const calc = lateCalc(emp, presentRows[0].check_in);
                 late = calc.late; deduction = calc.deduction; lateTotal += late;
-                const inn = timeToMin(att.check_in), out = timeToMin(att.check_out);
-                if (inn !== null && out !== null) { worked = out - inn; if (worked < 0) worked += 24 * 60; workedMinutes += worked; }
-                else incompleteDays++;
+                presentRows.forEach(period => {
+                    const inn = timeToMin(period.check_in), out = timeToMin(period.check_out);
+                    if (inn !== null && out !== null) {
+                        let mins = out - inn; if (mins < 0) mins += 24 * 60;
+                        worked += mins;
+                    } else incompleteDays++;
+                });
+                workedMinutes += worked;
             } else if (date > today) { status = '—'; }
             else if (weeklyOff >= 0 && dow === weeklyOff) { status = 'إجازة أسبوعية'; weeklyOffDays++; }
             else if (date === today) { status = 'لسه ما حضرش'; }
             else { status = 'غياب'; absentDays++; deduction = r.dayValue; }
             totalDeduction += deduction;
-            days.push({ date, dow, status, check_in: att ? att.check_in : null, check_out: att ? att.check_out : null, late, deduction, workedMinutes: worked });
+            days.push({
+                date, dow, status,
+                check_in: presentRows.length ? presentRows[0].check_in : null,
+                check_out: presentRows.length ? (presentRows[presentRows.length - 1].check_out || null) : null,
+                periods: presentRows,
+                periodsText: attendancePeriodsText(presentRows),
+                late, deduction, workedMinutes: worked
+            });
             cursor.setDate(cursor.getDate() + 1);
         }
         const hourlyTotal = (workedMinutes / 60) * r.hourlyRate;
@@ -1475,8 +1553,12 @@
                 return;
             }
             const att = getAttendance(own.id, todayStr());
-            const todayTxt = !att || !att.check_in ? 'لسه ما حضرتش النهاردة'
-                : 'دخول ' + att.check_in + (att.check_out ? ' / خروج ' + att.check_out : ' / لسه شغال');
+            const openAtt = latestOpenAttendance(own.id);
+            const todayRows = attendanceRows(own.id, todayStr());
+            const todayTxt = openAtt ? 'وردية مفتوحة ' + openShiftText(openAtt) +
+                    (todayRows.filter(r => r.status === 'present' && r.check_out).length
+                        ? ' — وفترات خلصت: ' + attendancePeriodsText(todayRows.filter(r => r.check_out)) : '')
+                : (attendancePeriodsText(todayRows) ? 'فترات النهاردة: ' + attendancePeriodsText(todayRows) : 'لسه ما حضرتش النهاردة');
             box.innerHTML = `<div class="emp-grid"><div class="emp-card ${own.is_active ? '' : 'off'}">
                 <div class="emp-person">${employeePhotoHtml(own)}<div class="emp-name">${esc(own.name)} ${own.is_active ? '' : '(موقوف)'}</div></div>
                 <div class="emp-row"><span>النهاردة</span><b>${esc(todayTxt)}</b></div>
@@ -1500,16 +1582,23 @@
         box.innerHTML = '<div class="emp-grid">' + list.map(emp => {
             const r = rates(emp);
             const att = getAttendance(emp.id, todayStr());
-            const todayTxt = !att || !att.check_in ? 'لسه ما حضرش النهاردة'
-                : 'دخول ' + att.check_in + (att.check_out ? ' / خروج ' + att.check_out : ' / لسه شغال');
+            const openAtt = latestOpenAttendance(emp.id);
+            const todayRows = attendanceRows(emp.id, todayStr());
+            const todayTxt = openAtt ? '⚠️ وردية مفتوحة ' + openShiftText(openAtt) +
+                    (todayRows.filter(r => r.status === 'present' && r.check_out).length
+                        ? ' — وفترات خلصت: ' + attendancePeriodsText(todayRows.filter(r => r.check_out)) : '')
+                : (attendancePeriodsText(todayRows) ? 'فترات النهاردة: ' + attendancePeriodsText(todayRows) : 'لسه ما حضرش النهاردة');
             return `<div class="emp-card ${emp.is_active ? '' : 'off'}">
                 <div class="emp-person">${employeePhotoHtml(emp)}<div class="emp-name">${esc(emp.name)} ${emp.is_active ? '' : '(موقوف)'}</div></div>
-                <div class="emp-row"><span>المرتب الشهري</span><b>${money(emp.monthly_salary)} جنيه</b></div>
-                <div class="emp-row"><span>الحساب المعتمد</span><b>${r.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'} — الساعة ${money(r.hourlyRate)} جنيه${r.manualHour ? ' (يدوي)' : ' (من المرتب)'}</b></div>
+                ${r.payMode === 'hourly'
+                    ? `<div class="emp-row"><span>الحساب المعتمد</span><b>بالساعة</b></div>
+                <div class="emp-row"><span>سعر الساعة</span><b>${money(r.hourlyRate)} جنيه</b></div>`
+                    : `<div class="emp-row"><span>المرتب الشهري</span><b>${money(emp.monthly_salary)} جنيه</b></div>
+                <div class="emp-row"><span>الحساب المعتمد</span><b>مرتب شهري — الساعة ${money(r.hourlyRate)} جنيه${r.manualHour ? ' (يدوي)' : ' (من المرتب)'}</b></div>`}
                 <div class="emp-row"><span>ميعاد الحضور</span><b>${esc(emp.shift_start || '—')}</b></div>
                 <div class="emp-row"><span>ساعات العمل</span><b>${esc(emp.work_hours)} ساعة</b></div>
                 <div class="emp-row"><span>نسبة العمولة</span><b>${esc(emp.commission_pct)}%</b></div>
-                <div class="emp-row"><span>اليوم / الساعة / الدقيقة</span><b>${money(r.day)} / ${money(r.hour)} / ${money(r.minute)}</b></div>
+                ${r.payMode === 'hourly' ? '' : `<div class="emp-row"><span>اليوم / الساعة / الدقيقة</span><b>${money(r.day)} / ${money(r.hour)} / ${money(r.minute)}</b></div>`}
                 <div class="emp-row"><span>النهاردة</span><b>${esc(todayTxt)}</b></div>
                 <div class="emp-row"><span>رقم الحضور السري</span><b>${emp.attendance_pin_hash ? 'محفوظ ✓' : 'لسه ما اتضبطش'}</b></div>
             <div class="emp-row"><span>حساب الدخول المرتبط</span><b>${(() => { const lid = linkedUserIdOf(emp); if (!lid) return 'مش مربوط بحساب'; const acc = linkableUsers().find(u => String(u.id) === lid); return acc ? esc(userDisplayName(acc)) + ' ✓' : '⚠️ حساب غير موجود — عدّل الموظف واختر حساباً'; })()}</b></div>
@@ -1937,7 +2026,7 @@
                 ${rep.days.map(d => `<tr>
                     <td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td>
                     <td class="${d.status === 'غياب' ? 'emp-absent' : ''}">${esc(d.status)}</td>
-                    <td>${esc(d.check_in || '—')}</td><td>${esc(d.check_out || '—')}</td>
+                    <td colspan="2">${esc(d.periodsText || ((d.check_in || '—') + ' ← ' + (d.check_out || '—')))}</td>
                     <td>${d.workedMinutes ? fmtHours(d.workedMinutes) : '—'}</td>
                     <td>${d.late ? d.late + ' دقيقة' : '—'}</td>
                     <td>${d.deduction ? money(d.deduction) : '—'}</td>
@@ -1948,19 +2037,30 @@
         box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
 
-    window.empCardManual = function (id) {
+    window.empCardManual = function (id, dateValue, recordValue) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
         const box = document.getElementById('empManualForm');
         if (!box) return;
+        const date = dateValue || todayStr();
+        const dayRows = attendanceRows(id, date);
+        const presentRows = dayRows.filter(r => r.status === 'present');
+        const selected = recordValue != null ? String(recordValue)
+            : (presentRows.length ? String(presentRows[presentRows.length - 1].id) : 'new');
+        const selectedRow = presentRows.find(r => String(r.id) === selected) || null;
+        const isLeave = !presentRows.length && dayRows.some(r => r.status === 'leave');
         box.innerHTML = `<form class="emp-form" onsubmit="return window.empCardManualSave(event, ${id})">
-            <label>التاريخ<input id="empMDate" type="date" required value="${todayStr()}"></label>
-            <label>الحالة<select id="empMStatus" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem">
-                <option value="present">حاضر</option><option value="leave">إجازة (من غير خصم)</option>
+            <label>التاريخ<input id="empMDate" type="date" required value="${esc(date)}" onchange="window.empCardManual(${id}, this.value)"></label>
+            <label>الفترة<select id="empMRecord" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem" onchange="window.empCardManual(${id}, document.getElementById('empMDate').value, this.value)">
+                ${presentRows.map((r, i) => `<option value="${r.id}" ${String(r.id) === selected ? 'selected' : ''}>فترة ${i + 1}: ${esc(r.check_in || '—')} ← ${esc(r.check_out || 'لسه شغال')}</option>`).join('')}
+                <option value="new" ${selected === 'new' ? 'selected' : ''}>➕ فترة حضور جديدة</option>
             </select></label>
-            <label>وقت الدخول<input id="empMIn" type="time"></label>
-            <label>وقت الخروج<input id="empMOut" type="time"></label>
+            <label>الحالة<select id="empMStatus" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem">
+                <option value="present" ${isLeave ? '' : 'selected'}>حاضر</option><option value="leave" ${isLeave ? 'selected' : ''}>إجازة اليوم كله (من غير خصم)</option>
+            </select></label>
+            <label>وقت الدخول<input id="empMIn" type="time" value="${esc(selectedRow ? selectedRow.check_in || '' : '')}"></label>
+            <label>وقت الخروج<input id="empMOut" type="time" value="${esc(selectedRow ? selectedRow.check_out || '' : '')}"></label>
             <div style="display:flex;gap:8px;align-items:end">
-                <button type="submit" class="emp-btn emp-btn-primary">💾 حفظ اليوم</button>
+                <button type="submit" class="emp-btn emp-btn-primary">💾 حفظ الفترة</button>
                 <button type="button" class="emp-btn emp-btn-ghost" onclick="document.getElementById('empManualForm').innerHTML=''">إلغاء</button>
             </div>
         </form>`;
@@ -1971,13 +2071,18 @@
         const emp = getEmp(id); if (!emp) return false;
         const date = document.getElementById('empMDate').value;
         const status = document.getElementById('empMStatus').value;
+        const recordValue = document.getElementById('empMRecord').value;
         const inn = document.getElementById('empMIn').value || null;
         const out = document.getElementById('empMOut').value || null;
         if (!date) return false;
         if (status === 'present' && !inn) { alert('اكتب وقت الدخول أو اختر إجازة.'); return false; }
+        if (status === 'leave' && attendanceRows(id, date).some(r => r.status === 'present') &&
+            !confirm('إجازة اليوم كله هتمسح فترات الحضور المسجلة في اليوم ده. أكمل؟')) return false;
         if (status === 'present' && inn && out && timeToMin(out) <= timeToMin(inn) &&
             !confirm('الخروج قبل الدخول أو زيه، هيتحسب وردية ليلية لليوم اللي بعده. أكمل؟')) return false;
-        saveAttendance(emp, date, inn, out, status, 'تعديل يدوي');
+        const saved = saveAttendance(emp, date, inn, out, status, 'تعديل يدوي',
+            status === 'present' && recordValue !== 'new' ? recordValue : null);
+        if (!saved) { alert('فيه وردية مفتوحة أصلاً، اقفلها أو عدّلها هي بدل ما تعمل فترة مفتوحة تانية.'); return false; }
         renderList();
         window.empCardDetail(id, date.slice(0, 7));
         return false;
@@ -2202,7 +2307,7 @@
                     <td><b>${money(m.pay.totalDue)}</b></td></tr>`).join('')}
             </table>` : `<table><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>دخول</th><th>خروج</th><th>ساعات فعلية</th><th>تأخير</th><th>خصم</th></tr>
             ${rep.days.map(d => `<tr><td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.status)}</td>
-                <td>${esc(d.check_in || '—')}</td><td>${esc(d.check_out || '—')}</td>
+                <td colspan="2">${esc(d.periodsText || ((d.check_in || '—') + ' ← ' + (d.check_out || '—')))}</td>
                 <td>${d.workedMinutes ? fmtHours(d.workedMinutes) : '—'}</td>
                 <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${d.deduction ? money(d.deduction) : '—'}</td></tr>`).join('')}
             </table>`;

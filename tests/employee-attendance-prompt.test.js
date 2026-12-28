@@ -587,11 +587,11 @@ test('ربط صريح بحساب الدخول: أسماء مختلفة، منع 
   const settings = fs.readFileSync(path.join(root, 'js/settings.js'), 'utf8');
   assert.match(settings, /BayanEmployeeCardLink\.clearUserLink\(deletedId\)/);
   const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(index, /js\/employee_card\.js\?v=5\.2\.107/);
-  assert.match(index, /js\/app_backup\.js\?v=5\.2\.106/);
+  assert.match(index, /js\/employee_card\.js\?v=5\.2\.108/);
+  assert.match(index, /js\/app_backup\.js\?v=5\.2\.108/);
   assert.match(index, /js\/settings\.js\?v=5\.2\.106/);
   const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
-  assert.match(sw, /bayan-pos-v5\.2\.107/);
+  assert.match(sw, /bayan-pos-v5\.2\.108/);
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
   assert.match(workflow, /concurrency:\s*\n\s*group: hot-patch-manifest-main\s*\n\s*cancel-in-progress: false/);
 });
@@ -721,4 +721,136 @@ test('تبسيط نموذج الموظف: خانة واحدة حسب المرت�
   assert.match(src, /data-logout-att-action="checkout">تسجيل خروج الحضور والخروج من البرنامج/);
   assert.match(src, /data-logout-att-action="leave">الخروج من البرنامج من غير تسجيل خروج حضور/);
   assert.match(src, /data-logout-att-action="cancel">إلغاء والرجوع للشغل/);
+});
+
+test('وردية مفتوحة من الخميس تتلقط الأحد في الدخول والخروج ولا يتعمل دخول جديد فوقها', async () => {
+  const { db, sandbox } = await makeSandbox();
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+  assert.equal(prompt._test.context().state.kind, 'unlinked');
+  db.run(
+    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name,linked_user_id) VALUES (?,?,?,?,?,?,?,?,?);',
+    [emp.id, emp.name, 6000, '09:00', 8, 0, 1, emp.salesperson_name, '2']
+  );
+  db.run(
+    'INSERT INTO employee_attendance (employee_id,work_date,check_in,check_out,status) VALUES (?,?,?,?,?);',
+    [emp.id, '2026-12-24', '09:00', null, 'present']
+  );
+  const ctx = prompt._test.context();
+  assert.equal(ctx.state.kind, 'inside');
+  assert.equal(ctx.state.attDate, '2026-12-24');
+  prompt._test.render(ctx.state);
+  const promptHtml = sandbox.document.body.appendChild ? '' : '';
+  const overlay = sandbox.document.getElementById('empAttendancePromptOverlay');
+  assert.match(overlay.innerHTML, /أكمل شغل/);
+  assert.match(overlay.innerHTML, /2026-12-24/);
+  assert.doesNotMatch(overlay.innerHTML, /data-att-action="in"/);
+  let proceeded = false;
+  assert.equal(prompt.beforeLogout(() => { proceeded = true; }), true);
+  const logoutOverlay = sandbox.document.getElementById('empLogoutAttendanceOverlay');
+  assert.match(logoutOverlay.innerHTML, /2026-12-24/);
+  assert.equal(proceeded, false);
+  prompt._test.doCheckOut(emp.id);
+  const row = rows(db, 'SELECT * FROM employee_attendance WHERE employee_id = ?;', [emp.id])[0];
+  assert.equal(row.work_date, '2026-12-24');
+  assert.ok(row.check_out);
+});
+
+test('استعادة ربط مكرر لا تفقد موظفاً ولا حضوراً وتبلغ بفك الربط المكرر', async () => {
+  const { SQL, sandbox } = await makeSandbox();
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8'), sandbox);
+  const restoredDb = new SQL.Database();
+  sandbox.BayanSQLite.db = restoredDb;
+  const payload = {
+    employees: [
+      { id: 1, name: 'الأول', monthly_salary: 4000, linked_user_id: '9' },
+      { id: 2, name: 'التاني', monthly_salary: 5000, linked_user_id: '9' },
+      { id: 2, name: 'نسخة مكررة', monthly_salary: 9999, linked_user_id: '10' }
+    ],
+    employeeAttendance: [
+      { id: 1, employee_id: 1, work_date: '2026-12-24', check_in: '09:00', check_out: '17:00', status: 'present' },
+      { id: 2, employee_id: 2, work_date: '2026-12-24', check_in: '09:10', check_out: '17:10', status: 'present' }
+    ],
+    employeeAdjustments: [],
+    salespeople: []
+  };
+  assert.equal(sandbox._restoreEmployeeTables(payload), true);
+  const employees = rows(restoredDb, 'SELECT id,name,linked_user_id FROM employees ORDER BY id;');
+  assert.equal(employees.length, 2);
+  assert.equal(employees[0].linked_user_id, '9');
+  assert.equal(employees[1].linked_user_id, null);
+  assert.equal(rows(restoredDb, 'SELECT * FROM employee_attendance;').length, 2);
+  assert.deepEqual([...sandbox.window._lastEmployeeRestoreReport.duplicateLinkedUsers], ['التاني']);
+  assert.deepEqual([...sandbox.window._lastEmployeeRestoreReport.duplicateEmployeeIds], ['نسخة مكررة']);
+});
+
+test('قائمة بالساعة وكبسولة 360 وworkflow: قواعد العرض والطابور وإعادة المحاولة', () => {
+  const empSrc = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'css/theme_base.css'), 'utf8');
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
+  assert.match(empSrc, /r\.payMode === 'hourly'[\s\S]*?<span>سعر الساعة<\/span>/);
+  assert.match(empSrc, /r\.payMode === 'hourly' \? '' : `<div class="emp-row"><span>اليوم \/ الساعة \/ الدقيقة<\/span>/);
+  assert.match(css, /@media \(max-width: 420px\)[\s\S]*?dashboard-social-capsule[\s\S]*?max-width: 100% !important/);
+  assert.match(css, /dashboard-social-capsule > a:nth-child\(2\)[\s\S]*?width: 27px !important/);
+  assert.match(workflow, /concurrency:[\s\S]*?group: hot-patch-manifest-main[\s\S]*?cancel-in-progress: false/);
+  assert.match(workflow, /for attempt in 1 2 3; do[\s\S]*?git fetch origin main[\s\S]*?git reset --hard origin\/main[\s\S]*?build_manifest/);
+});
+
+test('أكتر من فترة حضور في نفس اليوم: اختيار جديد، مجموع الساعات، تأخير مرة واحدة وقفل التانية بكلمة المرور', async () => {
+  const { SQL, db, sandbox, prompt, today } = await setupInsideCashier();
+  db.run("UPDATE employees SET hourly_rate=30, pay_mode='hourly', late_grace_minutes=0 WHERE id=?;", [emp.id]);
+  const employeeRow = rows(db, 'SELECT * FROM employees WHERE id=?;', [emp.id])[0];
+  // الفترة الأولى 9:30 ← 12:30 (تأخير 30 دقيقة مرة واحدة).
+  db.run("UPDATE employee_attendance SET check_in='09:30' WHERE employee_id=? AND work_date=?;", [emp.id, today]);
+  assert.equal(prompt._test.saveAttendance(employeeRow, today, '09:30', '12:30', 'present', null), true);
+  let ctx = prompt._test.context();
+  assert.equal(ctx.state.kind, 'finished');
+  prompt._test.render(ctx.state);
+  let overlay = sandbox.document.getElementById('empAttendancePromptOverlay');
+  assert.match(overlay.innerHTML, /تسجيل دخول وردية جديدة/);
+  assert.match(overlay.innerHTML, /أكمل للبرنامج من غير تسجيل/);
+  overlay.querySelectorAll('[data-att-action]').find(b => b.action === 'continue').click();
+  assert.equal(rows(db, 'SELECT * FROM employee_attendance WHERE employee_id=? AND work_date=?;', [emp.id, today]).length, 1);
+
+  // الفترة التانية 16:00 مفتوحة، وتتقفل عند الخروج بكلمة مرور نفس الكاشير.
+  assert.equal(prompt._test.saveAttendance(employeeRow, today, '16:00', null, 'present', null), true);
+  ctx = prompt._test.context();
+  assert.equal(ctx.state.kind, 'inside');
+  assert.equal(ctx.state.att.check_in, '16:00');
+  let logoutCalls = 0;
+  assert.equal(prompt.beforeLogout(() => { logoutCalls++; }), true);
+  overlay = sandbox.document.getElementById('empLogoutAttendanceOverlay');
+  const password = sandbox.document.getElementById('empLogoutPassword');
+  password.value = 'ahmed-pass';
+  overlay.querySelectorAll('[data-logout-att-action]').find(b => b.action === 'checkout').click();
+  await tick();
+  assert.equal(logoutCalls, 1);
+  let periods = rows(db, 'SELECT * FROM employee_attendance WHERE employee_id=? AND work_date=? ORDER BY id;', [emp.id, today]);
+  assert.equal(periods.length, 2);
+  assert.equal(periods[0].check_in, '09:30');
+  assert.equal(periods[0].check_out, '12:30');
+  assert.equal(periods[1].check_in, '16:00');
+  assert.match(periods[1].check_out, /^\d{2}:\d{2}$/);
+
+  // نثبت خروج التانية 20:00 لحساب التقرير: 3 + 4 = 7 ساعات.
+  db.run("UPDATE employee_attendance SET check_out='20:00' WHERE id=?;", [periods[1].id]);
+  const rep = prompt._test.periodReport(employeeRow, { preset: 'custom', from: today, to: today, label: 'اليوم' });
+  assert.equal(rep.presentDays, 1);
+  assert.equal(rep.checkInCount, 2);
+  assert.equal(rep.checkOutCount, 2);
+  assert.equal(rep.workedMinutes, 420);
+  assert.equal(rep.lateTotal, 30);
+  assert.equal(rep.totalDeduction, 15);
+  assert.equal(rep.hourlyTotal, 210);
+  assert.match(rep.days[0].periodsText, /09:30 ← 12:30، 16:00 ← 20:00/);
+
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8'), sandbox);
+  const payload = await sandbox.window.compileBayanBackupPayload();
+  assert.equal(payload.employeeAttendance.length, 2);
+  const restoredDb = new SQL.Database();
+  sandbox.BayanSQLite.db = restoredDb;
+  assert.equal(sandbox._restoreEmployeeTables(payload), true);
+  periods = rows(restoredDb, 'SELECT * FROM employee_attendance WHERE employee_id=? ORDER BY id;', [emp.id]);
+  assert.equal(periods.length, 2);
+  assert.equal(periods[1].check_in, '16:00');
+  assert.equal(periods[1].check_out, '20:00');
 });
