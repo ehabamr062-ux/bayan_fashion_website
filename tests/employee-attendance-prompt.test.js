@@ -587,11 +587,138 @@ test('ربط صريح بحساب الدخول: أسماء مختلفة، منع 
   const settings = fs.readFileSync(path.join(root, 'js/settings.js'), 'utf8');
   assert.match(settings, /BayanEmployeeCardLink\.clearUserLink\(deletedId\)/);
   const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(index, /js\/employee_card\.js\?v=5\.2\.106/);
+  assert.match(index, /js\/employee_card\.js\?v=5\.2\.107/);
   assert.match(index, /js\/app_backup\.js\?v=5\.2\.106/);
   assert.match(index, /js\/settings\.js\?v=5\.2\.106/);
   const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
-  assert.match(sw, /bayan-pos-v5\.2\.106/);
+  assert.match(sw, /bayan-pos-v5\.2\.107/);
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
   assert.match(workflow, /concurrency:\s*\n\s*group: hot-patch-manifest-main\s*\n\s*cancel-in-progress: false/);
+});
+
+test('تبسيط نموذج الموظف: خانة واحدة حسب المرتب الشهري أو بالساعة من غير مسح القديم', async () => {
+  const { db, sandbox } = await makeSandbox();
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+  assert.equal(prompt._test.context().state.kind, 'unlinked'); // إنشاء الجداول
+  const manager = { id: 1, name: 'المدير', role: 'admin' };
+  sandbox.currentUser = manager;
+  sandbox.users = [manager];
+  const alerts = [];
+  sandbox.alert = msg => alerts.push(String(msg));
+
+  const pay = sandbox.window.BayanEmployeePayMode;
+  assert.equal(pay.visibleField('monthly'), 'salary');
+  assert.equal(pay.visibleField('hourly'), 'hourly');
+  assert.match(pay.validationError('monthly', 0, 30), /المرتب الشهري/);
+  assert.match(pay.validationError('hourly', 4000, 0), /سعر الساعة/);
+  assert.equal(pay.validationError('monthly', 4000, 0), '');
+  assert.equal(pay.validationError('hourly', 0, 30), '');
+
+  // نموذج جديد: شهري افتراضياً، المرتب ظاهر وسعر الساعة مخفي.
+  sandbox.window.empCardShowForm();
+  let html = sandbox.document.getElementById('empCardForm').innerHTML;
+  assert.match(html, /id="empFSalaryWrap" style=""/);
+  assert.match(html, /id="empFHourlyWrap" style="display:none"/);
+  assert.match(html, /onchange="window\.empCardPayModeChange\(\)"/);
+  assert.ok(html.indexOf('الحساب المعتمد') < html.indexOf('id="empFSalaryWrap"'), 'الاختيار قبل الخانات');
+
+  // موظف قديم بالساعة وله مرتب قديم محفوظ: سعر الساعة ظاهر والمرتب مخفي.
+  db.run(
+    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name,hourly_rate,pay_mode) VALUES (?,?,?,?,?,?,?,?,?,?);',
+    [20, 'موظف بالساعة', 4000, '09:00', 8, 0, 1, 'بالساعة', 30, 'hourly']
+  );
+  sandbox.window.empCardShowForm(20);
+  html = sandbox.document.getElementById('empCardForm').innerHTML;
+  assert.match(html, /id="empFSalaryWrap" style="display:none"/);
+  assert.match(html, /id="empFHourlyWrap" style=""/);
+  assert.match(html, /value="hourly" onchange="window\.empCardPayModeChange\(\)" checked/);
+
+  // التبديل الفوري يبدل الخانة وrequired من غير إغلاق النموذج.
+  const wraps = {
+    empFSalaryWrap: { style: {} }, empFHourlyWrap: { style: {} },
+    empFSalary: { required: true }, empFHourly: { required: false }
+  };
+  const origGet = sandbox.document.getElementById;
+  let mode = 'hourly';
+  sandbox.document.getElementById = id => wraps[id] || origGet(id);
+  sandbox.document.querySelector = () => ({ value: mode });
+  sandbox.window.empCardPayModeChange();
+  assert.equal(wraps.empFSalaryWrap.style.display, 'none');
+  assert.equal(wraps.empFHourlyWrap.style.display, '');
+  assert.equal(wraps.empFSalary.required, false);
+  assert.equal(wraps.empFHourly.required, true);
+  mode = 'monthly';
+  sandbox.window.empCardPayModeChange();
+  assert.equal(wraps.empFSalaryWrap.style.display, '');
+  assert.equal(wraps.empFHourlyWrap.style.display, 'none');
+  assert.equal(wraps.empFSalary.required, true);
+  assert.equal(wraps.empFHourly.required, false);
+
+  // حفظ فعلي بخانات وهمية بنفس ids النموذج.
+  const fields = {};
+  const setFields = (vals, m) => {
+    mode = m;
+    const base = {
+      empFName: { value: 'جديد' }, empFSalary: { value: '' }, empFHourly: { value: '' },
+      empFShift: { value: '09:00' }, empFHours: { value: '8' }, empFComm: { value: '0' },
+      empFSalesName: { value: '' }, empFGrace: { value: '0' }, empFOff: { value: '5' },
+      empFActive: { checked: true }, empFPin: { value: '' }, empFLinkedUser: { value: '' },
+      empCardForm: { innerHTML: 'x' }
+    };
+    Object.assign(base, vals);
+    Object.keys(fields).forEach(k => delete fields[k]);
+    Object.assign(fields, base);
+  };
+  sandbox.document.getElementById = id => fields[id] || { innerHTML: '', style: {}, classList: { add() {}, remove() {} } };
+  const ev = { preventDefault() {} };
+  const count = () => rows(db, 'SELECT COUNT(*) AS c FROM employees;')[0].c;
+
+  // جديد بالساعة: لا يطلب مرتباً مخفياً.
+  setFields({ empFName: { value: 'ساعي جديد' }, empFHourly: { value: '30' } }, 'hourly');
+  sandbox.window.empCardSave(ev, null);
+  let row = rows(db, "SELECT * FROM employees WHERE name='ساعي جديد';")[0];
+  assert.equal(row.pay_mode, 'hourly');
+  assert.equal(row.hourly_rate, 30);
+
+  // جديد شهري: لا يطلب سعر ساعة.
+  setFields({ empFName: { value: 'شهري جديد' }, empFSalary: { value: '4000' } }, 'monthly');
+  sandbox.window.empCardSave(ev, null);
+  row = rows(db, "SELECT * FROM employees WHERE name='شهري جديد';")[0];
+  assert.equal(row.pay_mode, 'monthly');
+  assert.equal(row.monthly_salary, 4000);
+
+  // قيمة صفر/فاضية للوضع المختار تترفض ولا تحفظ.
+  const before = count();
+  setFields({ empFName: { value: 'غلط شهري' }, empFSalary: { value: '0' } }, 'monthly');
+  sandbox.window.empCardSave(ev, null);
+  setFields({ empFName: { value: 'غلط ساعي' }, empFHourly: { value: '' } }, 'hourly');
+  sandbox.window.empCardSave(ev, null);
+  assert.equal(count(), before);
+  assert.ok(alerts.some(a => /المرتب الشهري/.test(a)));
+  assert.ok(alerts.some(a => /سعر الساعة/.test(a)));
+
+  // تعديل قديم بالساعة وتحويله شهرياً: سعر الساعة المخفي لا يتمسح.
+  setFields({ empFName: { value: 'موظف بالساعة' }, empFSalary: { value: '5000' }, empFHourly: { value: '' } }, 'monthly');
+  sandbox.window.empCardSave(ev, 20);
+  row = rows(db, 'SELECT * FROM employees WHERE id=20;')[0];
+  assert.equal(row.pay_mode, 'monthly');
+  assert.equal(row.monthly_salary, 5000);
+  assert.equal(row.hourly_rate, 30, 'القيمة المخفية القديمة محفوظة');
+
+  // وتحويله بالساعة تاني: المرتب المخفي لا يتمسح.
+  setFields({ empFName: { value: 'موظف بالساعة' }, empFSalary: { value: '' }, empFHourly: { value: '35' } }, 'hourly');
+  sandbox.window.empCardSave(ev, 20);
+  row = rows(db, 'SELECT * FROM employees WHERE id=20;')[0];
+  assert.equal(row.pay_mode, 'hourly');
+  assert.equal(row.hourly_rate, 35);
+  assert.equal(row.monthly_salary, 5000, 'المرتب المخفي القديم محفوظ');
+
+  // نافذة خروج الحضور واسعة ومضغوطة: عمودان على الواسع وعمود واحد على الضيق.
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(src, /emp-logout-card\{max-width:min\(880px,calc\(100vw - 24px\)\);max-height:calc\(100dvh - 24px\)/);
+  assert.match(src, /emp-logout-body\{display:grid;grid-template-columns:1\.05fr \.95fr/);
+  assert.match(src, /@media \(max-width:639px\)\{[\s\S]*?emp-logout-body\{grid-template-columns:1fr/);
+  assert.match(src, /data-logout-att-action="checkout">تسجيل خروج الحضور والخروج من البرنامج/);
+  assert.match(src, /data-logout-att-action="leave">الخروج من البرنامج من غير تسجيل خروج حضور/);
+  assert.match(src, /data-logout-att-action="cancel">إلغاء والرجوع للشغل/);
 });

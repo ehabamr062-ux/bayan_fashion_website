@@ -838,6 +838,13 @@ body.dark-mode table th {
     padding: 6px 20px 8px !important;
 }
 
+/* الكبسولة اللي ماسكة روابط الشاشة الرئيسية بنفسجية، والأزرار والأيقونات جواها زي ما هي */
+#dashboard-section .dashboard-social-capsule {
+    background: linear-gradient(135deg, rgba(124, 58, 237, 0.88), rgba(76, 29, 149, 0.94)) !important;
+    border: 1px solid rgba(233, 213, 255, 0.75) !important;
+    box-shadow: 0 10px 30px rgba(76, 29, 149, 0.45) !important;
+}
+
 @media (max-height: 820px) {
     #dashboard-section {
         gap: 3px;

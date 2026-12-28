@@ -853,20 +853,21 @@
             : 'انت مسجل دخول حضور من الساعة ' + esc(state.att.check_in) + ' ولسه ما سجلتش خروج.';
         const ov = document.createElement('div');
         ov.id = 'empLogoutAttendanceOverlay';
-        ov.innerHTML = '<div class="emp-attendance-card" role="dialog" aria-modal="true" aria-label="تسجيل خروج الحضور">' +
-            '<div class="emp-attendance-icon" aria-hidden="true">🟠</div>' +
-            '<h3 class="emp-attendance-title">تسجل خروج الحضور دلوقتي؟</h3>' +
-            '<p class="emp-attendance-text">' + esc(emp.name) + '<br>' + since +
-            '<br>اكتب كلمة مرور حساب بيان بتاعتك تاني عشان نقفل حضورك انت بس.' +
+        ov.innerHTML = '<div class="emp-attendance-card emp-logout-card" role="dialog" aria-modal="true" aria-label="تسجيل خروج الحضور">' +
+            '<div class="emp-logout-head"><span class="emp-attendance-icon" aria-hidden="true">🟠</span>' +
+            '<h3 class="emp-attendance-title">تسجل خروج الحضور دلوقتي؟</h3></div>' +
+            '<div class="emp-logout-body"><div class="emp-logout-main">' +
+            '<p class="emp-attendance-text"><b>' + esc(emp.name) + '</b> — ' + since +
+            ' اكتب كلمة مرور حساب بيان بتاعتك تاني عشان نقفل حضورك انت بس.' +
             (errorText ? '<br><b>' + esc(errorText) + '</b>' : '') + '</p>' +
-            '<label style="display:block;text-align:right;font-weight:900;margin:0 0 12px">كلمة مرور حسابك' +
+            '<label class="emp-logout-pass">كلمة مرور حسابك' +
             '<input id="empLogoutPassword" type="password" autocomplete="current-password" ' +
-            'placeholder="كلمة مرور حساب بيان" style="display:block;width:100%;box-sizing:border-box;margin-top:7px;padding:12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:1rem"></label>' +
-            '<div class="emp-attendance-actions" style="flex-direction:column">' +
+            'placeholder="كلمة مرور حساب بيان"></label></div>' +
+            '<div class="emp-attendance-actions emp-logout-actions">' +
             '<button type="button" class="emp-btn emp-btn-out" data-logout-att-action="checkout">تسجيل خروج الحضور والخروج من البرنامج</button>' +
             '<button type="button" class="emp-btn emp-btn-ghost" data-logout-att-action="leave">الخروج من البرنامج من غير تسجيل خروج حضور</button>' +
             '<button type="button" class="emp-btn emp-btn-primary" data-logout-att-action="cancel">إلغاء والرجوع للشغل</button>' +
-            '</div></div>';
+            '</div></div></div>';
         document.body.appendChild(ov);
         let finished = false;
         let busy = false;
@@ -1293,6 +1294,25 @@
         .emp-attendance-actions{display:flex;gap:10px;flex-wrap:wrap}
         .emp-attendance-actions .emp-btn{flex:1 1 150px;min-height:52px;font-size:1rem;border-radius:12px}
         @media (max-width:560px){.emp-attendance-card{padding:22px 18px}.emp-attendance-actions{flex-direction:column}.emp-attendance-actions .emp-btn{width:100%;flex:none}}
+        /* نافذة خروج الحضور: واسعة ومضغوطة أفقياً عشان ما تتقصش من فوق على التابلت */
+        #empLogoutAttendanceOverlay{padding:12px;overflow-y:auto}
+        .emp-logout-card{max-width:min(880px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;padding:16px 20px;text-align:right}
+        .emp-logout-head{display:flex;align-items:center;gap:10px}
+        .emp-logout-head .emp-attendance-icon{font-size:1.6rem;line-height:1}
+        .emp-logout-head .emp-attendance-title{margin:0;font-size:1.15rem}
+        .emp-logout-body{display:grid;grid-template-columns:1.05fr .95fr;gap:14px;align-items:start;margin-top:10px}
+        .emp-logout-main .emp-attendance-text{margin:0 0 10px;line-height:1.55;font-size:.96rem}
+        .emp-logout-pass{display:block;font-weight:900}
+        .emp-logout-pass input{display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:11px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:1rem;background:#fff;color:#0f172a}
+        body.dark-mode .emp-logout-pass input{background:#020617;color:#f1f5f9;border-color:#475569}
+        .emp-logout-actions{flex-direction:column;flex-wrap:nowrap}
+        .emp-logout-actions .emp-btn{width:100%;flex:none;min-height:48px;padding:9px 12px;line-height:1.35}
+        @media (max-width:639px){
+            #empLogoutAttendanceOverlay{padding:8px}
+            .emp-logout-card{max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);padding:14px}
+            .emp-logout-body{grid-template-columns:1fr;gap:10px}
+            .emp-logout-actions .emp-btn{min-height:46px}
+        }
         .emp-table{width:100%;border-collapse:collapse;font-size:.88rem;margin-top:10px}
         .emp-table th,.emp-table td{border:1px solid #cbd5e1;padding:6px;text-align:center}
         body.dark-mode .emp-table th,body.dark-mode .emp-table td{border-color:#475569}
@@ -1599,6 +1619,29 @@
         }
     };
 
+    // تبسيط النموذج: خانة واحدة بس حسب الحساب المعتمد، من غير تغيير طريقة الحساب.
+    function payModeVisibleField(mode) { return mode === 'hourly' ? 'hourly' : 'salary'; }
+    function payModeValidationError(mode, salary, hourlyRate) {
+        if (mode === 'hourly') {
+            return Number(hourlyRate) > 0 ? '' : 'اكتب سعر الساعة، لازم يكون أكبر من صفر عشان الحساب بالساعة يشتغل.';
+        }
+        return Number(salary) > 0 ? '' : 'اكتب المرتب الشهري، لازم يكون أكبر من صفر عشان الحساب الشهري يشتغل.';
+    }
+    window.BayanEmployeePayMode = { visibleField: payModeVisibleField, validationError: payModeValidationError };
+    window.empCardPayModeChange = function () {
+        const checked = document.querySelector('input[name="empFPayMode"]:checked');
+        const hourly = !!(checked && checked.value === 'hourly');
+        const salaryWrap = document.getElementById('empFSalaryWrap');
+        const hourlyWrap = document.getElementById('empFHourlyWrap');
+        const salaryInput = document.getElementById('empFSalary');
+        const hourlyInput = document.getElementById('empFHourly');
+        if (salaryWrap) salaryWrap.style.display = hourly ? 'none' : '';
+        if (hourlyWrap) hourlyWrap.style.display = hourly ? '' : 'none';
+        // الخانة المخفية لا تطلب قيمة، وقيمتها القديمة تفضل في مكانها ولا تتمسح.
+        if (salaryInput) salaryInput.required = !hourly;
+        if (hourlyInput) hourlyInput.required = hourly;
+    };
+
     window.empCardShowForm = function (id) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
         ensureOverlay();
@@ -1645,15 +1688,15 @@
                 <input id="empFPhoto" type="file" accept="image/*" onchange="window.empCardPhotoChange(this)" style="display:none">
                 <div class="emp-photo-note">المدير بس يرفعها أو يغيرها أو يحذفها، وبتتصغر قبل الحفظ عشان البرنامج يفضل خفيف.</div>
             </div>
-            <label>المرتب الشهري (جنيه)<input id="empFSalary" type="number" min="0" step="any" required value="${esc(emp.monthly_salary)}" placeholder="4000"></label>
-            <label>سعر الساعة يدوياً (جنيه) — فاضي يعني من المرتب<input id="empFHourly" type="number" min="0" step="any" value="${esc(emp.hourly_rate || '')}" placeholder="مثال: 25"></label>
             <div>
                 <div style="font-weight:900;font-size:.9rem;margin-bottom:5px">الحساب المعتمد (اختر واحد)</div>
                 <div class="emp-paymode">
-                    <label><input type="radio" name="empFPayMode" value="monthly" ${emp.pay_mode !== 'hourly' ? 'checked' : ''}> مرتب شهري</label>
-                    <label><input type="radio" name="empFPayMode" value="hourly" ${emp.pay_mode === 'hourly' ? 'checked' : ''}> بالساعة</label>
+                    <label><input type="radio" name="empFPayMode" value="monthly" onchange="window.empCardPayModeChange()" ${emp.pay_mode !== 'hourly' ? 'checked' : ''}> مرتب شهري</label>
+                    <label><input type="radio" name="empFPayMode" value="hourly" onchange="window.empCardPayModeChange()" ${emp.pay_mode === 'hourly' ? 'checked' : ''}> بالساعة</label>
                 </div>
             </div>
+            <label id="empFSalaryWrap" style="${emp.pay_mode === 'hourly' ? 'display:none' : ''}">المرتب الشهري (جنيه)<input id="empFSalary" type="number" min="0" step="any" ${emp.pay_mode === 'hourly' ? '' : 'required'} value="${esc(emp.monthly_salary)}" placeholder="4000"></label>
+            <label id="empFHourlyWrap" style="${emp.pay_mode === 'hourly' ? '' : 'display:none'}">سعر الساعة (جنيه)<input id="empFHourly" type="number" min="0" step="any" ${emp.pay_mode === 'hourly' ? 'required' : ''} value="${esc(emp.hourly_rate || '')}" placeholder="مثال: 30"></label>
             <label>ميعاد الحضور<input id="empFShift" type="time" value="${esc(emp.shift_start || '09:00')}"></label>
             <label>ساعات العمل<input id="empFHours" type="number" min="1" max="24" step="any" value="${esc(emp.work_hours)}"></label>
             <label>نسبة العمولة %<input id="empFComm" type="number" min="0" max="100" step="any" value="${esc(emp.commission_pct)}"></label>
@@ -1682,7 +1725,7 @@
         if (!requireEmployeeCardAccess() || !requireManager()) return false;
         if (!ensureTables()) { alert('قاعدة البيانات لسه بتجهز، جرّب تاني بعد ثواني.'); return false; }
         const name = document.getElementById('empFName').value.trim();
-        const salary = parseFloat(document.getElementById('empFSalary').value) || 0;
+        const salaryInputValue = parseFloat(document.getElementById('empFSalary').value) || 0;
         const shift = document.getElementById('empFShift').value || '09:00';
         const hours = parseFloat(document.getElementById('empFHours').value) || 8;
         const comm = Math.min(100, Math.max(0, parseFloat(document.getElementById('empFComm').value) || 0));
@@ -1690,10 +1733,23 @@
         const grace = Math.max(0, parseInt(document.getElementById('empFGrace').value, 10) || 0);
         const offDay = parseInt(document.getElementById('empFOff').value, 10);
         const active = document.getElementById('empFActive').checked ? 1 : 0;
-        const hourlyRate = Math.max(0, parseFloat(document.getElementById('empFHourly').value) || 0);
+        const hourlyInputValue = Math.max(0, parseFloat(document.getElementById('empFHourly').value) || 0);
         const payModeEl = document.querySelector('input[name="empFPayMode"]:checked');
         const payMode = payModeEl && payModeEl.value === 'hourly' ? 'hourly' : 'monthly';
+        // إخفاء خانة لا يمسح قيمتها القديمة من قاعدة البيانات.
+        const oldEmpForPay = id ? getEmp(id) : null;
+        const salary = payMode === 'monthly' ? salaryInputValue
+            : (salaryInputValue || (oldEmpForPay ? Number(oldEmpForPay.monthly_salary) || 0 : 0));
+        const hourlyRate = payMode === 'hourly' ? hourlyInputValue
+            : (hourlyInputValue || (oldEmpForPay ? Number(oldEmpForPay.hourly_rate) || 0 : 0));
         if (!name) return false;
+        const payError = payModeValidationError(payMode, salary, hourlyRate);
+        if (payError) {
+            alert(payError);
+            const bad = document.getElementById(payMode === 'hourly' ? 'empFHourly' : 'empFSalary');
+            if (bad && bad.focus) bad.focus();
+            return false;
+        }
         const pinEl = document.getElementById('empFPin');
         const newPin = pinEl ? pinEl.value.trim() : '';
         const clearPinEl = document.getElementById('empFClearPin');
@@ -1798,9 +1854,12 @@
         box.innerHTML = `<div class="emp-detail">
             <div class="emp-person">${employeePhotoHtml(emp, 'emp-avatar emp-avatar-lg')}<div class="emp-name">🪪 كارت ${esc(emp.name)}</div></div>
             <div class="emp-row"><span>الحالة</span><b>${emp.is_active ? 'مفعّل ✓' : 'موقوف'}</b></div>
+            ${r.payMode === 'hourly'
+                ? `<div class="emp-row"><span>الحساب المعتمد</span><b>بالساعة</b></div>
+            <div class="emp-row"><span>سعر الساعة</span><b>${money(r.hourlyRate)} جنيه</b></div>`
+                : `<div class="emp-row"><span>الحساب المعتمد</span><b>مرتب شهري</b></div>
             <div class="emp-row"><span>المرتب الشهري</span><b>${money(emp.monthly_salary)} جنيه</b></div>
-            <div class="emp-row"><span>قيمة اليوم (المرتب ÷ 30) / الساعة / الدقيقة</span><b>${money(r.day)} / ${money(r.hour)} / ${money(r.minute)} جنيه</b></div>
-            <div class="emp-row"><span>سعر الساعة / الحساب المعتمد</span><b>${money(r.hourlyRate)} جنيه${r.manualHour ? ' (يدوي)' : ' (مشتق من المرتب)'} / ${r.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'}</b></div>
+            <div class="emp-row"><span>قيمة اليوم (المرتب ÷ 30) / الساعة / الدقيقة</span><b>${money(r.day)} / ${money(r.hour)} / ${money(r.minute)} جنيه</b></div>`}
             <div class="emp-row"><span>ميعاد الحضور / ساعات العمل / سماح التأخير</span><b>${esc(emp.shift_start)} / ${esc(emp.work_hours)} ساعة / ${esc(emp.late_grace_minutes || 0)} دقيقة</b></div>
             <div class="emp-row"><span>الإجازة الأسبوعية / نسبة العمولة</span><b>${esc(offName)} / ${esc(emp.commission_pct)}%</b></div>
             <div class="emp-row"><span>رقم الحضور السري</span><b>${emp.attendance_pin_hash ? 'محفوظ ✓' : 'لسه ما اتضبطش'}</b></div>
@@ -1830,10 +1889,11 @@
                 <div class="emp-total"><div class="v">${rep.checkInCount} دخول / ${rep.checkOutCount} خروج</div><div class="k">مرات الدخول والخروج في الفترة</div></div>
                 <div class="emp-total"><div class="v">${money(rep.hourlyRate)}</div><div class="k">مرتبه واقف في الساعة (جنيه)</div></div>
                 <div class="emp-total"><div class="v">${money(pay.effectiveHourlyCost)}</div><div class="k">تكلفة ساعة شغله الفعلية بالمستحق كله (جنيه)</div></div>
-                <div class="emp-total"><div class="v">${money(rep.baseSalary)}</div><div class="k">مرتب الفترة قبل الخصم (جنيه)</div></div>
+                ${rep.payMode === 'hourly'
+                    ? `<div class="emp-total"><div class="v">${money(rep.hourlyTotal)}</div><div class="k">بالساعة: ${rep.workedHours.toFixed(2)} ساعة × ${money(rep.hourlyRate)} جنيه</div></div>`
+                    : `<div class="emp-total"><div class="v">${money(rep.baseSalary)}</div><div class="k">مرتب الفترة قبل الخصم (جنيه)</div></div>
                 <div class="emp-total"><div class="v">${money(rep.totalDeduction)}</div><div class="k">إجمالي الخصومات (جنيه)</div></div>
-                <div class="emp-total"><div class="v">${money(rep.remaining)}</div><div class="k">باقي المرتب الشهري (جنيه)</div></div>
-                <div class="emp-total"><div class="v">${money(rep.hourlyTotal)}</div><div class="k">بالساعة: ${rep.workedHours.toFixed(2)} ساعة × ${money(rep.hourlyRate)} جنيه</div></div>
+                <div class="emp-total"><div class="v">${money(rep.remaining)}</div><div class="k">باقي المرتب الشهري (جنيه)</div></div>`}
                 <div class="emp-total approved"><div class="v">${money(rep.approvedTotal)}</div><div class="k">الإجمالي المعتمد (${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'}) جنيه</div></div>
                 <div class="emp-total"><div class="v">${sales.invoices} فاتورة</div><div class="k">باع في الفترة (${esc(sales.name)})</div></div>
                 <div class="emp-total"><div class="v">${money(sales.salesTotal)}</div><div class="k">إجمالي مبيعاته (جنيه)</div></div>
@@ -2059,9 +2119,12 @@
             <div class="slip-group">بنود المرتب</div>
             <table>
                 <tr><th>البند</th><th>المبلغ (جنيه)</th></tr>
-                <tr><td>المرتب الشهري</td><td>${money(emp.monthly_salary)}</td></tr>
+                ${rep.payMode === 'hourly'
+                    ? `<tr><td>سعر الساعة</td><td>${money(rep.hourlyRate)}</td></tr>
+                <tr><td>الحساب بالساعة (${rep.workedHours.toFixed(2)} ساعة × ${money(rep.hourlyRate)})</td><td>${money(rep.hourlyTotal)}</td></tr>`
+                    : `<tr><td>المرتب الشهري</td><td>${money(emp.monthly_salary)}</td></tr>
                 <tr><td>مرتب الفترة قبل الخصم</td><td>${money(rep.baseSalary)}</td></tr>
-                <tr><td>إجمالي الخصومات</td><td>− ${money(rep.totalDeduction)}</td></tr>
+                <tr><td>إجمالي الخصومات</td><td>− ${money(rep.totalDeduction)}</td></tr>`}
                 <tr><td>الإجمالي المعتمد (${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'})</td><td>${money(rep.approvedTotal)}</td></tr>
                 <tr><td>عمولة المبيعات ${esc(sales.pct)}% من صافي ${money(sales.netSales)}</td><td>+ ${money(sales.commission)}</td></tr>
                 <tr><td>المكافآت</td><td>+ ${money(adj.bonuses)}</td></tr>
@@ -2147,8 +2210,9 @@
             <div class="slip-group">تفاصيل التقرير</div>
             <div class="slip-stats">
                 <div class="slip-info"><span class="k">ميعاد الحضور</span><span class="v">${esc(emp.shift_start)}</span></div>
-                <div class="slip-info"><span class="k">باقي مرتب الفترة</span><span class="v">${money(rep.remaining)} جنيه</span></div>
-                <div class="slip-info"><span class="k">الحساب بالساعة</span><span class="v">${rep.workedHours.toFixed(2)} ساعة</span><span class="sub">× ${money(rep.hourlyRate)} = ${money(rep.hourlyTotal)} جنيه</span></div>
+                ${rep.payMode === 'hourly'
+                    ? `<div class="slip-info"><span class="k">الحساب بالساعة</span><span class="v">${rep.workedHours.toFixed(2)} ساعة</span><span class="sub">× ${money(rep.hourlyRate)} = ${money(rep.hourlyTotal)} جنيه</span></div>`
+                    : `<div class="slip-info"><span class="k">باقي مرتب الفترة</span><span class="v">${money(rep.remaining)} جنيه</span></div>`}
                 <div class="slip-info"><span class="k">اسم البائع</span><span class="v">${esc(sales.name)}</span></div>
                 <div class="slip-info"><span class="k">فواتير البيع</span><span class="v">${sales.invoices} فاتورة</span><span class="sub">بإجمالي ${money(sales.salesTotal)} جنيه</span></div>
                 <div class="slip-info"><span class="k">المرتجع</span><span class="v">${sales.returnsCount} بإجمالي ${money(sales.returnsTotal)} جنيه</span><span class="sub">يخصم من العمولة</span></div>
