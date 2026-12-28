@@ -244,6 +244,18 @@
         );`);
         const attCols = query('PRAGMA table_info(employee_attendance);').map(c => c.name);
         if (!attCols.includes('status')) d.run("ALTER TABLE employee_attendance ADD COLUMN status TEXT DEFAULT 'present';");
+        // ربط السلفة/المكافأة بسند صرف واحد في اليومية والخزينة:
+        // voucher_key مفتاح فريد ثابت للسجل، وvoucher_invoice_id رقم سند الصرف نفسه.
+        // السجلات القديمة من غير مفتاح تفضل زي ما هي ولا يتعملها سند بأثر رجعي
+        // (عشان ما تتكررش لو المدير كان سجلها صرف يدوي قبل كده)، وتتزامن أول ما تتعدل.
+        const adjCols = query('PRAGMA table_info(employee_adjustments);').map(c => c.name);
+        if (!adjCols.includes('voucher_key')) d.run('ALTER TABLE employee_adjustments ADD COLUMN voucher_key TEXT;');
+        if (!adjCols.includes('voucher_invoice_id')) d.run('ALTER TABLE employee_adjustments ADD COLUMN voucher_invoice_id TEXT;');
+        try {
+            d.run("CREATE UNIQUE INDEX IF NOT EXISTS idx_adj_voucher_key ON employee_adjustments(voucher_key) WHERE voucher_key IS NOT NULL AND voucher_key <> '';");
+        } catch (e) {
+            try { d.run('CREATE INDEX IF NOT EXISTS idx_adj_voucher_key_lookup ON employee_adjustments(voucher_key);'); } catch (e2) { }
+        }
         // أسماء السيلز: قاعدة البيانات هي الأصل، وlocalStorage نسخة عرض سريعة لشاشة البيع
         d.run(`CREATE TABLE IF NOT EXISTS salespeople (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -452,10 +464,25 @@
         return (rows || []).filter(r => r && r.status === 'present' && r.check_in)
             .map(r => r.check_in + ' ← ' + (r.check_out || 'لسه شغال')).join('، ');
     }
+    // تأخير اليوم على أول دخول حاضر بس، ويتعاد حسابه بعد أي تعديل أو حذف فترة
+    // عشان لو أول فترة اتعدلت أو اتحذفت يتنقل التأخير للفترة اللي بقت الأولى.
+    function recalcDayLate(emp, date) {
+        const d = db(); if (!d) return;
+        const present = attendanceRows(emp.id, date)
+            .filter(r => r.status === 'present' && r.check_in)
+            .sort((a, b) => String(a.check_in).localeCompare(String(b.check_in)) || Number(a.id) - Number(b.id));
+        present.forEach((r, i) => {
+            const calc = i === 0 ? lateCalc(emp, r.check_in) : { late: 0, deduction: 0 };
+            if (Number(r.late_minutes) !== calc.late || Math.abs((Number(r.deduction) || 0) - calc.deduction) > 0.0001) {
+                d.run('UPDATE employee_attendance SET late_minutes=?, deduction=? WHERE id=?;',
+                    [calc.late, calc.deduction, r.id]);
+            }
+        });
+    }
     // أكتر من فترة حضور في نفس اليوم: كل فترة سجل مستقل.
     // recordId يعدّل فترة بعينها، وغيابه مع خروج يقفل الوردية المفتوحة المطابقة،
     // وغيابه مع دخول جديد ينشئ فترة جديدة ولا يمس اللي خلصت.
-    // خصم التأخير على أول دخول حاضر في اليوم فقط.
+    // غايب/إجازة اختيار صريح لليوم كله من المدير، فلا يسيب فترات متناقضة.
     function saveAttendance(emp, date, checkIn, checkOut, status, note, recordId) {
         if (!ensureTables()) return false;
         const d = db();
@@ -463,35 +490,63 @@
         let target = recordId != null
             ? dayRows.find(r => String(r.id) === String(recordId)) || null
             : null;
-        if (status === 'leave') {
-            // إجازة يدوية من المدير تعني اليوم كله إجازة، فلا تترك فترات حضور متناقضة.
-            d.run("DELETE FROM employee_attendance WHERE employee_id = ? AND work_date = ? AND status = 'present';", [emp.id, date]);
-            target = attendanceRows(emp.id, date).find(r => r.status === 'leave') || null;
-        } else if (!target && checkOut) {
-            target = dayRows.filter(r => r.status === 'present' && r.check_in && !r.check_out &&
-                (!checkIn || r.check_in === checkIn)).pop() || null;
+        if (status === 'leave' || status === 'absent') {
+            d.run('DELETE FROM employee_attendance WHERE employee_id = ? AND work_date = ? AND status <> ?;',
+                [emp.id, date, status]);
+            target = attendanceRows(emp.id, date).find(r => r.status === status) || null;
+            checkIn = null; checkOut = null;
+        } else {
+            // حاضر يلغي أي غياب/إجازة متعلمين لليوم نفسه.
+            d.run("DELETE FROM employee_attendance WHERE employee_id = ? AND work_date = ? AND status IN ('leave','absent');",
+                [emp.id, date]);
+            if (!target && checkOut) {
+                target = dayRows.filter(r => r.status === 'present' && r.check_in && !r.check_out &&
+                    (!checkIn || r.check_in === checkIn)).pop() || null;
+            }
         }
-        const presentRows = dayRows.filter(r => r.status === 'present' && r.check_in);
-        const firstPresent = presentRows.slice().sort((a, b) =>
-            String(a.check_in).localeCompare(String(b.check_in)) || Number(a.id) - Number(b.id))[0] || null;
-        const isFirstPresent = status === 'present' && checkIn &&
-            (!firstPresent || (target && String(firstPresent.id) === String(target.id)) ||
-             (!target && String(checkIn) < String(firstPresent.check_in)));
-        const calc = isFirstPresent ? lateCalc(emp, checkIn) : { late: 0, deduction: 0 };
         if (target) {
-            d.run('UPDATE employee_attendance SET check_in=?, check_out=?, late_minutes=?, deduction=?, status=?, note=? WHERE id=?;',
-                [checkIn || null, checkOut || null, calc.late, calc.deduction, status, note || null, target.id]);
+            d.run('UPDATE employee_attendance SET check_in=?, check_out=?, late_minutes=0, deduction=0, status=?, note=? WHERE id=?;',
+                [checkIn || null, checkOut || null, status, note || null, target.id]);
         } else {
             if (status === 'present' && checkIn && !checkOut && latestOpenAttendance(emp.id)) return false;
-            d.run('INSERT INTO employee_attendance (employee_id, work_date, check_in, check_out, late_minutes, deduction, status, note) VALUES (?,?,?,?,?,?,?,?);',
-                [emp.id, date, checkIn || null, checkOut || null, calc.late, calc.deduction, status, note || null]);
+            d.run('INSERT INTO employee_attendance (employee_id, work_date, check_in, check_out, late_minutes, deduction, status, note) VALUES (?,?,?,?,0,0,?,?);',
+                [emp.id, date, checkIn || null, checkOut || null, status, note || null]);
         }
+        recalcDayLate(emp, date);
         markDirty();
         return true;
     }
+    function deleteAttendancePeriod(emp, date, recordId) {
+        if (!ensureTables() || recordId == null) return false;
+        db().run('DELETE FROM employee_attendance WHERE id = ? AND employee_id = ? AND work_date = ?;',
+            [recordId, emp.id, date]);
+        recalcDayLate(emp, date);
+        markDirty();
+        return true;
+    }
+    // حالة الموظف دلوقتي (غير حالة اليوم في التقرير):
+    // بعد الخروج يبقى «خلّص اليوم» مش «حاضر»، والدخول التاني يرجعه «حاضر الآن».
+    function todayNowStatus(empId) {
+        const today = todayStr();
+        const rows = attendanceRows(empId, today);
+        const present = rows.filter(r => r.status === 'present' && r.check_in);
+        const openToday = present.find(r => !r.check_out);
+        const openAny = latestOpenAttendance(empId);
+        if (openAny && openAny.work_date !== today) {
+            return { kind: 'open-old', label: 'وردية مفتوحة من ' + openAny.work_date, att: openAny, rows };
+        }
+        if (openToday) return { kind: 'inside', label: 'حاضر الآن من ' + openToday.check_in, att: openToday, rows };
+        if (present.length) {
+            const last = present[present.length - 1];
+            return { kind: 'finished', label: 'خلّص اليوم ✓ خروج ' + (last.check_out || ''), att: last, rows };
+        }
+        if (rows.some(r => r.status === 'leave')) return { kind: 'leave', label: 'إجازة النهاردة', rows };
+        if (rows.some(r => r.status === 'absent')) return { kind: 'absent', label: 'غايب النهاردة', rows };
+        return { kind: 'not-in', label: 'لسه ما حضرش', rows };
+    }
 
-    // الدخول والخروج لا يتمّان إلا برقم الموظف السري نفسه.
-    // الكاشير لا يختار موظفاً من قائمة: إما كرته وحده، أو الرقم السري يعرّفه من غير عرض أي أسماء.
+    // المدير يسجل دخول وخروج أي موظف مباشرة من غير رقم سري.
+    // الكاشير برقمه السري بس: إما كرته وحده، أو الرقم يعرّفه من غير عرض أي أسماء.
     let pendingPinAction = null;
     const pinAttempts = {};
     function requestPin(id, action) {
@@ -585,8 +640,16 @@
         if (action === 'in') doCheckIn(id); else doCheckOut(id);
         return false;
     };
-    window.empCardCheckIn = function (id) { requestPin(id == null ? null : id, 'in'); };
-    window.empCardCheckOut = function (id) { requestPin(id == null ? null : id, 'out'); };
+    window.empCardCheckIn = function (id) {
+        if (!requireEmployeeCardAccess()) return;
+        if (isManager()) { if (id != null) doCheckIn(id); return; }
+        requestPin(id == null ? null : id, 'in');
+    };
+    window.empCardCheckOut = function (id) {
+        if (!requireEmployeeCardAccess()) return;
+        if (isManager()) { if (id != null) doCheckOut(id); return; }
+        requestPin(id == null ? null : id, 'out');
+    };
 
     function doCheckIn(id) {
         const emp = getEmp(id); if (!emp) return;
@@ -595,8 +658,13 @@
         const openAtt = latestOpenAttendance(id);
         if (openAtt) { alert(emp.name + ' عنده وردية مفتوحة ' + openShiftText(openAtt) + ' ولسه ما سجلش خروج، فمش هنعمل دخول جديد فوقها.'); return; }
         const todayRows = attendanceRows(id, today);
-        if (todayRows.some(r => r.status === 'leave') && !todayRows.some(r => r.status === 'present' && r.check_in)) {
-            alert(emp.name + ' متعلم إجازة النهاردة. التغيير من «تعديل يدوي» في الكارت.'); return;
+        if (!todayRows.some(r => r.status === 'present' && r.check_in)) {
+            if (todayRows.some(r => r.status === 'leave')) {
+                alert(emp.name + ' متعلم إجازة النهاردة. المدير يغيرها من «حضور اليوم» في الكارت.'); return;
+            }
+            if (todayRows.some(r => r.status === 'absent')) {
+                alert(emp.name + ' متعلم غايب النهاردة. المدير يغيرها من «حضور اليوم» في الكارت.'); return;
+            }
         }
         saveAttendance(emp, today, nowTime(), null, 'present', null);
         renderList();
@@ -638,6 +706,10 @@
         if (!presentToday.length && rowsToday.some(r => r && r.status === 'leave')) {
             const leaveAtt = rowsToday.find(r => r.status === 'leave');
             return { kind: 'leave', emp, att: leaveAtt, attDate: leaveAtt.work_date };
+        }
+        if (!presentToday.length && rowsToday.some(r => r && r.status === 'absent')) {
+            const absentAtt = rowsToday.find(r => r.status === 'absent');
+            return { kind: 'absent', emp, att: absentAtt, attDate: absentAtt.work_date };
         }
         if (completedToday.length) {
             const last = completedToday[completedToday.length - 1];
@@ -710,6 +782,11 @@
             icon = '🌴';
             title = 'إجازة النهاردة يا ' + name;
             text = 'انت متعلم إجازة النهاردة، فمفيش تسجيل دخول أو خروج من النافذة دي. أي تغيير من المدير في كارت الموظف.';
+            actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
+        } else if (state.kind === 'absent') {
+            icon = '🔴';
+            title = 'غايب النهاردة يا ' + name;
+            text = 'انت متعلم غايب النهاردة، فمفيش تسجيل دخول من النافذة دي. لو ده غلط كلّم المدير يغيرها من كارت الموظف.';
             actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
         } else if (state.kind === 'inactive') {
             icon = '⛔';
@@ -1070,13 +1147,22 @@
             verifyCurrentUserPassword,
             fetchFreshCurrentUserRecord,
             doCheckOut,
+            doCheckIn,
             currentCashierEmployee,
             linkableUsers,
             saveAttendance,
+            deleteAttendancePeriod,
+            todayNowStatus,
             getAttendance,
             latestOpenAttendance,
             attendanceRows,
             periodReport,
+            payrollPeriod,
+            buildEmployeeSlipHtml,
+            saveAdjustmentRecord,
+            deleteAdjustmentRecord,
+            reconcileAdjustmentVouchers,
+            findAdjustmentTx,
             todayStr
         }
     };
@@ -1202,6 +1288,11 @@
             const att = presentRows[0] || dayRows[0] || null;
             let status, deduction = 0, late = 0, worked = 0;
             if (!presentRows.length && dayRows.some(x => x.status === 'leave')) { status = 'إجازة'; leaveDays++; }
+            else if (!presentRows.length && dayRows.some(x => x.status === 'absent')) {
+                // غياب صريح من المدير يتحسب حتى لو النهاردة، وخصمه من يومه.
+                status = 'غياب'; absentDays++;
+                deduction = date <= today ? r.dayValue : 0;
+            }
             else if (presentRows.length) {
                 status = 'حاضر'; presentDays++;
                 // التأخير على أول دخول في اليوم فقط، وباقي الفترات تتجمع ساعاتها.
@@ -1220,8 +1311,12 @@
             else if (date === today) { status = 'لسه ما حضرش'; }
             else { status = 'غياب'; absentDays++; deduction = r.dayValue; }
             totalDeduction += deduction;
+            const openPeriods = presentRows.filter(x => !x.check_out).length;
             days.push({
                 date, dow, status,
+                // يوم حاضر وخلّص كل فتراته غير يوم لسه فيه وردية مفتوحة.
+                statusText: status === 'حاضر' ? (openPeriods ? 'حاضر — لسه شغال' : 'حاضر — خلّص') : status,
+                openPeriods,
                 check_in: presentRows.length ? presentRows[0].check_in : null,
                 check_out: presentRows.length ? (presentRows[presentRows.length - 1].check_out || null) : null,
                 periods: presentRows,
@@ -1297,6 +1392,310 @@
         return { advances, bonuses, net: bonuses - advances, list };
     }
     function adjustmentsMonth(emp, ym) { return adjustmentsPeriod(emp, monthPeriod(ym)); }
+
+    // ---------- السلفة/المكافأة في اليومية والخزينة ----------
+    // كل سلفة أو مكافأة جديدة/معدّلة لها سند صرف واحد بس في transactions
+    // (نفس آلية سندات الصرف: type يبدأ بـ«صرف» فيدخل الحركة اليومية والخزينة)،
+    // مربوط بمفتاح فريد employeeAdjustmentKey داخل raw_json وبعمودي
+    // voucher_key/voucher_invoice_id في employee_adjustments.
+    // التعديل يحدّث نفس السند، والحذف يحذفه، والاستعادة ترجع الاتنين من النسخة
+    // فلا يتكرر. الشريك «موظف: الاسم» عشان ما يلخبطش حساب عميل/مورد بنفس الاسم.
+    function runAtomic(fn) {
+        if (window.BayanSQLite && typeof window.BayanSQLite.runInTransaction === 'function') {
+            return window.BayanSQLite.runInTransaction(fn);
+        }
+        const d = db();
+        let began = false;
+        try { d.run('BEGIN TRANSACTION;'); began = true; } catch (e) { }
+        try {
+            const out = fn();
+            if (began) d.run('COMMIT;');
+            return out;
+        } catch (e) {
+            if (began) { try { d.run('ROLLBACK;'); } catch (e2) { } }
+            throw e;
+        }
+    }
+    function transactionsColumns() {
+        return query('PRAGMA table_info(transactions);').map(c => c.name);
+    }
+    function adjustmentVoucherKey(adjId) { return 'emp-adj-' + String(adjId); }
+    function findAdjustmentTx(adj) {
+        if (!adj || adj.id == null) return null;
+        const cols = transactionsColumns();
+        if (!cols.length) return null;
+        const key = adj.voucher_key || adjustmentVoucherKey(adj.id);
+        if (cols.includes('raw_json')) {
+            const byKey = query(
+                "SELECT * FROM transactions WHERE json_extract(raw_json, '$.employeeAdjustmentKey') = ? LIMIT 1;", [key]);
+            if (byKey.length) return byKey[0];
+        }
+        if (adj.voucher_invoice_id && cols.includes('id')) {
+            const byId = query('SELECT * FROM transactions WHERE id = ? LIMIT 1;',
+                ['D_' + String(adj.voucher_invoice_id)]);
+            if (byId.length) return byId[0];
+        }
+        return null;
+    }
+    function voucherInvoiceTaken(invoiceId, ownKey) {
+        const cols = transactionsColumns();
+        if (!cols.includes('invoiceId')) return false;
+        const rows = query(
+            'SELECT id' + (cols.includes('raw_json') ? ', raw_json' : '') +
+            " FROM transactions WHERE CAST(invoiceId AS TEXT) = ? AND type LIKE 'صرف%' LIMIT 5;",
+            [String(invoiceId)]);
+        return rows.some(r => {
+            let k = null;
+            try { k = r.raw_json ? JSON.parse(r.raw_json).employeeAdjustmentKey : null; } catch (e) { }
+            return k !== ownKey;
+        });
+    }
+    function allocateVoucherInvoiceId(ownKey) {
+        let candidate = null;
+        try {
+            if (typeof window.getNextSequence === 'function') candidate = window.getNextSequence('صرف');
+            else if (typeof getNextSequence === 'function') candidate = getNextSequence('صرف');
+        } catch (e) { }
+        if (candidate == null || String(candidate).trim() === '') {
+            const rows = query("SELECT invoiceId FROM transactions WHERE type LIKE 'صرف%';");
+            let max = 0;
+            rows.forEach(r => {
+                const m = String(r.invoiceId || '').match(/\d+/);
+                if (m) max = Math.max(max, parseInt(m[0], 10) || 0);
+            });
+            candidate = max + 1;
+        }
+        candidate = String(candidate);
+        let guard = 0;
+        while (voucherInvoiceTaken(candidate, ownKey) && guard++ < 10000) {
+            const m = candidate.match(/^(.*?)(\d+)$/);
+            candidate = m ? m[1] + (parseInt(m[2], 10) + 1) : candidate + '-1';
+        }
+        try {
+            if (typeof window.updateLastSavedSequence === 'function') window.updateLastSavedSequence('صرف', candidate);
+        } catch (e) { }
+        return candidate;
+    }
+    function buildAdjustmentVoucherRow(emp, adj, existingTx) {
+        const isBonus = adj.adj_type === 'bonus';
+        const label = isBonus ? 'مكافأة موظف' : 'سلفة موظف';
+        const amount = Math.round(Math.abs(Number(adj.amount) || 0) * 100) / 100;
+        let existing = {};
+        if (existingTx && existingTx.raw_json) {
+            try { existing = JSON.parse(existingTx.raw_json) || {}; } catch (e) { existing = {}; }
+        }
+        const time = existing.timeISO || existingTx && existingTx.time ||
+            (adj.adj_date === todayStr() ? nowTime() : '12:00');
+        const dateObj = new Date(adj.adj_date + 'T' + time);
+        const user = currentAppUser();
+        const tInfo = (window.BayanNetworkHub && typeof window.BayanNetworkHub.getTerminalInfo === 'function')
+            ? window.BayanNetworkHub.getTerminalInfo()
+            : { terminal: existing.terminal || 'الجهاز الرئيسي 💻', terminalLetter: existing.terminalLetter || 'MASTER', terminalOrder: existing.terminalOrder || 0, terminalId: existing.terminalId || '' };
+        return {
+            id: 'D_' + String(adj.voucher_invoice_id),
+            date: isNaN(dateObj.getTime()) ? adj.adj_date : dateObj.toLocaleString('ar-EG'),
+            dateISO: adj.adj_date,
+            time: time,
+            timeISO: time,
+            type: 'صرف 📤',
+            isInvoiceHead: true,
+            voucherCategory: label,
+            // طريقة/مخزن سند موجود يفضلوا زي ما هما لو اتعدلوا من قسم الصرف.
+            method: (existingTx && existingTx.method) || existing.method || 'نقدية',
+            invoiceId: String(adj.voucher_invoice_id),
+            product: label + ' — ' + emp.name,
+            notes: adj.note || '',
+            qty: 1,
+            price: amount,
+            cost: 0,
+            profit: 0,
+            total: amount,
+            paidAmount: amount,
+            remaining: 0,
+            partner: 'موظف: ' + emp.name,
+            partnerId: null,
+            warehouse: (existingTx && existingTx.warehouse) || existing.warehouse ||
+                ((user && user.warehouseName) ? String(user.warehouseName).trim() : 'المخزن الرئيسي'),
+            terminal: tInfo.terminal,
+            terminalLetter: tInfo.terminalLetter,
+            terminalOrder: tInfo.terminalOrder,
+            terminalId: tInfo.terminalId,
+            user: actorName() || existing.user || '-',
+            cashier: actorName() || (existingTx && existingTx.cashier) || '-',
+            salesperson: '',
+            status: '',
+            source: 'employee_card',
+            employeeAdjustmentKey: adj.voucher_key || adjustmentVoucherKey(adj.id),
+            employeeAdjustmentId: adj.id,
+            employeeId: emp.id,
+            employeeAdjustmentType: adj.adj_type
+        };
+    }
+    function upsertVoucherTxDb(row) {
+        // المسار الرسمي لحفظ الحركات لو متاح (raw_json وبنود الجدول تتعامل صح).
+        if (window.BayanSQLite && typeof window.BayanSQLite.put === 'function' &&
+            transactionsColumns().includes('raw_json')) {
+            window.BayanSQLite.put('transactions', { ...row });
+            return;
+        }
+        const cols = transactionsColumns();
+        if (!cols.length) throw new Error('جدول الحركات مش جاهز');
+        const columnKeys = ['id', 'invoiceId', 'originalInvoiceId', 'dateISO', 'time', 'type', 'partner',
+            'partnerId', 'total', 'paidAmount', 'remaining', 'method', 'cashier', 'salesperson',
+            'warehouse', 'status', 'terminal', 'isInvoiceHead', 'priceLevel', 'profit',
+            'invoiceDiscount', 'invoiceExtra'];
+        const extra = { ...row };
+        columnKeys.forEach(k => delete extra[k]);
+        const values = {
+            id: row.id, invoiceId: row.invoiceId, originalInvoiceId: null, dateISO: row.dateISO,
+            time: row.time, type: row.type, partner: row.partner, partnerId: null,
+            total: row.total, paidAmount: row.paidAmount, remaining: 0, method: row.method,
+            cashier: row.cashier, salesperson: '', warehouse: row.warehouse, status: '',
+            terminal: row.terminal, isInvoiceHead: 1, priceLevel: '', profit: 0,
+            invoiceDiscount: 0, invoiceExtra: 0, raw_json: JSON.stringify(extra)
+        };
+        const useCols = Object.keys(values).filter(c => cols.includes(c));
+        db().run(
+            'INSERT OR REPLACE INTO transactions (' + useCols.join(',') + ') VALUES (' +
+            useCols.map(() => '?').join(',') + ');',
+            useCols.map(c => values[c]));
+    }
+    function invalidateVoucherCaches(partner) {
+        window._cachedDailyReportPriorBalance = null;
+        window._dailyReportNeedsRefresh = true;
+        window._invoicesNeedsRefresh = true;
+        window._historyNeedsRefresh = true;
+        window._accountsNeedsRefresh = true;
+        window._analysisNeedsRefresh = true;
+        window._bayanLastDataChangeTime = Date.now();
+        if (window._loadedTxDateRanges && typeof window._loadedTxDateRanges.clear === 'function') {
+            window._loadedTxDateRanges.clear();
+        }
+        try {
+            if (partner && typeof window.invalidateAccountBalancesCache === 'function') {
+                window.invalidateAccountBalancesCache(partner);
+            }
+        } catch (e) { }
+    }
+    function applyVoucherToMemory(row) {
+        const list = (typeof window.transactions !== 'undefined' && Array.isArray(window.transactions))
+            ? window.transactions : null;
+        if (list) {
+            const idx = list.findIndex(t => t && (
+                String(t.id) === String(row.id) ||
+                t.employeeAdjustmentKey === row.employeeAdjustmentKey));
+            if (idx >= 0) list[idx] = { ...list[idx], ...row };
+            else list.push({ ...row });
+        }
+        invalidateVoucherCaches(row.partner);
+        try {
+            if (window.BayanNetworkHub && typeof window.BayanNetworkHub.onDeltaSaved === 'function') {
+                window.BayanNetworkHub.onDeltaSaved({ newTransactions: [], modifiedTransactions: [row] });
+            }
+        } catch (e) { }
+    }
+    function removeVoucherFromMemory(adj) {
+        const key = adj && (adj.voucher_key || adjustmentVoucherKey(adj.id));
+        const txId = adj && adj.voucher_invoice_id ? 'D_' + String(adj.voucher_invoice_id) : null;
+        const list = (typeof window.transactions !== 'undefined' && Array.isArray(window.transactions))
+            ? window.transactions : null;
+        if (list) {
+            for (let i = list.length - 1; i >= 0; i--) {
+                const t = list[i];
+                if (t && (t.employeeAdjustmentKey === key || (txId && String(t.id) === txId))) list.splice(i, 1);
+            }
+        }
+        invalidateVoucherCaches(null);
+        try {
+            if (window.BayanNetworkHub && typeof window.BayanNetworkHub.onDataSaved === 'function') {
+                window.BayanNetworkHub.onDataSaved();
+            }
+        } catch (e) { }
+    }
+    // مزامنة سند سلفة/مكافأة واحدة في قاعدة البيانات (من غير ذاكرة الواجهة).
+    function syncAdjustmentVoucherDb(emp, adj) {
+        if (!emp || !adj || adj.id == null) return null;
+        const key = adj.voucher_key || adjustmentVoucherKey(adj.id);
+        let invoiceId = adj.voucher_invoice_id ? String(adj.voucher_invoice_id) : null;
+        const existingTx = findAdjustmentTx({ ...adj, voucher_key: key });
+        if (!invoiceId && existingTx && existingTx.invoiceId) invoiceId = String(existingTx.invoiceId);
+        if (!invoiceId || (voucherInvoiceTaken(invoiceId, key) && !existingTx)) {
+            invoiceId = allocateVoucherInvoiceId(key);
+        }
+        if (adj.voucher_key !== key || String(adj.voucher_invoice_id || '') !== invoiceId) {
+            db().run('UPDATE employee_adjustments SET voucher_key=?, voucher_invoice_id=? WHERE id=?;',
+                [key, invoiceId, adj.id]);
+            adj.voucher_key = key;
+            adj.voucher_invoice_id = invoiceId;
+        }
+        const row = buildAdjustmentVoucherRow(emp, adj, existingTx);
+        upsertVoucherTxDb(row);
+        return row;
+    }
+    function deleteAdjustmentVoucherDb(adj) {
+        if (!adj || adj.id == null) return;
+        const key = adj.voucher_key || adjustmentVoucherKey(adj.id);
+        const cols = transactionsColumns();
+        if (cols.includes('raw_json')) {
+            db().run("DELETE FROM transactions WHERE json_extract(raw_json, '$.employeeAdjustmentKey') = ?;", [key]);
+        }
+        if (adj.voucher_invoice_id && cols.includes('id')) {
+            db().run('DELETE FROM transactions WHERE id = ?;', ['D_' + String(adj.voucher_invoice_id)]);
+        }
+        try { db().run('DELETE FROM transaction_items WHERE tx_id = ?;', ['D_' + String(adj.voucher_invoice_id || '')]); } catch (e) { }
+    }
+    // إصلاح أي سند ناقص/قديم لسجلات مربوطة أصلاً (بعد استعادة مثلاً)، من غير تكرار.
+    function reconcileAdjustmentVouchers(empId) {
+        if (!ensureTables()) return 0;
+        const rows = empId == null
+            ? query('SELECT a.*, e.name AS emp_name FROM employee_adjustments a JOIN employees e ON e.id = a.employee_id WHERE a.voucher_key IS NOT NULL AND a.voucher_key <> \'\';')
+            : query('SELECT a.*, e.name AS emp_name FROM employee_adjustments a JOIN employees e ON e.id = a.employee_id WHERE a.employee_id = ? AND a.voucher_key IS NOT NULL AND a.voucher_key <> \'\';', [empId]);
+        if (!rows.length) return 0;
+        const voucherRows = runAtomic(() => rows.map(adj =>
+            syncAdjustmentVoucherDb({ id: adj.employee_id, name: adj.emp_name }, adj)));
+        voucherRows.forEach(r => { if (r) applyVoucherToMemory(r); });
+        markDirty();
+        return voucherRows.filter(Boolean).length;
+    }
+    function saveAdjustmentRecord(empId, adjId, data) {
+        if (!ensureTables()) throw new Error('قاعدة البيانات لسه بتجهز');
+        const emp = getEmp(empId);
+        if (!emp) throw new Error('الموظف مش موجود');
+        const now = new Date().toISOString();
+        let savedAdj = null;
+        const voucherRow = runAtomic(() => {
+            let id = adjId;
+            if (id) {
+                const before = query('SELECT * FROM employee_adjustments WHERE id = ? AND employee_id = ?;', [id, empId])[0];
+                if (!before) throw new Error('السجل مش موجود');
+                db().run('UPDATE employee_adjustments SET adj_date=?, adj_type=?, amount=?, note=?, updated_at=? WHERE id=? AND employee_id=?;',
+                    [data.date, data.type, data.amount, data.note || null, now, id, empId]);
+            } else {
+                db().run('INSERT INTO employee_adjustments (employee_id, adj_date, adj_type, amount, note, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?);',
+                    [empId, data.date, data.type, data.amount, data.note || null, actorName() || null, now, now]);
+                const idRows = query('SELECT last_insert_rowid() AS id;');
+                id = idRows.length ? idRows[0].id : null;
+            }
+            savedAdj = query('SELECT * FROM employee_adjustments WHERE id = ?;', [id])[0];
+            return syncAdjustmentVoucherDb(emp, savedAdj);
+        });
+        if (voucherRow) applyVoucherToMemory(voucherRow);
+        markDirty();
+        return savedAdj;
+    }
+    function deleteAdjustmentRecord(empId, adjId) {
+        if (!ensureTables()) return false;
+        const adj = query('SELECT * FROM employee_adjustments WHERE id = ? AND employee_id = ?;', [adjId, empId])[0];
+        if (!adj) return false;
+        runAtomic(() => {
+            deleteAdjustmentVoucherDb(adj);
+            db().run('DELETE FROM employee_adjustments WHERE id = ? AND employee_id = ?;', [adjId, empId]);
+        });
+        removeVoucherFromMemory(adj);
+        markDirty();
+        return true;
+    }
+
     // حساب الفترة الكامل من مصدر واحد حتى لا تختلف الشاشة عن الطباعة
     function payrollPeriod(emp, periodInput, withMonthlyBreakdown) {
         const period = normalizePeriod(periodInput, emp);
@@ -1432,6 +1831,54 @@
         .emp-paymode{display:flex;gap:14px;flex-wrap:wrap}
         .emp-paymode label{flex-direction:row !important;align-items:center;gap:7px;cursor:pointer}
         .emp-paymode input{width:22px;height:22px;accent-color:#0284c7}
+        /* كارت الموظف: أقسام واضحة وكلام قليل ومساحات مريحة */
+        .emp-wrap{max-width:1040px}
+        .emp-card{border-radius:16px;padding:16px}
+        .emp-chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 11px;font-size:.82rem;font-weight:950;line-height:1.5;white-space:nowrap}
+        .emp-chip-inside{background:#dcfce7;color:#166534}
+        .emp-chip-finished{background:#e0f2fe;color:#075985}
+        .emp-chip-leave{background:#fef9c3;color:#854d0e}
+        .emp-chip-absent{background:#fee2e2;color:#991b1b}
+        .emp-chip-notin,.emp-chip-openold{background:#e2e8f0;color:#334155}
+        body.dark-mode .emp-chip-inside{background:#052e16;color:#86efac}
+        body.dark-mode .emp-chip-finished{background:#082f49;color:#7dd3fc}
+        body.dark-mode .emp-chip-leave{background:#422006;color:#fde68a}
+        body.dark-mode .emp-chip-absent{background:#450a0a;color:#fca5a5}
+        body.dark-mode .emp-chip-notin,body.dark-mode .emp-chip-openold{background:#1e293b;color:#cbd5e1}
+        .emp-meta{font-size:.9rem;font-weight:800;line-height:1.9;opacity:.88;overflow-wrap:anywhere}
+        .emp-section{margin-top:16px;border:1.5px solid #e2e8f0;border-radius:16px;padding:16px;background:#f8fafc}
+        body.dark-mode .emp-section{background:#111c30;border-color:#334155}
+        .emp-section-title{font-size:1.02rem;font-weight:950;margin-bottom:10px}
+        .emp-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+        .emp-section-head .emp-section-title{margin:0}
+        .emp-status-pills{display:flex;gap:8px;flex-wrap:wrap}
+        .emp-status-pills label{flex:1 1 100px;display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px;padding:9px 12px;border:1.5px solid #cbd5e1;border-radius:12px;background:#fff;font-weight:950;cursor:pointer}
+        body.dark-mode .emp-status-pills label{background:#0f172a;border-color:#475569}
+        .emp-status-pills input{width:20px;height:20px;accent-color:#0284c7}
+        .emp-status-pills label:has(input:checked){border-color:#0284c7;background:#e0f2fe;color:#075985}
+        body.dark-mode .emp-status-pills label:has(input:checked){background:#082f49;color:#7dd3fc}
+        .emp-att-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:12px}
+        .emp-att-grid label{display:flex;flex-direction:column;gap:5px;font-weight:900;font-size:.9rem}
+        .emp-att-grid input,.emp-att-grid select{padding:11px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem;background:#fff;color:#0f172a;min-height:48px;box-sizing:border-box}
+        body.dark-mode .emp-att-grid input,body.dark-mode .emp-att-grid select{background:#0f172a;color:#f1f5f9;border-color:#475569}
+        .emp-att-grid input:disabled{opacity:.45}
+        .emp-form-section{grid-column:1/-1;font-weight:950;font-size:1rem;margin-top:6px;padding-top:10px;border-top:1.5px solid #e2e8f0}
+        body.dark-mode .emp-form-section{border-color:#334155}
+        .emp-hint{font-size:.82rem;font-weight:700;opacity:.78;line-height:1.6}
+        .emp-table-wrap{overflow:auto;border-radius:12px}
+        .emp-table-wrap .emp-table{margin-top:0;min-width:560px}
+        .emp-btn{min-height:44px}
+        .emp-btn:focus-visible,.emp-form input:focus-visible,.emp-form select:focus-visible,.emp-att-grid input:focus-visible,.emp-att-grid select:focus-visible{outline:3px solid #38bdf8;outline-offset:2px}
+        @media (max-width:640px){
+            #empCardOverlay{padding:8px}
+            .emp-wrap{padding:12px;border-radius:14px}
+            .emp-grid{grid-template-columns:1fr}
+            .emp-actions .emp-btn{flex:1 1 42%}
+            .emp-section{padding:13px}
+            .emp-totals{grid-template-columns:repeat(auto-fit,minmax(132px,1fr))}
+            .emp-report-tools label{flex:1 1 42%}
+            .emp-report-tools .emp-btn{flex:1 1 42%}
+        }
         `;
         document.head.appendChild(st);
     }
@@ -1542,6 +1989,10 @@
             <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardClose()">✕ إغلاق</button>`;
     }
 
+    function nowStatusChip(empId) {
+        const st = todayNowStatus(empId);
+        return '<span class="emp-chip emp-chip-' + st.kind.replace('-', '') + '">' + esc(st.label) + '</span>';
+    }
     function renderList() {
         if (!canViewEmployeeCard()) {
             const deniedBox = document.getElementById('empCardList');
@@ -1563,8 +2014,7 @@
             if (!own) {
                 box.innerHTML = `<div class="emp-grid"><div class="emp-card">
                     <div class="emp-name">🪪 تسجيل حضورك</div>
-                    <div class="emp-row"><span>الخصوصية</span><b>بيانات الموظفين التانيين مش بتظهر هنا</b></div>
-                    <div class="emp-row"><span>الدخول والخروج</span><b>برقمك السري بس</b></div>
+                    <div class="emp-meta">ده كرتك انت بس، والدخول والخروج برقمك السري.</div>
                     <div class="emp-actions">
                         <button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn()">🟢 دخول</button>
                         <button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut()">🟠 خروج</button>
@@ -1572,17 +2022,12 @@
                 </div></div>`;
                 return;
             }
-            const att = getAttendance(own.id, todayStr());
-            const openAtt = latestOpenAttendance(own.id);
             const todayRows = attendanceRows(own.id, todayStr());
-            const todayTxt = openAtt ? 'وردية مفتوحة ' + openShiftText(openAtt) +
-                    (todayRows.filter(r => r.status === 'present' && r.check_out).length
-                        ? ' — وفترات خلصت: ' + attendancePeriodsText(todayRows.filter(r => r.check_out)) : '')
-                : (attendancePeriodsText(todayRows) ? 'فترات النهاردة: ' + attendancePeriodsText(todayRows) : 'لسه ما حضرتش النهاردة');
+            const periodsTxt = attendancePeriodsText(todayRows);
             box.innerHTML = `<div class="emp-grid"><div class="emp-card ${own.is_active ? '' : 'off'}">
                 <div class="emp-person">${employeePhotoHtml(own)}<div class="emp-name">${esc(own.name)} ${own.is_active ? '' : '(موقوف)'}</div></div>
-                <div class="emp-row"><span>النهاردة</span><b>${esc(todayTxt)}</b></div>
-                <div class="emp-row"><span>الخصوصية</span><b>ده كرتك انت بس</b></div>
+                <div>${nowStatusChip(own.id)}</div>
+                ${periodsTxt ? `<div class="emp-meta">فترات النهاردة: ${esc(periodsTxt)}</div>` : ''}
                 <div class="emp-actions">
                     <button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${own.id})">🟢 دخول</button>
                     <button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${own.id})">🟠 خروج</button>
@@ -1601,30 +2046,21 @@
         }
         box.innerHTML = '<div class="emp-grid">' + list.map(emp => {
             const r = rates(emp);
-            const att = getAttendance(emp.id, todayStr());
-            const openAtt = latestOpenAttendance(emp.id);
-            const todayRows = attendanceRows(emp.id, todayStr());
-            const todayTxt = openAtt ? '⚠️ وردية مفتوحة ' + openShiftText(openAtt) +
-                    (todayRows.filter(r => r.status === 'present' && r.check_out).length
-                        ? ' — وفترات خلصت: ' + attendancePeriodsText(todayRows.filter(r => r.check_out)) : '')
-                : (attendancePeriodsText(todayRows) ? 'فترات النهاردة: ' + attendancePeriodsText(todayRows) : 'لسه ما حضرش النهاردة');
+            const st = todayNowStatus(emp.id);
+            const periodsTxt = attendancePeriodsText(st.rows);
+            const payTxt = r.payMode === 'hourly'
+                ? 'بالساعة ' + money(r.hourlyRate) + ' جنيه'
+                : 'مرتب ' + money(emp.monthly_salary) + ' جنيه';
+            const linked = linkedUserIdOf(emp) ? 'حساب مربوط ✓' : 'مش مربوط بحساب';
+            const quickBtn = (st.kind === 'inside' || st.kind === 'open-old')
+                ? `<button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 خروج الآن</button>`
+                : `<button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 دخول الآن</button>`;
             return `<div class="emp-card ${emp.is_active ? '' : 'off'}">
                 <div class="emp-person">${employeePhotoHtml(emp)}<div class="emp-name">${esc(emp.name)} ${emp.is_active ? '' : '(موقوف)'}</div></div>
-                ${r.payMode === 'hourly'
-                    ? `<div class="emp-row"><span>الحساب المعتمد</span><b>بالساعة</b></div>
-                <div class="emp-row"><span>سعر الساعة</span><b>${money(r.hourlyRate)} جنيه</b></div>`
-                    : `<div class="emp-row"><span>المرتب الشهري</span><b>${money(emp.monthly_salary)} جنيه</b></div>
-                <div class="emp-row"><span>الحساب المعتمد</span><b>مرتب شهري — الساعة ${money(r.hourlyRate)} جنيه${r.manualHour ? ' (يدوي)' : ' (من المرتب)'}</b></div>`}
-                <div class="emp-row"><span>ميعاد الحضور</span><b>${esc(emp.shift_start || '—')}</b></div>
-                <div class="emp-row"><span>ساعات العمل</span><b>${esc(emp.work_hours)} ساعة</b></div>
-                <div class="emp-row"><span>نسبة العمولة</span><b>${esc(emp.commission_pct)}%</b></div>
-                ${r.payMode === 'hourly' ? '' : `<div class="emp-row"><span>اليوم / الساعة / الدقيقة</span><b>${money(r.day)} / ${money(r.hour)} / ${money(r.minute)}</b></div>`}
-                <div class="emp-row"><span>النهاردة</span><b>${esc(todayTxt)}</b></div>
-                <div class="emp-row"><span>رقم الحضور السري</span><b>${emp.attendance_pin_hash ? 'محفوظ ✓' : 'لسه ما اتضبطش'}</b></div>
-            <div class="emp-row"><span>حساب الدخول المرتبط</span><b>${(() => { const lid = linkedUserIdOf(emp); if (!lid) return 'مش مربوط بحساب'; const acc = linkableUsers().find(u => String(u.id) === lid); return acc ? esc(userDisplayName(acc)) + ' ✓' : '⚠️ حساب غير موجود — عدّل الموظف واختر حساباً'; })()}</b></div>
+                <div>${nowStatusChip(emp.id)}</div>
+                <div class="emp-meta">${esc(payTxt)} • حضور ${esc(emp.shift_start || '—')} • سماح ${esc(emp.late_grace_minutes == null ? 0 : emp.late_grace_minutes)} دقيقة${Number(emp.commission_pct) > 0 ? ' • عمولة ' + esc(emp.commission_pct) + '%' : ''}<br>${esc(linked)}${periodsTxt ? ' • فترات النهاردة: ' + esc(periodsTxt) : ''}</div>
                 <div class="emp-actions">
-                    <button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 دخول</button>
-                    <button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 خروج</button>
+                    ${quickBtn}
                     <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardDetail(${emp.id})">الكارت والتقرير</button>
                     <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardPrintSlip(${emp.id})">🖨️ كشف مرتب</button>
                     <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardShowForm(${emp.id})">تعديل</button>
@@ -1636,6 +2072,8 @@
 
     window.openEmployeeCard = function () {
         if (!requireEmployeeCardAccess()) return false;
+        // المدير بس يصلح سندات سلف ناقصة بعد استعادة، من غير تكرار.
+        if (isManager()) { try { reconcileAdjustmentVouchers(); } catch (e) { console.error('[EmployeeCard voucher reconcile]', e); } }
         ensureOverlay().classList.add('open');
         document.getElementById('empCardForm').innerHTML = '';
         document.getElementById('empCardDetail').innerHTML = '';
@@ -1754,7 +2192,7 @@
     window.empCardShowForm = function (id) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
         ensureOverlay();
-        let emp = { name: '', monthly_salary: '', shift_start: '09:00', work_hours: 8, commission_pct: 0, is_active: 1, late_grace_minutes: 0, weekly_off_day: 5, hourly_rate: '', pay_mode: 'monthly', salesperson_name: '', photo_data: null };
+        let emp = { name: '', monthly_salary: '', shift_start: '09:00', work_hours: 8, commission_pct: 0, is_active: 1, late_grace_minutes: 10, weekly_off_day: 5, hourly_rate: '', pay_mode: 'monthly', salesperson_name: '', photo_data: null };
         pendingEmployeePhoto = undefined;
         if (id) {
             const rows = query('SELECT * FROM employees WHERE id = ?;', [id]);
@@ -1782,9 +2220,8 @@
         }
         document.getElementById('empCardForm').innerHTML = `
         <form class="emp-form" onsubmit="return window.empCardSave(event, ${id || 'null'})">
+            <div class="emp-form-section">البيانات</div>
             <label>اسم الموظف<input id="empFName" required value="${esc(emp.name)}" placeholder="مثال: أحمد"></label>
-            <label>حساب الدخول المرتبط<select id="empFLinkedUser" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem">${linkOptions.join('')}</select>
-            <span style="font-size:.82rem;font-weight:600;color:#64748b">اختار حساب الكاشير اللي بيدخل بيه البرنامج، وبكده حضوره يتسجل في الكارت ده على طول حتى لو اسم الحساب مختلف عن اسم الموظف.</span></label>
             <div>
                 <div style="font-weight:900;font-size:.9rem;margin-bottom:7px">صورة الموظف / الكاشير</div>
                 <div class="emp-photo-field">
@@ -1795,8 +2232,9 @@
                     </span>
                 </div>
                 <input id="empFPhoto" type="file" accept="image/*" onchange="window.empCardPhotoChange(this)" style="display:none">
-                <div class="emp-photo-note">المدير بس يرفعها أو يغيرها أو يحذفها، وبتتصغر قبل الحفظ عشان البرنامج يفضل خفيف.</div>
+                <div class="emp-photo-note">اختيارية، وبتتصغر قبل الحفظ.</div>
             </div>
+            <div class="emp-form-section">الحساب</div>
             <div>
                 <div style="font-weight:900;font-size:.9rem;margin-bottom:5px">الحساب المعتمد (اختر واحد)</div>
                 <div class="emp-paymode">
@@ -1806,17 +2244,21 @@
             </div>
             <label id="empFSalaryWrap" style="${emp.pay_mode === 'hourly' ? 'display:none' : ''}">المرتب الشهري (جنيه)<input id="empFSalary" type="number" min="0" step="any" ${emp.pay_mode === 'hourly' ? '' : 'required'} value="${esc(emp.monthly_salary)}" placeholder="4000"></label>
             <label id="empFHourlyWrap" style="${emp.pay_mode === 'hourly' ? '' : 'display:none'}">سعر الساعة (جنيه)<input id="empFHourly" type="number" min="0" step="any" ${emp.pay_mode === 'hourly' ? 'required' : ''} value="${esc(emp.hourly_rate || '')}" placeholder="مثال: 30"></label>
+            <div class="emp-form-section">الحضور</div>
             <label>ميعاد الحضور<input id="empFShift" type="time" value="${esc(emp.shift_start || '09:00')}"></label>
             <label>ساعات العمل<input id="empFHours" type="number" min="1" max="24" step="any" value="${esc(emp.work_hours)}"></label>
-            <label>نسبة العمولة %<input id="empFComm" type="number" min="0" max="100" step="any" value="${esc(emp.commission_pct)}"></label>
-            <label>اسم السيلز على الفاتورة (فاضي يعني اسم الموظف)<input id="empFSalesName" list="empSalesNames" value="${esc(emp.salesperson_name || '')}" placeholder="نفس الاسم في شاشة البيع">
-            <datalist id="empSalesNames">${(typeof window.getAllSalespeople === 'function' ? window.getAllSalespeople() : []).map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
-            <label>سماح تأخير (دقيقة)<input id="empFGrace" type="number" min="0" step="1" value="${esc(emp.late_grace_minutes || 0)}"></label>
+            <label>سماح تأخير (دقيقة)<span class="emp-hint">الموظف الجديد 10 دقائق من غير خصم.</span><input id="empFGrace" type="number" min="0" step="1" value="${esc(emp.late_grace_minutes == null ? 10 : emp.late_grace_minutes)}"></label>
             <label>الإجازة الأسبوعية<select id="empFOff" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem">
                 <option value="-1" ${parseInt(emp.weekly_off_day, 10) === -1 ? 'selected' : ''}>مفيش</option>
                 ${DAY_NAMES.map((n, i) => `<option value="${i}" ${parseInt(emp.weekly_off_day, 10) === i ? 'selected' : ''}>${n}</option>`).join('')}
             </select></label>
-            <label>الرقم السري للحضور (4 لـ 8 أرقام)${id ? ' — فاضي يعني القديم يفضل' : ''}<input id="empFPin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="${emp.attendance_pin_hash ? 'فيه رقم محفوظ ✓' : 'مثال: 1234'}"></label>
+            <div class="emp-form-section">اختياري</div>
+            <label>حساب الدخول المرتبط (اختياري)<select id="empFLinkedUser" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem">${linkOptions.join('')}</select>
+            <span class="emp-hint">لو بيدخل البرنامج بحساب كاشير، اربطه هنا عشان حضوره يتسجل لوحده. من غير ربط عادي.</span></label>
+            <label>نسبة العمولة % (اختياري)<span class="emp-hint">سيبها صفر لو مفيش عمولة.</span><input id="empFComm" type="number" min="0" max="100" step="any" value="${esc(emp.commission_pct)}"></label>
+            <label>اسم السيلز على الفاتورة (اختياري للعمولة)<span class="emp-hint">فاضي يعني اسم الموظف.</span><input id="empFSalesName" list="empSalesNames" value="${esc(emp.salesperson_name || '')}" placeholder="نفس الاسم في شاشة البيع">
+            <datalist id="empSalesNames">${(typeof window.getAllSalespeople === 'function' ? window.getAllSalespeople() : []).map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+            <label>الرقم السري للحضور (اختياري، 4 لـ 8 أرقام)${id ? ' — فاضي يعني القديم يفضل' : ''}<input id="empFPin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="${emp.attendance_pin_hash ? 'فيه رقم محفوظ ✓' : 'مثال: 1234'}"></label>
             ${emp.attendance_pin_hash ? '<label class="emp-check"><input id="empFClearPin" type="checkbox"> مسح الرقم السري الحالي (الصح يعني امسح)</label>' : ''}
             <label class="emp-check"><input id="empFActive" type="checkbox" ${emp.is_active ? 'checked' : ''}> مفعّل (الصح يعني شغال)</label>
             <div style="display:flex;gap:8px;align-items:end">
@@ -1839,7 +2281,9 @@
         const hours = parseFloat(document.getElementById('empFHours').value) || 8;
         const comm = Math.min(100, Math.max(0, parseFloat(document.getElementById('empFComm').value) || 0));
         const salesName = document.getElementById('empFSalesName').value.trim() || name;
-        const grace = Math.max(0, parseInt(document.getElementById('empFGrace').value, 10) || 0);
+        const graceRaw = document.getElementById('empFGrace').value;
+        const grace = graceRaw === '' || graceRaw == null ? (id ? 0 : 10)
+            : Math.max(0, parseInt(graceRaw, 10) || 0);
         const offDay = parseInt(document.getElementById('empFOff').value, 10);
         const active = document.getElementById('empFActive').checked ? 1 : 0;
         const hourlyInputValue = Math.max(0, parseFloat(document.getElementById('empFHourly').value) || 0);
@@ -1917,6 +2361,8 @@
             return false;
         }
         markDirty();
+        // لو اسم الموظف اتغير، سندات سلفه في اليومية تتحدث بنفس السندات من غير تكرار.
+        if (id) { try { reconcileAdjustmentVouchers(id); } catch (e) { console.error('[EmployeeCard voucher rename]', e); } }
         // يظهر اسم السيلز في قائمة شاشة البيع من غير لمس شاشة البيع
         try {
             const cur = window.BayanSalespeopleDB.list() || [];
@@ -1931,11 +2377,16 @@
 
     window.empCardDelete = function (id) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
-        if (!confirm('حذف الموظف ده نهائياً مع سجل حضوره وسلفه ومكافآته؟ المبيعات على الفواتير هتفضل زي ما هي.')) return;
+        if (!confirm('حذف الموظف ده نهائياً مع سجل حضوره وسلفه ومكافآته وسندات صرفها من اليومية؟ المبيعات على الفواتير هتفضل زي ما هي.')) return;
         if (!ensureTables()) return;
-        db().run('DELETE FROM employee_adjustments WHERE employee_id = ?;', [id]);
-        db().run('DELETE FROM employee_attendance WHERE employee_id = ?;', [id]);
-        db().run('DELETE FROM employees WHERE id = ?;', [id]);
+        const adjustments = query('SELECT * FROM employee_adjustments WHERE employee_id = ?;', [id]);
+        runAtomic(() => {
+            adjustments.forEach(adj => deleteAdjustmentVoucherDb(adj));
+            db().run('DELETE FROM employee_adjustments WHERE employee_id = ?;', [id]);
+            db().run('DELETE FROM employee_attendance WHERE employee_id = ?;', [id]);
+            db().run('DELETE FROM employees WHERE id = ?;', [id]);
+        });
+        adjustments.forEach(adj => removeVoucherFromMemory(adj));
         markDirty();
         document.getElementById('empCardDetail').innerHTML = '';
         renderList();
@@ -1952,7 +2403,6 @@
             : normalizePeriod(periodInput || monthPeriod(todayStr().slice(0, 7)), emp);
         currentDetailId = id;
         currentDetailPeriod = period;
-        const ym = period.from.slice(0, 7);
         const r = rates(emp);
         const pay = payrollPeriod(emp, period, true);
         const rep = pay.rep;
@@ -1960,74 +2410,83 @@
         const adj = pay.adj;
         const totalDue = pay.totalDue;
         const offName = parseInt(emp.weekly_off_day, 10) >= 0 ? DAY_NAMES[parseInt(emp.weekly_off_day, 10)] : 'مفيش';
+        const st = todayNowStatus(emp.id);
+        const linkedTxt = (() => {
+            const lid = linkedUserIdOf(emp);
+            if (!lid) return 'مش مربوط بحساب (اختياري)';
+            const acc = linkableUsers().find(u => String(u.id) === lid);
+            return acc ? 'حساب مربوط: ' + userDisplayName(acc) + ' ✓' : '⚠️ الحساب المرتبط مش موجود';
+        })();
+        const payTxt = r.payMode === 'hourly'
+            ? 'بالساعة ' + money(r.hourlyRate) + ' جنيه'
+            : 'مرتب شهري ' + money(emp.monthly_salary) + ' جنيه • اليوم ' + money(r.day) + ' • الساعة ' + money(r.hour);
+        const quickBtn = (st.kind === 'inside' || st.kind === 'open-old')
+            ? `<button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 خروج الآن</button>`
+            : `<button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 دخول الآن</button>`;
         box.innerHTML = `<div class="emp-detail">
-            <div class="emp-person">${employeePhotoHtml(emp, 'emp-avatar emp-avatar-lg')}<div class="emp-name">🪪 كارت ${esc(emp.name)}</div></div>
-            <div class="emp-row"><span>الحالة</span><b>${emp.is_active ? 'مفعّل ✓' : 'موقوف'}</b></div>
-            ${r.payMode === 'hourly'
-                ? `<div class="emp-row"><span>الحساب المعتمد</span><b>بالساعة</b></div>
-            <div class="emp-row"><span>سعر الساعة</span><b>${money(r.hourlyRate)} جنيه</b></div>`
-                : `<div class="emp-row"><span>الحساب المعتمد</span><b>مرتب شهري</b></div>
-            <div class="emp-row"><span>المرتب الشهري</span><b>${money(emp.monthly_salary)} جنيه</b></div>
-            <div class="emp-row"><span>قيمة اليوم (المرتب ÷ 30) / الساعة / الدقيقة</span><b>${money(r.day)} / ${money(r.hour)} / ${money(r.minute)} جنيه</b></div>`}
-            <div class="emp-row"><span>ميعاد الحضور / ساعات العمل / سماح التأخير</span><b>${esc(emp.shift_start)} / ${esc(emp.work_hours)} ساعة / ${esc(emp.late_grace_minutes || 0)} دقيقة</b></div>
-            <div class="emp-row"><span>الإجازة الأسبوعية / نسبة العمولة</span><b>${esc(offName)} / ${esc(emp.commission_pct)}%</b></div>
-            <div class="emp-row"><span>رقم الحضور السري</span><b>${emp.attendance_pin_hash ? 'محفوظ ✓' : 'لسه ما اتضبطش'}</b></div>
-            <div class="emp-row"><span>حساب الدخول المرتبط</span><b>${(() => { const lid = linkedUserIdOf(emp); if (!lid) return 'مش مربوط بحساب'; const acc = linkableUsers().find(u => String(u.id) === lid); return acc ? esc(userDisplayName(acc)) + ' ✓' : '⚠️ حساب غير موجود — عدّل الموظف واختر حساباً'; })()}</b></div>
-            <div class="emp-actions">
-                <button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 تسجيل دخول</button>
-                <button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 تسجيل خروج</button>
-                <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardManual(${emp.id})">✏️ تعديل يدوي / إجازة</button>
+            <div class="emp-person">${employeePhotoHtml(emp, 'emp-avatar emp-avatar-lg')}
+                <div><div class="emp-name">🪪 ${esc(emp.name)} ${emp.is_active ? '' : '(موقوف)'}</div>
+                <div style="margin-top:5px">${nowStatusChip(emp.id)}</div></div>
             </div>
-            <div id="empManualForm"></div>
-            <div class="emp-report-tools">
-                <label>الفترة<select id="empPeriodPreset" onchange="window.empCardDetailPresetChange(${emp.id})">${periodOptions(period.preset)}</select></label>
-                <label>من<input type="date" id="empPeriodFrom" value="${esc(period.from)}"></label>
-                <label>إلى<input type="date" id="empPeriodTo" value="${esc(period.to)}"></label>
-                <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardDetailPeriodApply(${emp.id})">تطبيق الفترة</button>
-                <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardPrint(${emp.id})">🖨️ طباعة التقرير</button>
-                <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardPrintSlip(${emp.id})">🖨️ طباعة كشف مرتب</button>
-                <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardAdjustmentForm(${emp.id})">➕ سلفة / مكافأة</button>
+            <div class="emp-meta">${esc(payTxt)}<br>حضور ${esc(emp.shift_start || '—')} • ${esc(emp.work_hours)} ساعة • سماح ${esc(emp.late_grace_minutes == null ? 0 : emp.late_grace_minutes)} دقيقة • إجازة أسبوعية ${esc(offName)}${Number(emp.commission_pct) > 0 ? ' • عمولة ' + esc(emp.commission_pct) + '%' : ''}<br>${esc(linkedTxt)}</div>
+
+            <div class="emp-section">
+                <div class="emp-section-head"><div class="emp-section-title">حضور اليوم</div>${quickBtn}</div>
+                <div id="empManualForm"></div>
             </div>
-            <div style="margin-top:8px;font-weight:950">الفترة المختارة: ${esc(period.label)} (${esc(period.from)} إلى ${esc(period.to)})</div>
-            <div class="emp-totals">
-                <div class="emp-total"><div class="v">${rep.presentDays}</div><div class="k">يوم حاضر</div></div>
-                <div class="emp-total"><div class="v">${rep.absentDays}</div><div class="k">يوم غياب</div></div>
-                <div class="emp-total"><div class="v">${rep.leaveDays + rep.weeklyOffDays}</div><div class="k">يوم إجازة (منها أسبوعية ${rep.weeklyOffDays})</div></div>
-                <div class="emp-total"><div class="v">${rep.lateTotal} دقيقة</div><div class="k">إجمالي التأخير (${fmtHours(rep.lateTotal)})</div></div>
-                <div class="emp-total"><div class="v">${fmtHours(rep.workedMinutes)}</div><div class="k">اشتغل فعلياً في الفترة${rep.incompleteDays ? ' — ' + rep.incompleteDays + ' يوم بلا خروج' : ''}</div></div>
-                <div class="emp-total"><div class="v">${rep.checkInCount} دخول / ${rep.checkOutCount} خروج</div><div class="k">مرات الدخول والخروج في الفترة</div></div>
-                <div class="emp-total"><div class="v">${money(rep.hourlyRate)}</div><div class="k">مرتبه واقف في الساعة (جنيه)</div></div>
-                <div class="emp-total"><div class="v">${money(pay.effectiveHourlyCost)}</div><div class="k">تكلفة ساعة شغله الفعلية بالمستحق كله (جنيه)</div></div>
-                ${rep.payMode === 'hourly'
-                    ? `<div class="emp-total"><div class="v">${money(rep.hourlyTotal)}</div><div class="k">بالساعة: ${rep.workedHours.toFixed(2)} ساعة × ${money(rep.hourlyRate)} جنيه</div></div>`
-                    : `<div class="emp-total"><div class="v">${money(rep.baseSalary)}</div><div class="k">مرتب الفترة قبل الخصم (جنيه)</div></div>
-                <div class="emp-total"><div class="v">${money(rep.totalDeduction)}</div><div class="k">إجمالي الخصومات (جنيه)</div></div>
-                <div class="emp-total"><div class="v">${money(rep.remaining)}</div><div class="k">باقي المرتب الشهري (جنيه)</div></div>`}
-                <div class="emp-total approved"><div class="v">${money(rep.approvedTotal)}</div><div class="k">الإجمالي المعتمد (${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'}) جنيه</div></div>
-                <div class="emp-total"><div class="v">${sales.invoices} فاتورة</div><div class="k">باع في الفترة (${esc(sales.name)})</div></div>
-                <div class="emp-total"><div class="v">${money(sales.salesTotal)}</div><div class="k">إجمالي مبيعاته (جنيه)</div></div>
-                <div class="emp-total"><div class="v">${money(sales.returnsTotal)}</div><div class="k">مرتجع من فواتيره (${sales.returnsCount}) يخصم من العمولة</div></div>
-                <div class="emp-total"><div class="v">${money(sales.netSales)}</div><div class="k">صافي المبيعات بعد المرتجع (جنيه)</div></div>
-                <div class="emp-total"><div class="v">${money(sales.commission)}</div><div class="k">عمولته ${esc(sales.pct)}% من الصافي (جنيه)</div></div>
-                <div class="emp-total"><div class="v">${money(adj.bonuses)}</div><div class="k">مكافآت الفترة (جنيه) +</div></div>
-                <div class="emp-total"><div class="v">${money(adj.advances)}</div><div class="k">سلف الفترة (جنيه) −</div></div>
-                <div class="emp-total approved"><div class="v">${money(totalDue)}</div><div class="k">إجمالي المستحق: المعتمد + العمولة + المكافآت − السلف (جنيه)</div></div>
+
+            <div class="emp-section">
+                <div class="emp-section-title">الفترة والحساب</div>
+                <div class="emp-report-tools" style="margin-top:0">
+                    <label>الفترة<select id="empPeriodPreset" onchange="window.empCardDetailPresetChange(${emp.id})">${periodOptions(period.preset)}</select></label>
+                    <label>من<input type="date" id="empPeriodFrom" value="${esc(period.from)}"></label>
+                    <label>إلى<input type="date" id="empPeriodTo" value="${esc(period.to)}"></label>
+                    <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardDetailPeriodApply(${emp.id})">تطبيق</button>
+                    <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardPrint(${emp.id})">🖨️ طباعة التقرير</button>
+                    <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardPrintSlip(${emp.id})">🖨️ كشف مرتب</button>
+                </div>
+                <div class="emp-meta" style="margin-top:8px">الفترة: <b>${esc(period.label)}</b> — من ${esc(period.from)} إلى ${esc(period.to)}</div>
+                <div class="emp-totals">
+                    <div class="emp-total"><div class="v">${rep.presentDays}</div><div class="k">يوم حاضر</div></div>
+                    <div class="emp-total"><div class="v">${rep.absentDays}</div><div class="k">يوم غياب</div></div>
+                    <div class="emp-total"><div class="v">${rep.leaveDays + rep.weeklyOffDays}</div><div class="k">يوم إجازة (أسبوعية ${rep.weeklyOffDays})</div></div>
+                    <div class="emp-total"><div class="v">${rep.lateTotal} دقيقة</div><div class="k">إجمالي تأخير الفترة (${fmtHours(rep.lateTotal)})</div></div>
+                    <div class="emp-total"><div class="v">${fmtHours(rep.workedMinutes)}</div><div class="k">اشتغل فعلياً${rep.incompleteDays ? ' — ' + rep.incompleteDays + ' فترة بلا خروج' : ''}</div></div>
+                    <div class="emp-total"><div class="v">${rep.checkInCount} / ${rep.checkOutCount}</div><div class="k">دخول / خروج في الفترة</div></div>
+                    ${rep.payMode === 'hourly'
+                        ? `<div class="emp-total"><div class="v">${money(rep.hourlyTotal)}</div><div class="k">بالساعة: ${rep.workedHours.toFixed(2)} ساعة × ${money(rep.hourlyRate)}</div></div>`
+                        : `<div class="emp-total"><div class="v">${money(rep.baseSalary)}</div><div class="k">مرتب الفترة قبل الخصم</div></div>
+                    <div class="emp-total"><div class="v">${money(rep.totalDeduction)}</div><div class="k">إجمالي الخصومات</div></div>`}
+                    <div class="emp-total approved"><div class="v">${money(rep.approvedTotal)}</div><div class="k">المعتمد (${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'})</div></div>
+                    <div class="emp-total"><div class="v">${money(sales.commission)}</div><div class="k">العمولة${Number(sales.pct) > 0 ? ' ' + esc(sales.pct) + '%' : ''}</div></div>
+                    <div class="emp-total"><div class="v">${money(adj.bonuses)}</div><div class="k">مكافآت +</div></div>
+                    <div class="emp-total"><div class="v">${money(adj.advances)}</div><div class="k">سلف −</div></div>
+                    <div class="emp-total approved"><div class="v">${money(totalDue)}</div><div class="k">الصافي المستحق</div></div>
+                </div>
+                ${Number(sales.pct) > 0 ? `<div class="emp-meta" style="margin-top:8px">مبيعات الفترة ${money(sales.salesTotal)} • مرتجع ${money(sales.returnsTotal)} • صافي ${money(sales.netSales)} (${esc(sales.name)})</div>` : ''}
             </div>
-            <div id="empAdjustmentForm"></div>
-            ${adj.list.length ? `<div style="overflow:auto"><table class="emp-table">
-                <tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th><th>سجلها</th><th>إجراء</th></tr>
-                ${adj.list.map(a => `<tr>
-                    <td>${esc(a.adj_date)}</td>
-                    <td>${a.adj_type === 'bonus' ? 'مكافأة +' : 'سلفة −'}</td>
-                    <td>${money(Math.abs(Number(a.amount) || 0))}</td>
-                    <td>${esc(a.note || '—')}</td>
-                    <td>${esc(a.created_by || '—')}</td>
-                    <td><button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardAdjustmentForm(${emp.id}, ${a.id})">تعديل</button>
-                    <button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardAdjustmentDelete(${emp.id}, ${a.id})">حذف</button></td>
-                </tr>`).join('')}
-            </table></div>` : '<div style="margin-top:8px;opacity:.8;font-weight:800">مفيش سلف أو مكافآت في الفترة دي.</div>'}
-            ${pay.monthlyBreakdown.length ? `<div style="overflow:auto"><table class="emp-table">
-                <tr><th>الشهر</th><th>حاضر</th><th>غياب</th><th>تأخير</th><th>اشتغل</th><th>دخول / خروج</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>المستحق</th></tr>
+
+            <div class="emp-section">
+                <div class="emp-section-head"><div class="emp-section-title">السلف والمكافآت</div>
+                <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardAdjustmentForm(${emp.id})">➕ سلفة / مكافأة</button></div>
+                <div id="empAdjustmentForm"></div>
+                ${adj.list.length ? `<div class="emp-table-wrap"><table class="emp-table">
+                    <tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>سند الصرف</th><th>ملاحظة</th><th>إجراء</th></tr>
+                    ${adj.list.map(a => `<tr>
+                        <td>${esc(a.adj_date)}</td>
+                        <td>${a.adj_type === 'bonus' ? 'مكافأة +' : 'سلفة −'}</td>
+                        <td>${money(Math.abs(Number(a.amount) || 0))}</td>
+                        <td>${a.voucher_invoice_id ? '#' + esc(a.voucher_invoice_id) : '—'}</td>
+                        <td>${esc(a.note || '—')}</td>
+                        <td><button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardAdjustmentForm(${emp.id}, ${a.id})">تعديل</button>
+                        <button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardAdjustmentDelete(${emp.id}, ${a.id})">حذف</button></td>
+                    </tr>`).join('')}
+                </table></div>` : '<div class="emp-meta">مفيش سلف أو مكافآت في الفترة دي.</div>'}
+            </div>
+
+            ${pay.monthlyBreakdown.length ? `<div class="emp-section"><div class="emp-section-title">تفاصيل الشهور</div>
+            <div class="emp-table-wrap"><table class="emp-table">
+                <tr><th>الشهر</th><th>حاضر</th><th>غياب</th><th>إجمالي تأخير الشهر</th><th>اشتغل</th><th>دخول / خروج</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>الصافي</th></tr>
                 ${pay.monthlyBreakdown.map(m => `<tr>
                     <td>${esc(m.ym)}</td><td>${m.pay.rep.presentDays}</td><td>${m.pay.rep.absentDays}</td>
                     <td>${m.pay.rep.lateTotal} دقيقة</td><td>${fmtHours(m.pay.rep.workedMinutes)}</td>
@@ -2036,75 +2495,108 @@
                     <td>${money(m.pay.adj.bonuses)}</td><td>${money(m.pay.adj.advances)}</td>
                     <td><b>${money(m.pay.totalDue)}</b></td>
                 </tr>`).join('')}
-            </table></div>` : ''}
-            ${!pay.monthlyBreakdown.length && sales.list.length ? `<div style="overflow:auto"><table class="emp-table">
-                <tr><th>فاتورة بيع</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th></tr>
-                ${sales.list.map(inv => `<tr><td>#${esc(inv.invoiceId)}</td><td>${esc(inv.date)}</td><td>${esc(inv.partner || 'عميل نقدي')}</td><td>${money(inv.total)}</td></tr>`).join('')}
-            </table></div>` : (pay.monthlyBreakdown.length ? '' : '<div style="margin-top:8px;opacity:.8;font-weight:800">مفيش فواتير بيع باسم السيلز ده في الفترة دي.</div>')}
-            ${pay.monthlyBreakdown.length ? '' : `<div style="overflow:auto"><table class="emp-table">
-                <tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>دخول</th><th>خروج</th><th>ساعات فعلية</th><th>تأخير</th><th>خصم</th></tr>
+            </table></div></div>` : `<div class="emp-section"><div class="emp-section-title">أيام الفترة</div>
+            <div class="emp-table-wrap"><table class="emp-table">
+                <tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>ساعات فعلية</th><th>تأخير اليوم</th><th>خصم</th></tr>
                 ${rep.days.map(d => `<tr>
                     <td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td>
-                    <td class="${d.status === 'غياب' ? 'emp-absent' : ''}">${esc(d.status)}</td>
-                    <td colspan="2">${esc(d.periodsText || ((d.check_in || '—') + ' ← ' + (d.check_out || '—')))}</td>
+                    <td class="${d.status === 'غياب' ? 'emp-absent' : ''}">${esc(d.statusText || d.status)}</td>
+                    <td>${esc(d.periodsText || '—')}</td>
                     <td>${d.workedMinutes ? fmtHours(d.workedMinutes) : '—'}</td>
                     <td>${d.late ? d.late + ' دقيقة' : '—'}</td>
                     <td>${d.deduction ? money(d.deduction) : '—'}</td>
                 </tr>`).join('')}
-            </table></div>`}
-            <div style="margin-top:8px;opacity:.8;font-weight:800">العمولة على صافي المبيعات بعد المرتجع، والمرتجع مربوط بفاتورته الأصلية.</div>
+            </table></div></div>`}
+            ${!pay.monthlyBreakdown.length && Number(sales.pct) > 0 && sales.list.length ? `<div class="emp-section"><div class="emp-section-title">فواتير العمولة</div>
+            <div class="emp-table-wrap"><table class="emp-table">
+                <tr><th>فاتورة بيع</th><th>التاريخ</th><th>العميل</th><th>الإجمالي</th></tr>
+                ${sales.list.map(inv => `<tr><td>#${esc(inv.invoiceId)}</td><td>${esc(inv.date)}</td><td>${esc(inv.partner || 'عميل نقدي')}</td><td>${money(inv.total)}</td></tr>`).join('')}
+            </table></div></div>` : ''}
         </div>`;
+        if (typeof window.empCardManual === 'function') window.empCardManual(id);
         box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
 
+    window.empCardManualStatusChange = function () {
+        const checked = document.querySelector('input[name="empMStatus"]:checked');
+        const present = !checked || checked.value === 'present';
+        ['empMIn', 'empMOut', 'empMRecord'].forEach(elId => {
+            const el = document.getElementById(elId);
+            if (el) el.disabled = !present;
+        });
+    };
     window.empCardManual = function (id, dateValue, recordValue) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
         const box = document.getElementById('empManualForm');
         if (!box) return;
         const date = dateValue || todayStr();
         const dayRows = attendanceRows(id, date);
-        const presentRows = dayRows.filter(r => r.status === 'present');
+        const presentRows = dayRows.filter(r => r.status === 'present' && r.check_in);
         const selected = recordValue != null ? String(recordValue)
             : (presentRows.length ? String(presentRows[presentRows.length - 1].id) : 'new');
         const selectedRow = presentRows.find(r => String(r.id) === selected) || null;
-        const isLeave = !presentRows.length && dayRows.some(r => r.status === 'leave');
-        box.innerHTML = `<form class="emp-form" onsubmit="return window.empCardManualSave(event, ${id})">
-            <label>التاريخ<input id="empMDate" type="date" required value="${esc(date)}" onchange="window.empCardManual(${id}, this.value)"></label>
-            <label>الفترة<select id="empMRecord" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem" onchange="window.empCardManual(${id}, document.getElementById('empMDate').value, this.value)">
-                ${presentRows.map((r, i) => `<option value="${r.id}" ${String(r.id) === selected ? 'selected' : ''}>فترة ${i + 1}: ${esc(r.check_in || '—')} ← ${esc(r.check_out || 'لسه شغال')}</option>`).join('')}
-                <option value="new" ${selected === 'new' ? 'selected' : ''}>➕ فترة حضور جديدة</option>
-            </select></label>
-            <label>الحالة<select id="empMStatus" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem">
-                <option value="present" ${isLeave ? '' : 'selected'}>حاضر</option><option value="leave" ${isLeave ? 'selected' : ''}>إجازة اليوم كله (من غير خصم)</option>
-            </select></label>
-            <label>وقت الدخول<input id="empMIn" type="time" value="${esc(selectedRow ? selectedRow.check_in || '' : '')}"></label>
-            <label>وقت الخروج<input id="empMOut" type="time" value="${esc(selectedRow ? selectedRow.check_out || '' : '')}"></label>
-            <div style="display:flex;gap:8px;align-items:end">
-                <button type="submit" class="emp-btn emp-btn-primary">💾 حفظ الفترة</button>
-                <button type="button" class="emp-btn emp-btn-ghost" onclick="document.getElementById('empManualForm').innerHTML=''">إلغاء</button>
+        const dayStatus = presentRows.length ? 'present'
+            : (dayRows.some(r => r.status === 'leave') ? 'leave'
+            : (dayRows.some(r => r.status === 'absent') ? 'absent' : 'present'));
+        const lateToday = presentRows.length
+            ? lateCalc(getEmp(id) || {}, presentRows.slice().sort((a, b) =>
+                String(a.check_in).localeCompare(String(b.check_in)))[0].check_in).late
+            : 0;
+        box.innerHTML = `<form onsubmit="return window.empCardManualSave(event, ${id})">
+            <div class="emp-status-pills" role="radiogroup" aria-label="حالة اليوم">
+                <label><input type="radio" name="empMStatus" value="present" onchange="window.empCardManualStatusChange()" ${dayStatus === 'present' ? 'checked' : ''}> حاضر</label>
+                <label><input type="radio" name="empMStatus" value="absent" onchange="window.empCardManualStatusChange()" ${dayStatus === 'absent' ? 'checked' : ''}> غايب</label>
+                <label><input type="radio" name="empMStatus" value="leave" onchange="window.empCardManualStatusChange()" ${dayStatus === 'leave' ? 'checked' : ''}> إجازة</label>
+            </div>
+            <div class="emp-att-grid">
+                <label>التاريخ<input id="empMDate" type="date" required value="${esc(date)}" onchange="window.empCardManual(${id}, this.value)"></label>
+                <label>الفترة<select id="empMRecord" onchange="window.empCardManual(${id}, document.getElementById('empMDate').value, this.value)" ${dayStatus !== 'present' ? 'disabled' : ''}>
+                    ${presentRows.map((r, i) => `<option value="${r.id}" ${String(r.id) === selected ? 'selected' : ''}>فترة ${i + 1}: ${esc(r.check_in || '—')} ← ${esc(r.check_out || 'لسه شغال')}</option>`).join('')}
+                    <option value="new" ${selected === 'new' ? 'selected' : ''}>➕ فترة جديدة</option>
+                </select></label>
+                <label>وقت الدخول<input id="empMIn" type="time" value="${esc(selectedRow ? selectedRow.check_in || '' : '')}" ${dayStatus !== 'present' ? 'disabled' : ''}></label>
+                <label>وقت الخروج<input id="empMOut" type="time" value="${esc(selectedRow ? selectedRow.check_out || '' : '')}" ${dayStatus !== 'present' ? 'disabled' : ''}></label>
+            </div>
+            ${presentRows.length ? `<div class="emp-meta" style="margin-top:8px">فترات اليوم: ${esc(attendancePeriodsText(presentRows))} • تأخير اليوم: ${lateToday} دقيقة</div>` : ''}
+            <div class="emp-actions">
+                <button type="submit" class="emp-btn emp-btn-primary">💾 حفظ مباشر</button>
+                ${selectedRow ? `<button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardManualDelete(${id}, '${esc(date)}', ${selectedRow.id})">حذف الفترة دي</button>` : ''}
             </div>
         </form>`;
+    };
+    window.empCardManualDelete = function (id, date, recordId) {
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
+        if (!confirm('حذف فترة الحضور دي؟')) return;
+        const emp = getEmp(id); if (!emp) return;
+        deleteAttendancePeriod(emp, date, recordId);
+        renderList();
+        window.empCardDetail(id);
+        window.empCardManual(id, date);
     };
     window.empCardManualSave = function (ev, id) {
         ev.preventDefault();
         if (!requireEmployeeCardAccess() || !requireManager()) return false;
         const emp = getEmp(id); if (!emp) return false;
         const date = document.getElementById('empMDate').value;
-        const status = document.getElementById('empMStatus').value;
-        const recordValue = document.getElementById('empMRecord').value;
+        const checked = document.querySelector('input[name="empMStatus"]:checked');
+        const statusEl = document.getElementById('empMStatus');
+        const status = checked ? checked.value : (statusEl ? statusEl.value : 'present');
+        const recordEl = document.getElementById('empMRecord');
+        const recordValue = recordEl ? recordEl.value : 'new';
         const inn = document.getElementById('empMIn').value || null;
         const out = document.getElementById('empMOut').value || null;
         if (!date) return false;
-        if (status === 'present' && !inn) { alert('اكتب وقت الدخول أو اختر إجازة.'); return false; }
-        if (status === 'leave' && attendanceRows(id, date).some(r => r.status === 'present') &&
-            !confirm('إجازة اليوم كله هتمسح فترات الحضور المسجلة في اليوم ده. أكمل؟')) return false;
+        if (status === 'present' && !inn) { alert('اكتب وقت الدخول أو اختر غايب/إجازة.'); return false; }
+        if (status !== 'present' && attendanceRows(id, date).some(r => r.status === 'present' && r.check_in) &&
+            !confirm((status === 'leave' ? 'إجازة' : 'غياب') + ' اليوم كله هيمسح فترات الحضور المسجلة في اليوم ده. أكمل؟')) return false;
         if (status === 'present' && inn && out && timeToMin(out) <= timeToMin(inn) &&
             !confirm('الخروج قبل الدخول أو زيه، هيتحسب وردية ليلية لليوم اللي بعده. أكمل؟')) return false;
-        const saved = saveAttendance(emp, date, inn, out, status, 'تعديل يدوي',
+        const saved = saveAttendance(emp, date, inn, out, status, 'تعديل المدير',
             status === 'present' && recordValue !== 'new' ? recordValue : null);
         if (!saved) { alert('فيه وردية مفتوحة أصلاً، اقفلها أو عدّلها هي بدل ما تعمل فترة مفتوحة تانية.'); return false; }
         renderList();
-        window.empCardDetail(id, date.slice(0, 7));
+        window.empCardDetail(id);
+        window.empCardManual(id, date, status === 'present' && recordValue !== 'new' ? recordValue : undefined);
         return false;
     };
 
@@ -2125,6 +2617,7 @@
             <label>التاريخ<input id="empAdjDate" type="date" required value="${esc(adj.adj_date)}"></label>
             <label>المبلغ (جنيه)<input id="empAdjAmount" type="number" min="0.01" step="any" required value="${esc(adj.amount)}" placeholder="مثال: 500"></label>
             <label>ملاحظة<input id="empAdjNote" value="${esc(adj.note || '')}" placeholder="سبب السلفة أو المكافأة"></label>
+            <div class="emp-hint" style="align-self:end">هتتسجل سند صرف في اليومية والخزينة على طول${adj.voucher_invoice_id ? ' (سند #' + esc(adj.voucher_invoice_id) + ')' : ''}.</div>
             <div style="display:flex;gap:8px;align-items:end">
                 <button type="submit" class="emp-btn emp-btn-primary">💾 حفظ</button>
                 <button type="button" class="emp-btn emp-btn-ghost" onclick="document.getElementById('empAdjustmentForm').innerHTML=''">إلغاء</button>
@@ -2135,32 +2628,38 @@
     window.empCardAdjustmentSave = function (ev, empId, adjId) {
         ev.preventDefault();
         if (!requireEmployeeCardAccess() || !requireManager()) return false;
-        if (!ensureTables() || !getEmp(empId)) return false;
         const type = document.getElementById('empAdjType').value === 'bonus' ? 'bonus' : 'advance';
         const date = document.getElementById('empAdjDate').value;
         const amount = Math.abs(parseFloat(document.getElementById('empAdjAmount').value) || 0);
         const note = document.getElementById('empAdjNote').value.trim() || null;
         if (!date || !(amount > 0)) { alert('اكتب التاريخ ومبلغ أكبر من صفر.'); return false; }
-        const now = new Date().toISOString();
-        const d = db();
-        if (adjId) {
-            d.run('UPDATE employee_adjustments SET adj_date=?, adj_type=?, amount=?, note=?, updated_at=? WHERE id=? AND employee_id=?;',
-                [date, type, amount, note, now, adjId, empId]);
-        } else {
-            d.run('INSERT INTO employee_adjustments (employee_id, adj_date, adj_type, amount, note, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?);',
-                [empId, date, type, amount, note, actorName() || null, now, now]);
+        // سند صرف جديد يخضع لنفس حد الباقة زي أي سند صرف، وتعديل سند موجود لا.
+        const before = adjId
+            ? query('SELECT voucher_key FROM employee_adjustments WHERE id = ? AND employee_id = ?;', [adjId, empId])[0]
+            : null;
+        if ((!before || !before.voucher_key) && typeof window.enforceSubscriptionCheck === 'function' &&
+            !window.enforceSubscriptionCheck('disbursement')) return false;
+        try {
+            saveAdjustmentRecord(empId, adjId, { type, date, amount, note });
+        } catch (e) {
+            console.error('[EmployeeCard adjustment save]', e);
+            alert('ما قدرناش نحفظ السلفة/المكافأة وسند صرفها مع بعض، فما اتحفظش حاجة. جرّب تاني.');
+            return false;
         }
-        markDirty();
         renderList();
         window.empCardDetail(empId, date.slice(0, 7));
         return false;
     };
     window.empCardAdjustmentDelete = function (empId, adjId) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
-        if (!confirm('حذف السلفة / المكافأة دي؟')) return;
-        if (!ensureTables()) return;
-        db().run('DELETE FROM employee_adjustments WHERE id = ? AND employee_id = ?;', [adjId, empId]);
-        markDirty();
+        if (!confirm('حذف السلفة / المكافأة دي وسند صرفها من اليومية والخزينة؟')) return;
+        try {
+            deleteAdjustmentRecord(empId, adjId);
+        } catch (e) {
+            console.error('[EmployeeCard adjustment delete]', e);
+            alert('ما قدرناش نحذف السجل وسنده مع بعض، فما اتحذفش حاجة. جرّب تاني.');
+            return;
+        }
         renderList();
         window.empCardDetail(empId);
     };
@@ -2211,8 +2710,9 @@
         const adjRows = adj.list.length ? adj.list.map(a => `<tr>
             <td>${esc(a.adj_date)}</td><td>${a.adj_type === 'bonus' ? 'مكافأة' : 'سلفة'}</td>
             <td>${a.adj_type === 'bonus' ? '+' : '−'} ${money(Math.abs(Number(a.amount) || 0))}</td>
+            <td>${a.voucher_invoice_id ? 'سند صرف #' + esc(a.voucher_invoice_id) : '—'}</td>
             <td>${esc(a.note || '—')}</td></tr>`).join('')
-            : '<tr><td colspan="4">مفيش سلف أو مكافآت في الفترة دي</td></tr>';
+            : '<tr><td colspan="5">مفيش سلف أو مكافآت في الفترة دي</td></tr>';
         return `<div class="slip">
             <div class="slip-head">
                 ${validEmployeePhoto(emp.photo_data) ? `<img class="slip-photo" src="${emp.photo_data}" alt="صورة ${esc(emp.name)}">` : ''}
@@ -2230,16 +2730,12 @@
                 <div class="slip-info"><span class="k">حاضر</span><span class="v">${rep.presentDays} يوم</span></div>
                 <div class="slip-info"><span class="k">غياب</span><span class="v">${rep.absentDays} يوم</span></div>
                 <div class="slip-info"><span class="k">إجازة</span><span class="v">${rep.leaveDays + rep.weeklyOffDays} يوم</span></div>
-                <div class="slip-info"><span class="k">إجمالي التأخير</span><span class="v">${rep.lateTotal} دقيقة</span><span class="sub">${fmtHours(rep.lateTotal)}</span></div>
+                <div class="slip-info"><span class="k">إجمالي تأخير الفترة</span><span class="v">${rep.lateTotal} دقيقة</span><span class="sub">${fmtHours(rep.lateTotal)}</span></div>
                 <div class="slip-info"><span class="k">اشتغل فعلياً</span><span class="v">${fmtHours(rep.workedMinutes)}</span></div>
                 <div class="slip-info"><span class="k">دخول</span><span class="v">${rep.checkInCount} مرة</span></div>
                 <div class="slip-info"><span class="k">خروج</span><span class="v">${rep.checkOutCount} مرة</span></div>
-                <div class="slip-info"><span class="k">أيام بلا خروج</span><span class="v">${rep.incompleteDays} يوم</span></div>
-            </div>
-            <div class="slip-group">سعر الساعة</div>
-            <div class="slip-money">
-                <div class="slip-info"><span class="k">مرتبه واقف في الساعة</span><span class="v">${money(rep.hourlyRate)} جنيه</span></div>
-                <div class="slip-info"><span class="k">تكلفة ساعة شغله الفعلية بالمستحق كله</span><span class="v">${money(pay.effectiveHourlyCost)} جنيه</span></div>
+                <div class="slip-info"><span class="k">فترات بلا خروج</span><span class="v">${rep.incompleteDays}</span></div>
+                <div class="slip-info"><span class="k">إجمالي الخصومات</span><span class="v">${money(rep.totalDeduction)} جنيه</span></div>
             </div>
             <div class="slip-group">بنود المرتب</div>
             <table>
@@ -2251,13 +2747,13 @@
                 <tr><td>مرتب الفترة قبل الخصم</td><td>${money(rep.baseSalary)}</td></tr>
                 <tr><td>إجمالي الخصومات</td><td>− ${money(rep.totalDeduction)}</td></tr>`}
                 <tr><td>الإجمالي المعتمد (${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'})</td><td>${money(rep.approvedTotal)}</td></tr>
-                <tr><td>عمولة المبيعات ${esc(sales.pct)}% من صافي ${money(sales.netSales)}</td><td>+ ${money(sales.commission)}</td></tr>
+                <tr><td>العمولة</td><td>+ ${money(sales.commission)}</td></tr>
                 <tr><td>المكافآت</td><td>+ ${money(adj.bonuses)}</td></tr>
                 <tr><td>السلف</td><td>− ${money(adj.advances)}</td></tr>
-                <tr><th>إجمالي المستحق</th><th>${money(pay.totalDue)}</th></tr>
+                <tr><th>الصافي المستحق</th><th>${money(pay.totalDue)}</th></tr>
             </table>
             <h3>تفاصيل السلف والمكافآت</h3>
-            <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th></tr>${adjRows}</table>
+            <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>سند الصرف</th><th>ملاحظة</th></tr>${adjRows}</table>
             ${opts.extraHtml || ''}
             <div class="sign"><span>توقيع الموظف: ....................</span><span>توقيع المدير: ....................</span></div>
         </div>`;
@@ -2275,9 +2771,10 @@
         if (!list || !list.length) { alert('لسه مفيش موظفين لطباعة تقريرهم.'); return; }
         const period = readPeriodControls('empAll', null);
         allPeriodState = period;
-        const totals = { approved: 0, commission: 0, bonuses: 0, advances: 0, due: 0 };
+        const totals = { deductions: 0, approved: 0, commission: 0, bonuses: 0, advances: 0, due: 0 };
         const rows = list.map(emp => {
             const pay = payrollPeriod(emp, period, false);
+            totals.deductions += pay.rep.totalDeduction;
             totals.approved += pay.rep.approvedTotal;
             totals.commission += pay.sales.commission;
             totals.bonuses += pay.adj.bonuses;
@@ -2288,7 +2785,6 @@
                 <td>${pay.rep.presentDays}</td><td>${pay.rep.absentDays}</td>
                 <td>${pay.rep.leaveDays + pay.rep.weeklyOffDays}</td><td>${pay.rep.lateTotal}</td>
                 <td>${fmtHours(pay.rep.workedMinutes)}</td><td>${pay.rep.checkInCount} / ${pay.rep.checkOutCount}</td>
-                <td>${money(pay.rep.hourlyRate)}</td><td>${money(pay.effectiveHourlyCost)}</td>
                 <td>${money(pay.rep.totalDeduction)}</td><td>${money(pay.rep.approvedTotal)}</td>
                 <td>${money(pay.sales.commission)}</td><td>${money(pay.adj.bonuses)}</td>
                 <td>${money(pay.adj.advances)}</td><th>${money(pay.totalDue)}</th>
@@ -2297,17 +2793,17 @@
         openPrintWindow('تقرير كل الموظفين ' + period.label, `
             <h2>🪪 تقرير كل الموظفين — ${esc(period.label)}</h2>
             <div>من ${esc(period.from)} إلى ${esc(period.to)}</div>
-            <div class="sum">عدد الموظفين ${list.length} | إجمالي المستحق للكل ${money(totals.due)} جنيه</div>
+            <div class="sum">عدد الموظفين ${list.length} | الصافي المستحق للكل ${money(totals.due)} جنيه</div>
             <table>
-                <tr><th>الموظف</th><th>حاضر</th><th>غياب</th><th>إجازة</th><th>تأخير (دقيقة)</th>
-                <th>اشتغل</th><th>دخول / خروج</th><th>سعر الساعة</th><th>تكلفة ساعة الشغل</th>
-                <th>خصومات</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>المستحق</th></tr>
+                <tr><th>الموظف</th><th>حاضر</th><th>غياب</th><th>إجازة</th><th>إجمالي تأخير الفترة (دقيقة)</th>
+                <th>اشتغل</th><th>دخول / خروج</th>
+                <th>خصومات</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>الصافي</th></tr>
                 ${rows}
-                <tr><th>الإجمالي</th><th colspan="9"></th><th>${money(totals.approved)}</th>
+                <tr><th>الإجمالي</th><th colspan="6"></th><th>${money(totals.deductions)}</th><th>${money(totals.approved)}</th>
                 <th>${money(totals.commission)}</th><th>${money(totals.bonuses)}</th>
                 <th>${money(totals.advances)}</th><th>${money(totals.due)}</th></tr>
             </table>
-            <div class="sum">المستحق لكل موظف = المعتمد + العمولة + المكافآت − السلف.</div>`);
+            <div class="sum">الصافي لكل موظف = المعتمد + العمولة + المكافآت − السلف.</div>`);
     };
 
     window.empCardPrint = function (id) {
@@ -2316,16 +2812,15 @@
         const period = selectedPrintPeriod(emp);
         const pay = payrollPeriod(emp, period, true);
         const rep = pay.rep;
-        const sales = pay.sales;
         const detailTable = pay.monthlyBreakdown.length ? `<table>
-                <tr><th>الشهر</th><th>حاضر</th><th>غياب</th><th>تأخير</th><th>اشتغل</th><th>دخول / خروج</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>المستحق</th></tr>
+                <tr><th>الشهر</th><th>حاضر</th><th>غياب</th><th>إجمالي تأخير الشهر</th><th>اشتغل</th><th>دخول / خروج</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>الصافي</th></tr>
                 ${pay.monthlyBreakdown.map(m => `<tr><td>${esc(m.ym)}</td><td>${m.pay.rep.presentDays}</td><td>${m.pay.rep.absentDays}</td>
                     <td>${m.pay.rep.lateTotal} دقيقة</td><td>${fmtHours(m.pay.rep.workedMinutes)}</td>
                     <td>${m.pay.rep.checkInCount} / ${m.pay.rep.checkOutCount}</td>
                     <td>${money(m.pay.rep.approvedTotal)}</td><td>${money(m.pay.sales.commission)}</td>
                     <td>${money(m.pay.adj.bonuses)}</td><td>${money(m.pay.adj.advances)}</td>
                     <td><b>${money(m.pay.totalDue)}</b></td></tr>`).join('')}
-            </table>` : `<table><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>دخول</th><th>خروج</th><th>ساعات فعلية</th><th>تأخير</th><th>خصم</th></tr>
+            </table>` : `<table><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>ساعات فعلية</th><th>تأخير اليوم</th><th>خصم</th></tr>
             ${rep.days.map(d => `<tr><td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.status)}</td>
                 <td colspan="2">${esc(d.periodsText || ((d.check_in || '—') + ' ← ' + (d.check_out || '—')))}</td>
                 <td>${d.workedMinutes ? fmtHours(d.workedMinutes) : '—'}</td>
@@ -2338,11 +2833,6 @@
                 ${rep.payMode === 'hourly'
                     ? `<div class="slip-info"><span class="k">الحساب بالساعة</span><span class="v">${rep.workedHours.toFixed(2)} ساعة</span><span class="sub">× ${money(rep.hourlyRate)} = ${money(rep.hourlyTotal)} جنيه</span></div>`
                     : `<div class="slip-info"><span class="k">باقي مرتب الفترة</span><span class="v">${money(rep.remaining)} جنيه</span></div>`}
-                <div class="slip-info"><span class="k">اسم البائع</span><span class="v">${esc(sales.name)}</span></div>
-                <div class="slip-info"><span class="k">فواتير البيع</span><span class="v">${sales.invoices} فاتورة</span><span class="sub">بإجمالي ${money(sales.salesTotal)} جنيه</span></div>
-                <div class="slip-info"><span class="k">المرتجع</span><span class="v">${sales.returnsCount} بإجمالي ${money(sales.returnsTotal)} جنيه</span><span class="sub">يخصم من العمولة</span></div>
-                <div class="slip-info"><span class="k">صافي المبيعات</span><span class="v">${money(sales.netSales)} جنيه</span></div>
-                <div class="slip-info"><span class="k">العمولة</span><span class="v">${esc(sales.pct)}% = ${money(sales.commission)} جنيه</span></div>
             </div>
             <div class="slip-group">${pay.monthlyBreakdown.length ? 'تفاصيل الشهور' : 'تفاصيل أيام الفترة'}</div>
             ${detailTable}

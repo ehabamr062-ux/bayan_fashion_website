@@ -67,7 +67,7 @@ function _ensureEmployeeTablesForRestore(d) {
     d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT, attendance_pin_hash TEXT, photo_data TEXT, linked_user_id TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, work_date TEXT NOT NULL, check_in TEXT, check_out TEXT, late_minutes INTEGER DEFAULT 0, deduction REAL DEFAULT 0, note TEXT, status TEXT DEFAULT 'present');`);
     d.run(`CREATE TABLE IF NOT EXISTS salespeople (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);`);
-    d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, adj_date TEXT NOT NULL, adj_type TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
+    d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, adj_date TEXT NOT NULL, adj_type TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT, voucher_key TEXT, voucher_invoice_id TEXT);`);
     try {
         const st=d.prepare('PRAGMA table_info(employees);'); const cols=[];
         while(st.step()) cols.push(st.getAsObject().name);
@@ -75,6 +75,11 @@ function _ensureEmployeeTablesForRestore(d) {
         if (!cols.includes('attendance_pin_hash')) d.run('ALTER TABLE employees ADD COLUMN attendance_pin_hash TEXT;');
         if (!cols.includes('photo_data')) d.run('ALTER TABLE employees ADD COLUMN photo_data TEXT;');
         if (!cols.includes('linked_user_id')) d.run('ALTER TABLE employees ADD COLUMN linked_user_id TEXT;');
+        const adjSt=d.prepare('PRAGMA table_info(employee_adjustments);'); const adjCols=[];
+        while(adjSt.step()) adjCols.push(adjSt.getAsObject().name);
+        adjSt.free();
+        if (!adjCols.includes('voucher_key')) d.run('ALTER TABLE employee_adjustments ADD COLUMN voucher_key TEXT;');
+        if (!adjCols.includes('voucher_invoice_id')) d.run('ALTER TABLE employee_adjustments ADD COLUMN voucher_invoice_id TEXT;');
     } catch(e) {}
     ['CREATE INDEX IF NOT EXISTS idx_employees_active_name ON employees(is_active DESC, name ASC);',
      'CREATE INDEX IF NOT EXISTS idx_employees_name ON employees(name);',
@@ -92,6 +97,7 @@ function _ensureEmployeeTablesForRestore(d) {
      'CREATE INDEX IF NOT EXISTS idx_adj_emp_period_cover ON employee_adjustments(employee_id, adj_date, id, adj_type, amount, note, created_by, created_at, updated_at);',
      'CREATE INDEX IF NOT EXISTS idx_adj_period_emp_cover ON employee_adjustments(adj_date, employee_id, id, adj_type, amount);',
      'CREATE INDEX IF NOT EXISTS idx_emp_active_id_name ON employees(is_active DESC, id, name, salesperson_name);',
+     "CREATE UNIQUE INDEX IF NOT EXISTS idx_adj_voucher_key ON employee_adjustments(voucher_key) WHERE voucher_key IS NOT NULL AND voucher_key <> '';", 
      "CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_linked_user ON employees(linked_user_id) WHERE linked_user_id IS NOT NULL AND linked_user_id <> '';",
      'CREATE INDEX IF NOT EXISTS idx_tx_salesperson_period_cover ON transactions(salesperson, dateISO, type, status, invoiceId, total, partner);',
      'CREATE INDEX IF NOT EXISTS idx_tx_return_period_cover ON transactions(originalInvoiceId, dateISO, type, status, invoiceId, total);'
@@ -104,7 +110,7 @@ function _cleanEmployeePhoto(value) {
 function _restoreEmployeeTables(data) {
     // نسخة قديمة من غير الجداول: لا نمس الحالي. جدول حاضر (حتى فاضي) يستبدل بنسخته بأرقامه وروابطه.
     const present = ['employees','employeeAttendance','employeeAdjustments','salespeople'].filter(k => Array.isArray(data[k]));
-    window._lastEmployeeRestoreReport = { duplicateLinkedUsers: [], duplicateEmployeeIds: [], duplicateAttendanceIds: [], duplicateAdjustmentIds: [] };
+    window._lastEmployeeRestoreReport = { duplicateLinkedUsers: [], duplicateEmployeeIds: [], duplicateAttendanceIds: [], duplicateAdjustmentIds: [], duplicateAdjustmentVoucherKeys: [] };
     if (!present.length) return false;
     const d = window.BayanSQLite && window.BayanSQLite.db;
     if (!d) throw new Error('قاعدة SQLite غير جاهزة لاسترداد بيانات الموظفين');
@@ -152,15 +158,29 @@ function _restoreEmployeeTables(data) {
     if (Array.isArray(data.employeeAdjustments)) {
         d.run('DELETE FROM employee_adjustments;');
         const seenAdjustmentIds = new Set();
+        const seenVoucherKeys = new Set();
+        const seenVoucherInvoiceIds = new Set();
         data.employeeAdjustments.filter(a => a && a.id != null && a.employee_id != null && a.adj_date && (a.adj_type === 'advance' || a.adj_type === 'bonus')).forEach(a => {
             if (seenAdjustmentIds.has(String(a.id))) {
                 window._lastEmployeeRestoreReport.duplicateAdjustmentIds.push(String(a.adj_date));
                 return;
             }
             seenAdjustmentIds.add(String(a.id));
+            // ربط سند الصرف يرجع زي ما هو عشان السلفة ما تتكررش في اليومية بعد الاستعادة.
+            // مفتاح أو رقم سند مكرر في نسخة تالفة: الأول يحتفظ به والباقي من غير ربط.
+            let voucherKey = (a.voucher_key == null || String(a.voucher_key).trim() === '')
+                ? null : String(a.voucher_key).trim();
+            let voucherInvoiceId = (a.voucher_invoice_id == null || String(a.voucher_invoice_id).trim() === '')
+                ? null : String(a.voucher_invoice_id).trim();
+            if (voucherKey && seenVoucherKeys.has(voucherKey)) {
+                window._lastEmployeeRestoreReport.duplicateAdjustmentVoucherKeys.push(String(a.adj_date));
+                voucherKey = null; voucherInvoiceId = null;
+            } else if (voucherKey) seenVoucherKeys.add(voucherKey);
+            if (voucherInvoiceId && seenVoucherInvoiceIds.has(voucherInvoiceId)) voucherInvoiceId = null;
+            else if (voucherInvoiceId) seenVoucherInvoiceIds.add(voucherInvoiceId);
             d.run(
-            'INSERT INTO employee_adjustments (id,employee_id,adj_date,adj_type,amount,note,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?);',
-            [a.id, a.employee_id, String(a.adj_date), a.adj_type, Math.abs(Number(a.amount)||0), a.note||null, a.created_by||null, a.created_at||null, a.updated_at||null]);
+            'INSERT INTO employee_adjustments (id,employee_id,adj_date,adj_type,amount,note,created_by,created_at,updated_at,voucher_key,voucher_invoice_id) VALUES (?,?,?,?,?,?,?,?,?,?,?);',
+            [a.id, a.employee_id, String(a.adj_date), a.adj_type, Math.abs(Number(a.amount)||0), a.note||null, a.created_by||null, a.created_at||null, a.updated_at||null, voucherKey, voucherInvoiceId]);
         });
     }
     if (Array.isArray(data.salespeople)) {

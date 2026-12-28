@@ -4,6 +4,8 @@
 // - ترحيل العربون لتقرير الحركة اليومية وخزينة يوم الدفع الفعلي
 // - ترحيل المتبقي فقط لخزينة يوم استكمال البيع بدون تكرار أو عجز وهمي
 // - فك الحجز وإعادة المخزون مع خيار رد العربون من خزينة يوم الإلغاء
+// - حجز مستقبلي (للمدير فقط): حاجة غير موجودة بالمخزون ببيانات يدوية،
+//   من غير خصم مخزون عند الإنشاء أو الإلغاء أو الاستكمال
 // الإصدار: V5.2.3
 // =========================================================================
 (function () {
@@ -22,6 +24,65 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    // 🔐 المدير فقط يقدر يعمل حجز مستقبلي. نفس تعريف المدير في باقي البرنامج
+    // (currentUser.role)، وبنراجع أحدث نسخة من المستخدم في مصفوفة users حتى لو
+    // اتغيرت رتبته أو اتجمد أثناء الجلسة، فالكاشير ما يقدرش ينشئه برمجياً.
+    function isLayawayManager() {
+        try {
+            let u = window.currentUser || null;
+            if (!u) return false;
+            const list = (Array.isArray(window.users)) ? window.users : null;
+            if (list && u.id != null) {
+                const fresh = list.find(x => x && x.id != null && String(x.id) === String(u.id));
+                if (fresh) u = fresh;
+            }
+            if (u.isFrozen) return false;
+            const role = String(u.role || '').toLowerCase().trim();
+            return role === 'admin' || role === 'manager' || role === 'owner' ||
+                role === 'مدير' || role === 'مدير النظام' ||
+                u.isAdmin === true || String(u.id) === 'admin' || String(u.id) === '1';
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function isFutureBooking(booking) {
+        return !!booking && (booking.bookingType === 'future' || booking.isFutureBooking === true);
+    }
+
+    // ترحيل آمن: الحجوزات القديمة ما عندهاش نوع، فتتوسم «من المخزون» زي ما كانت
+    // بالظبط، من غير ما نمس أي حقل تاني. الحقول الجديدة بتتحفظ مع أول حفظ جاي
+    // (نفس مفتاح settings اللي النسخ الاحتياطي بياخده كله).
+    // بيرجع true لو عدّل حاجة (عشان نعرف إن الترحيل محتاج يتحفظ)
+    function normalizeBooking(booking) {
+        if (!booking || typeof booking !== 'object') return false;
+        let changed = false;
+        if (booking.bookingType !== 'future' && booking.bookingType !== 'stock') {
+            booking.bookingType = booking.isFutureBooking === true ? 'future' : 'stock';
+            changed = true;
+        }
+        const future = booking.bookingType === 'future';
+        if (booking.isFutureBooking !== future) {
+            booking.isFutureBooking = future;
+            changed = true;
+        }
+        if (Array.isArray(booking.items)) {
+            booking.items.forEach(it => {
+                if (it && typeof it === 'object' && typeof it.isFuture !== 'boolean') {
+                    it.isFuture = future;
+                    changed = true;
+                }
+            });
+        }
+        return changed;
+    }
+
+    function normalizeBookings(list) {
+        let changed = false;
+        if (Array.isArray(list)) list.forEach(b => { if (normalizeBooking(b)) changed = true; });
+        return changed;
     }
 
     function canCancelLayaway() {
@@ -54,6 +115,7 @@
                 const raw = localStorage.getItem(STORAGE_KEY);
                 const parsed = raw ? JSON.parse(raw) : [];
                 _bookingsCache = Array.isArray(parsed) ? parsed : [];
+                normalizeBookings(_bookingsCache);
             } catch (_) {
                 _bookingsCache = [];
             }
@@ -89,7 +151,10 @@
                 parsed.forEach(b => { if (b && b.id) map.set(b.id, b); });
                 (_bookingsCache || []).forEach(b => { if (b && b.id) map.set(b.id, b); });
                 _bookingsCache = Array.from(map.values()).sort((a, b) => (b.createdTs || 0) - (a.createdTs || 0));
+                const migrated = normalizeBookings(_bookingsCache);
                 try { localStorage.setItem(STORAGE_KEY, JSON.stringify(_bookingsCache)); } catch (_) { }
+                // الترحيل يتحفظ في قاعدة البيانات نفسها مرة واحدة، مش في المتصفح بس
+                if (migrated) { try { await persistBookings(); } catch (_) { } }
             }
         } catch (_) { }
         return _bookingsCache;
@@ -380,6 +445,9 @@
             : (warehouseName || 'المخزن الرئيسي');
 
         for (const it of (items || [])) {
+            // الحجز المستقبلي حاجة مش موجودة أصلاً: ممنوع يلمس المخزون، حتى لو
+            // اسمه اليدوي صادف اسم صنف موجود فعلاً (المطابقة بالاسم تحت).
+            if (it && it.isFuture === true) continue;
             const qty = (parseFloat(it.qty) || 1) * (parseFloat(it.unitFactor) || 1);
             if (qty <= 0) continue;
 
@@ -489,6 +557,9 @@
     function openCreateBookingModal() {
         const currentCart = (typeof cart !== 'undefined' && Array.isArray(cart)) ? cart : (window.cart || []);
         if (!currentCart || currentCart.length === 0) {
+            // المدير بس: سلة فاضية يعني الحاجة مش موجودة، فيفتح الحجز المستقبلي.
+            // الكاشير يشوف نفس التحذير القديم بالظبط وما يشوفش أي خيار مستقبلي.
+            if (isLayawayManager()) return openCreateFutureBookingModal();
             if (typeof showToast === 'function') showToast('⚠️ أضف صنفاً واحداً على الأقل إلى سلة البيع أولاً لعمل حجز بعربون!', 'warning');
             return;
         }
@@ -572,6 +643,11 @@
                     <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:9px 14px; margin-top:12px; font-size:0.79rem; color:#475569; line-height:1.65;">
                         ✅ سيتم <b>ربط العميل تلقائياً بقسم الحسابات (تصنيف: عميل حجز / عربون)</b> وحجز القطع من المخزون وإدراج المبلغ في خزينة اليوم. ولو دفع العميل مبلغاً أكبر من قيمة البضاعة يُرحّل الفائض تلقائياً كـ <b>رصيد دائن (له عندنا)</b> في حسابه!
                     </div>
+
+                    ${isLayawayManager() ? `
+                    <div style="margin-top:12px; text-align:center;">
+                        <button type="button" onclick="window.BayanLayaway.openCreateFutureBookingModal()" style="background:#f5f3ff; color:#6d28d9; border:1.5px dashed #a78bfa; border-radius:10px; padding:9px 16px; font-weight:900; cursor:pointer;">🔮 أو حجز مستقبلي لحاجة مش موجودة في المخزون (للمدير فقط)</button>
+                    </div>` : ''}
 
                     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
                         <button type="button" onclick="document.getElementById('layawayCreateModal').remove()" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:10px; padding:10px 18px; font-weight:800; cursor:pointer;">إلغاء</button>
@@ -675,6 +751,7 @@
             unitFactor: parseFloat(it.unitFactor) || 1,
             price: parseFloat(it.price) || 0,
             cost: parseFloat(it.cost) || 0,
+            isFuture: false,
             total: (parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)
         }));
 
@@ -715,6 +792,8 @@
         // 3. حفظ سجل الحجز
         const bookingObj = {
             id: bookingId,
+            bookingType: 'stock',
+            isFutureBooking: false,
             status: 'active',
             createdTs: now.getTime(),
             createdAt: nowFull,
@@ -760,6 +839,309 @@
     }
 
     // =========================================================================
+    // 🔮 الحجز المستقبلي (للمدير فقط): حاجة غير موجودة بالمخزون ببيانات يدوية
+    // - لا يخصم مخزوناً أبداً (لا عند الإنشاء ولا الإلغاء ولا الاستكمال)
+    // - العربون اختياري: لو اتدفع يترحّل لخزينة اليوم زي الحجز العادي، ولو صفر
+    //   ما يتعملش سند قبض أصلاً
+    // - الحارس هنا في قلب الإنشاء نفسه، فالكاشير ما يقدرش ينشئه برمجياً كمان
+    // =========================================================================
+    async function createFutureBooking(input) {
+        if (!isLayawayManager()) {
+            if (typeof showToast === 'function') showToast('🔒 الحجز المستقبلي للمدير فقط — الكاشير يحجز الموجود في المخزون فقط', 'warning');
+            return null;
+        }
+        if (_isSubmitting) return null;
+        const data = input || {};
+        const itemName = String(data.name || data.description || '').trim();
+        const itemSize = String(data.size || '').trim();
+        const itemColor = String(data.color || '').trim();
+        const price = parseFloat(data.price) || 0;
+        const qty = parseFloat(data.qty) || 0;
+        const custName = String(data.customerName || '').trim();
+        const custPhone = String(data.customerPhone || '').trim();
+        const depositAmt = Math.max(0, parseFloat(data.depositPaid) || 0);
+        const depositMethod = String(data.depositMethod || 'كاش (نقدي)').trim();
+        const expireDate = String(data.expiresDateISO || getFutureDateISO(3)).trim();
+        const notes = String(data.notes || '').trim();
+
+        if (!itemName) {
+            if (typeof showToast === 'function') showToast('⚠️ اكتب وصف / اسم الحاجة المطلوبة', 'warning');
+            return null;
+        }
+        if (price <= 0) {
+            if (typeof showToast === 'function') showToast('⚠️ اكتب سعراً صحيحاً أكبر من الصفر', 'warning');
+            return null;
+        }
+        if (qty <= 0) {
+            if (typeof showToast === 'function') showToast('⚠️ اكتب كمية صحيحة أكبر من الصفر', 'warning');
+            return null;
+        }
+        if (!custName) {
+            if (typeof showToast === 'function') showToast('⚠️ يرجى إدخال اسم العميل', 'warning');
+            return null;
+        }
+        if (isPhoneRequiredPref() && !custPhone) {
+            if (typeof showToast === 'function') showToast('⚠️ رقم التليفون إجباري — يرجى إدخال رقم تليفون العميل أو التبديل إلى «اختياري»', 'warning');
+            return null;
+        }
+
+        _isSubmitting = true;
+        try {
+            const totalAmt = Math.round(price * qty * 100) / 100;
+            const remainingAmt = Math.max(0, totalAmt - depositAmt);
+            const overpaymentCredit = Math.max(0, depositAmt - totalAmt);
+
+            const linkedAcc = await ensureLayawayCustomerAccount(custName, custPhone);
+            const finalCustName = (linkedAcc && linkedAcc.name) ? linkedAcc.name : custName;
+
+            await hydrateFromDb();
+            const now = new Date();
+            const todayISO = getTodayISO();
+            const nowTime = now.toTimeString().slice(0, 5);
+            const nowFull = now.toLocaleString('ar-EG');
+            const bookingId = getNextBookingNumber();
+            const warehouse = getCurrentWarehouse();
+            const treasury = getCurrentTreasury();
+            const cashier = getCurrentUserName();
+
+            const manualItem = {
+                id: null,
+                productId: null,
+                name: itemName,
+                barcode: '',
+                size: itemSize,
+                color: itemColor,
+                qty: qty,
+                unit: 'قطعة',
+                unitFactor: 1,
+                price: price,
+                cost: 0,
+                isFuture: true,
+                total: totalAmt
+            };
+
+            // لا خصم مخزون هنا أبداً: الحاجة مش موجودة أصلاً.
+            let depositTx = null;
+            let depositVoucherNo = null;
+            if (depositAmt > 0) {
+                depositVoucherNo = getNextSystemSeq('قبض', bookingId);
+                depositTx = {
+                    id: 'LAY_DEP_' + Date.now(),
+                    invoiceId: depositVoucherNo,
+                    isInvoiceHead: true,
+                    date: nowFull,
+                    dateISO: todayISO,
+                    time: nowTime,
+                    timeISO: nowTime,
+                    type: 'سند قبض - عربون حجز مستقبلي 🔮',
+                    voucherCategory: 'عربون حجز',
+                    category: 'عربون حجز',
+                    product: `عربون حجز مستقبلي #${bookingId} (${itemName})`,
+                    partner: finalCustName,
+                    accountId: linkedAcc ? linkedAcc.id : null,
+                    phone: custPhone,
+                    qty: 1,
+                    price: depositAmt,
+                    total: depositAmt,
+                    paidAmount: depositAmt,
+                    method: depositMethod,
+                    treasury: treasury,
+                    warehouse: warehouse,
+                    user: cashier,
+                    notes: `عربون حجز مستقبلي #${bookingId} (حاجة غير موجودة بالمخزون) | إجمالي المطلوب: ${totalAmt.toFixed(2)} | ${overpaymentCredit > 0 ? 'فائض رصيد دائن للعميل: +' + overpaymentCredit.toFixed(2) : 'متبقي: ' + remainingAmt.toFixed(2)} | ينتهي: ${expireDate}${notes ? ' | ' + notes : ''}`,
+                    bookingId: bookingId,
+                    bookingType: 'future'
+                };
+                await saveTransactionsToStorage([depositTx], []);
+            }
+
+            const bookingObj = {
+                id: bookingId,
+                bookingType: 'future',
+                isFutureBooking: true,
+                status: 'active',
+                createdTs: now.getTime(),
+                createdAt: nowFull,
+                createdDateISO: todayISO,
+                expiresDateISO: expireDate,
+                customerName: finalCustName,
+                accountId: linkedAcc ? linkedAcc.id : null,
+                customerPhone: custPhone,
+                warehouse: warehouse,
+                treasury: treasury,
+                cashier: cashier,
+                items: [manualItem],
+                totalAmount: totalAmt,
+                depositPaid: depositAmt,
+                depositMethod: depositMethod,
+                remainingAmount: remainingAmt,
+                overpaymentCredit: overpaymentCredit,
+                notes: notes,
+                depositTxId: depositTx ? depositTx.id : null,
+                depositVoucherNo: depositVoucherNo
+            };
+
+            _bookingsCache.unshift(bookingObj);
+            await persistBookings();
+
+            document.getElementById('layawayFutureModal')?.remove();
+            refreshAllRelatedViews(finalCustName);
+            try { renderModal(); } catch (_) { }
+            if (typeof showToast === 'function') {
+                showToast(depositAmt > 0
+                    ? `🔮 تم تأكيد الحجز المستقبلي #${bookingId} وتسجيل العربون (${depositAmt.toFixed(2)} ج.م) في خزينة اليوم — من غير خصم مخزون!`
+                    : `🔮 تم تأكيد الحجز المستقبلي #${bookingId} من غير عربون ومن غير خصم مخزون!`, 'success');
+            }
+            try { Promise.resolve(printBookingReceipt(bookingObj, 'deposit')).catch(() => { }); } catch (_) { }
+            return bookingObj;
+        } finally {
+            _isSubmitting = false;
+        }
+    }
+
+    function updateFuturePreview() {
+        const price = parseFloat(document.getElementById('layFuturePrice')?.value) || 0;
+        const qty = parseFloat(document.getElementById('layFutureQty')?.value) || 0;
+        const dep = parseFloat(document.getElementById('layFutureDeposit')?.value) || 0;
+        const total = Math.max(0, price * qty);
+        const totalEl = document.getElementById('layFutureTotalPreview');
+        const remEl = document.getElementById('layFutureRemainingPreview');
+        if (totalEl) totalEl.textContent = `${total.toFixed(2)} ج.م`;
+        if (remEl) {
+            remEl.textContent = dep > total
+                ? `+${(dep - total).toFixed(2)} ج.م رصيد دائن للعميل`
+                : `${Math.max(0, total - dep).toFixed(2)} ج.م`;
+        }
+    }
+
+    function openCreateFutureBookingModal() {
+        if (!isLayawayManager()) {
+            if (typeof showToast === 'function') showToast('🔒 الحجز المستقبلي للمدير فقط — الكاشير يحجز الموجود في المخزون فقط', 'warning');
+            return false;
+        }
+        document.getElementById('layawayCreateModal')?.remove();
+        document.getElementById('layawayFutureModal')?.remove();
+
+        const existingCustName = document.getElementById('customerName')?.value?.trim() ||
+            document.getElementById('posCustomerName')?.value?.trim() || '';
+        const existingCustPhone = document.getElementById('customerPhone')?.value?.trim() || '';
+        const phoneReq = isPhoneRequiredPref();
+        const inputStyle = 'width:100%; padding:10px 12px; border:1.5px solid #cbd5e1; border-radius:10px; font-weight:700; box-sizing:border-box;';
+        const labelStyle = 'display:block; font-size:0.82rem; font-weight:800; color:#334155; margin-bottom:5px;';
+
+        const modalHtml = `
+        <div id="layawayFutureModal" class="modal" style="display:flex; position:fixed; inset:0; background:rgba(15,23,42,0.7); backdrop-filter:blur(4px); z-index:99995; align-items:center; justify-content:center; padding:16px;">
+            <div style="background:#fff; width:min(680px, 95vw); max-height:94vh; overflow-y:auto; border-radius:20px; box-shadow:0 25px 60px rgba(0,0,0,0.35); border:1.5px solid #c4b5fd; direction:rtl;">
+                <div style="background:linear-gradient(135deg, #5b21b6, #7c3aed); color:#fff; padding:16px 22px; border-radius:18px 18px 0 0; display:flex; align-items:center; justify-content:space-between;">
+                    <div style="font-size:1.08rem; font-weight:900;">🔮 حجز مستقبلي — حاجة غير موجودة في المخزون (للمدير فقط)</div>
+                    <button type="button" onclick="document.getElementById('layawayFutureModal').remove()" style="background:rgba(255,255,255,0.2); color:#fff; border:none; border-radius:8px; padding:5px 10px; font-weight:900; cursor:pointer;">✕</button>
+                </div>
+                <div style="padding:20px 24px;">
+                    <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:12px; padding:11px 16px; margin-bottom:16px; font-size:0.85rem; font-weight:800; color:#5b21b6;">
+                        اكتب بيانات الحاجة يدوياً زي ما العميل طلبها. الحجز ده <b>مش هيخصم أي مخزون</b>، وهيظهر في قائمة الحجوزات بعلامة «حجز مستقبلي».
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+                        <div style="grid-column:1 / -1;">
+                            <label style="${labelStyle}">📝 وصف / اسم الحاجة المطلوبة *</label>
+                            <input type="text" id="layFutureName" placeholder="مثال: جاكيت جلد بني موديل كذا..." style="${inputStyle}">
+                        </div>
+                        <div>
+                            <label style="${labelStyle}">📏 المقاس</label>
+                            <input type="text" id="layFutureSize" placeholder="مثال: XL أو 42" style="${inputStyle}">
+                        </div>
+                        <div>
+                            <label style="${labelStyle}">🎨 اللون</label>
+                            <input type="text" id="layFutureColor" placeholder="مثال: أسود" style="${inputStyle}">
+                        </div>
+                        <div>
+                            <label style="${labelStyle}">💰 السعر للقطعة *</label>
+                            <input type="number" id="layFuturePrice" step="0.01" min="0" placeholder="0.00" oninput="window.BayanLayaway.updateFuturePreview()" style="${inputStyle}">
+                        </div>
+                        <div>
+                            <label style="${labelStyle}">🔢 الكمية *</label>
+                            <input type="number" id="layFutureQty" step="1" min="1" value="1" oninput="window.BayanLayaway.updateFuturePreview()" style="${inputStyle}">
+                        </div>
+                        <div style="position:relative;">
+                            <label style="${labelStyle}">👤 اسم العميل (بحث من الحسابات أو جديد) *</label>
+                            <input type="text" id="layCustName" autocomplete="off" value="${escapeHtml(existingCustName)}"
+                                onfocus="window.BayanLayaway.onCustomerNameInputChange(this.value, true)"
+                                oninput="window.BayanLayaway.onCustomerNameInputChange(this.value, true)"
+                                onblur="setTimeout(()=>{ const d=document.getElementById('layCustDropdown'); if(d) d.style.display='none'; }, 180)"
+                                placeholder="اكتب للبحث في الحسابات أو عميل جديد..." style="${inputStyle}">
+                            <div id="layCustDropdown" style="display:none; position:absolute; top:100%; right:0; left:0; background:#ffffff; border:1.5px solid #a78bfa; border-radius:10px; box-shadow:0 12px 28px rgba(15,23,42,0.18); max-height:190px; overflow-y:auto; z-index:99999; margin-top:4px;"></div>
+                            <div id="layCustStatusBadge" style="display:none; margin-top:5px; padding:3px 9px; border-radius:7px; font-size:0.74rem; font-weight:800;"></div>
+                        </div>
+                        <div>
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:5px;">
+                                <label style="font-size:0.82rem; font-weight:800; color:#334155; margin:0;">📱 رقم التليفون</label>
+                                <div style="display:inline-flex; gap:4px;">
+                                    <button type="button" id="layPhoneOptBtn" onclick="window.BayanLayaway.setPhoneRequiredPref(false)"
+                                        style="padding:2px 9px; border-radius:999px; font-size:0.7rem; font-weight:800; cursor:pointer; border:1px solid ${!phoneReq ? '#0f766e' : '#cbd5e1'}; background:${!phoneReq ? '#0f766e' : '#f1f5f9'}; color:${!phoneReq ? '#ffffff' : '#475569'};">اختياري</button>
+                                    <button type="button" id="layPhoneReqBtn" onclick="window.BayanLayaway.setPhoneRequiredPref(true)"
+                                        style="padding:2px 9px; border-radius:999px; font-size:0.7rem; font-weight:800; cursor:pointer; border:1px solid ${phoneReq ? '#dc2626' : '#cbd5e1'}; background:${phoneReq ? '#dc2626' : '#f1f5f9'}; color:${phoneReq ? '#ffffff' : '#475569'};">إجباري</button>
+                                </div>
+                            </div>
+                            <input type="text" id="layCustPhone" value="${escapeHtml(existingCustPhone)}" placeholder="${phoneReq ? '01xxxxxxxxx (مطلوب *)' : '01xxxxxxxxx (اختياري)'}" style="${inputStyle} border-color:${phoneReq ? '#fca5a5' : '#cbd5e1'};">
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:0.82rem; font-weight:800; color:#6d28d9; margin-bottom:5px;">💵 العربون المدفوع اليوم (اختياري)</label>
+                            <input type="number" id="layFutureDeposit" step="0.01" min="0" placeholder="0 لو لسه ما دفعش" oninput="window.BayanLayaway.updateFuturePreview()" style="${inputStyle} border:2px solid #a78bfa; font-weight:900; color:#6d28d9;">
+                        </div>
+                        <div>
+                            <label style="${labelStyle}">💳 طريقة دفع العربون</label>
+                            <select id="layDepositMethod" style="${inputStyle} background:#fff;">
+                                ${getPaymentMethodOptionsHtml('كاش (نقدي)')}
+                            </select>
+                        </div>
+                        <div>
+                            <label style="${labelStyle}">📅 تاريخ انتهاء الحجز</label>
+                            <input type="date" id="layExpireDate" value="${getFutureDateISO(3)}" min="${getTodayISO()}" style="${inputStyle}">
+                        </div>
+                        <div style="display:flex; flex-direction:column; justify-content:center; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:9px 14px;">
+                            <span style="font-size:0.76rem; color:#5b21b6; font-weight:800;">الإجمالي: <span id="layFutureTotalPreview">0.00 ج.م</span></span>
+                            <span style="font-size:0.76rem; color:#92400e; font-weight:800;">المتبقي عند الاستلام:</span>
+                            <span id="layFutureRemainingPreview" style="font-size:1.08rem; font-weight:900; color:#b45309;">0.00 ج.م</span>
+                        </div>
+                    </div>
+
+                    <div style="margin-top:12px;">
+                        <label style="${labelStyle}">📝 ملاحظات (اختياري)</label>
+                        <input type="text" id="layNotes" placeholder="مثال: هييجي مع شحنة الأسبوع الجاي..." style="${inputStyle}">
+                    </div>
+
+                    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+                        <button type="button" onclick="document.getElementById('layawayFutureModal').remove()" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:10px; padding:10px 18px; font-weight:800; cursor:pointer;">إلغاء</button>
+                        <button type="button" onclick="window.BayanLayaway.confirmCreateFutureBooking()" style="background:#7c3aed; color:#fff; border:none; border-radius:10px; padding:10px 22px; font-weight:900; cursor:pointer;">🔮 تأكيد الحجز المستقبلي وطباعة الإيصال</button>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+
+        document.body.insertAdjacentHTML('beforeend', modalHtml);
+        if (existingCustName) onCustomerNameInputChange(existingCustName, false);
+        setTimeout(() => { document.getElementById('layFutureName')?.focus(); }, 60);
+        return true;
+    }
+
+    async function confirmCreateFutureBooking() {
+        const booking = await createFutureBooking({
+            name: document.getElementById('layFutureName')?.value || '',
+            size: document.getElementById('layFutureSize')?.value || '',
+            color: document.getElementById('layFutureColor')?.value || '',
+            price: document.getElementById('layFuturePrice')?.value || '',
+            qty: document.getElementById('layFutureQty')?.value || '',
+            customerName: document.getElementById('layCustName')?.value || '',
+            customerPhone: document.getElementById('layCustPhone')?.value || '',
+            depositPaid: document.getElementById('layFutureDeposit')?.value || '',
+            depositMethod: document.getElementById('layDepositMethod')?.value || 'كاش (نقدي)',
+            expiresDateISO: document.getElementById('layExpireDate')?.value || getFutureDateISO(3),
+            notes: document.getElementById('layNotes')?.value || ''
+        });
+        return booking;
+    }
+
+    // =========================================================================
     // 2️⃣ استكمال الحجز وتحويله لفاتورة بيع (يدخل المتبقي فقط في خزينة يوم الاستكمال)
     // =========================================================================
     function openCompleteModal(bookingId) {
@@ -781,6 +1163,7 @@
                 </div>
                 <div style="padding:16px 18px; font-size:0.86rem;">
                     <div style="margin-bottom:8px;"><b>👤 العميل:</b> ${escapeHtml(booking.customerName)} ${booking.customerPhone ? '(' + escapeHtml(booking.customerPhone) + ')' : ''}</div>
+                    ${isFutureBooking(booking) ? `<div style="margin-bottom:8px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:8px; padding:7px 10px; color:#5b21b6; font-weight:800;">🔮 حجز مستقبلي — الحاجة كانت غير موجودة بالمخزون، والاستكمال مش هيخصم مخزون.</div>` : ''}
                     <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:12px; line-height:1.8;">
                         <div>💰 إجمالي الفاتورة: <strong>${booking.totalAmount.toFixed(2)} ج.م</strong></div>
                         <div style="color:#0f766e;">🔖 الدفعة/العربون المسدد سابقاً (${escapeHtml(booking.createdDateISO)}): <strong>-${booking.depositPaid.toFixed(2)} ج.م</strong></div>
@@ -864,6 +1247,8 @@
                 remaining: 0,
                 depositAlreadyPaid: idx === 0 ? booking.depositPaid : 0,
                 isLayawayCompletion: true,
+                bookingType: isFutureBooking(booking) ? 'future' : 'stock',
+                isFutureBooking: isFutureBooking(booking),
                 bookingId: booking.id,
                 method: remainingMethod,
                 partner: booking.customerName,
@@ -917,11 +1302,14 @@
         <div id="layawayActionModal" class="modal" style="display:flex; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:99996; align-items:center; justify-content:center; padding:16px;">
             <div style="background:#fff; width:min(450px, 95vw); border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,0.35); direction:rtl;">
                 <div style="background:linear-gradient(135deg, #dc2626, #ef4444); color:#fff; padding:14px 18px; font-weight:900; display:flex; justify-content:space-between; align-items:center;">
-                    <span>❌ إلغاء الحجز وفك القطع #${escapeHtml(booking.id)}</span>
+                    <span>❌ إلغاء ${isFutureBooking(booking) ? 'الحجز المستقبلي' : 'الحجز وفك القطع'} #${escapeHtml(booking.id)}</span>
                     <button type="button" onclick="document.getElementById('layawayActionModal').remove()" style="background:rgba(255,255,255,0.2);color:#fff;border:none;border-radius:7px;padding:4px 9px;font-weight:900;cursor:pointer;">✕</button>
                 </div>
                 <div style="padding:16px 18px; font-size:0.85rem;">
-                    <div style="margin-bottom:10px;">سيتم فك الحجز وإعادة كافة القطع تلقائياً إلى رصيد <b>${escapeHtml(booking.warehouse)}</b>.</div>
+                    <div style="margin-bottom:10px;">${isFutureBooking(booking)
+                        ? '🔮 ده حجز مستقبلي لحاجة غير موجودة بالمخزون، فالإلغاء <b>مش هيرجع أي مخزون</b> (ما اتخصمش أصلاً).'
+                        : `سيتم فك الحجز وإعادة كافة القطع تلقائياً إلى رصيد <b>${escapeHtml(booking.warehouse)}</b>.`}</div>
+                    ${booking.depositPaid > 0 ? `
                     <label style="display:flex; align-items:center; gap:8px; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:10px 12px; cursor:pointer; font-weight:800; color:#991b1b;">
                         <input type="checkbox" id="layRefundDepositChk" checked>
                         <span>رد مبلغ العربون (${booking.depositPaid.toFixed(2)} ج.م) للعميل من خزينة اليوم</span>
@@ -931,10 +1319,10 @@
                         <select id="layRefundMethod" style="width:100%; padding:8px; border:1.5px solid #cbd5e1; border-radius:9px; font-weight:700; background:#fff;">
                             ${getPaymentMethodOptionsHtml(booking.depositMethod || 'كاش (نقدي)')}
                         </select>
-                    </div>
+                    </div>` : `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; font-weight:800; color:#475569;">ما فيش عربون مدفوع، فما فيش حاجة تترد.</div>`}
                     <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
                         <button type="button" onclick="document.getElementById('layawayActionModal').remove()" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;border-radius:9px;padding:8px 14px;font-weight:800;cursor:pointer;">تراجع</button>
-                        <button type="button" onclick="window.BayanLayaway.confirmCancelBooking('${escapeHtml(booking.id)}')" style="background:#dc2626;color:#fff;border:none;border-radius:9px;padding:8px 18px;font-weight:900;cursor:pointer;">❌ تأكيد الإلغاء وفك المخزون</button>
+                        <button type="button" onclick="window.BayanLayaway.confirmCancelBooking('${escapeHtml(booking.id)}')" style="background:#dc2626;color:#fff;border:none;border-radius:9px;padding:8px 18px;font-weight:900;cursor:pointer;">❌ تأكيد الإلغاء${isFutureBooking(booking) ? '' : ' وفك المخزون'}</button>
                     </div>
                 </div>
             </div>
@@ -1040,7 +1428,9 @@
         renderModal();
 
         if (typeof showToast === 'function') {
-            showToast(`✅ تم إلغاء الحجز #${booking.id} وإعادة القطع للمخزون${doRefund ? ' ورد العربون من خزينة اليوم' : ' وتسوية رصيد العميل'}.`, 'info');
+            showToast(isFutureBooking(booking)
+                ? `✅ تم إلغاء الحجز المستقبلي #${booking.id} من غير ما يلمس المخزون${doRefund && booking.depositPaid > 0 ? ' ورد العربون من خزينة اليوم' : ''}.`
+                : `✅ تم إلغاء الحجز #${booking.id} وإعادة القطع للمخزون${doRefund ? ' ورد العربون من خزينة اليوم' : ' وتسوية رصيد العميل'}.`, 'info');
         }
         } finally {
             _isSubmitting = false;
@@ -1087,7 +1477,10 @@
         const baseFont = is57 ? '11.5px' : '13px';
         const tableFont = is57 ? '11px' : '12.5px';
 
-        const title = mode === 'completed' ? 'فاتورة استكمال حجز' : 'إيصال حجز بضاعة وعربون';
+        const futureBooking = isFutureBooking(booking);
+        const title = mode === 'completed'
+            ? (futureBooking ? 'فاتورة استكمال حجز مستقبلي' : 'فاتورة استكمال حجز')
+            : (futureBooking ? 'إيصال حجز مستقبلي وعربون' : 'إيصال حجز بضاعة وعربون');
         const rowsHtml = (booking.items || []).map(it => {
             const vTxt = [it.size, it.color].filter(Boolean).join('/');
             return `
@@ -1107,7 +1500,7 @@
                 ${(showCustomShopHeader && shopAddress) ? `<div style="font-size:11.5px; font-weight:900;">${escapeHtml(shopAddress)}</div>` : ''}
                 ${(showCustomShopHeader && shopPhone) ? `<div style="font-size:11.5px; font-weight:900;">📞 ${escapeHtml(shopPhone)}</div>` : ''}
                 <div style="font-size:${is57 ? '13.5px' : '15.5px'}; font-weight:900; border:2px solid #000000; display:inline-block; padding:3px 12px; margin-top:3px; border-radius:4px;">🔖 ${title}</div>
-                <div style="font-size:${is57 ? '12px' : '13px'}; font-weight:900; margin-top:4px;">رقم الحجز: #${escapeHtml(booking.id)}</div>
+                <div style="font-size:${is57 ? '12px' : '13px'}; font-weight:900; margin-top:4px;">رقم الحجز: #${escapeHtml(booking.id)}${futureBooking ? ' — 🔮 حجز مستقبلي (غير موجود بالمخزون حالياً)' : ''}</div>
             </div>
 
             <div style="border-top:2px dashed #000000; margin:5px 0;"></div>
@@ -1264,7 +1657,10 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
                         <button type="button" id="layTabCompleted" onclick="window.BayanLayaway.switchTab('completed')" style="padding:7px 14px; border-radius:10px; border:1.5px solid #cbd5e1; background:#fff; color:#334155; font-weight:800; font-size:0.82rem; cursor:pointer;">✅ المكتملة</button>
                         <button type="button" id="layTabCancelled" onclick="window.BayanLayaway.switchTab('cancelled')" style="padding:7px 14px; border-radius:10px; border:1.5px solid #cbd5e1; background:#fff; color:#334155; font-weight:800; font-size:0.82rem; cursor:pointer;">❌ الملغاة</button>
                     </div>
-                    <input type="text" id="laySearchInput" oninput="window.BayanLayaway.renderModal()" placeholder="بحث باسم العميل أو الموبايل أو رقم الحجز..." style="padding:7px 12px; border-radius:9px; border:1px solid #cbd5e1; font-size:0.82rem; width:250px;">
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <span id="layFutureBtnWrap"></span>
+                        <input type="text" id="laySearchInput" oninput="window.BayanLayaway.renderModal()" placeholder="بحث باسم العميل أو الموبايل أو رقم الحجز..." style="padding:7px 12px; border-radius:9px; border:1px solid #cbd5e1; font-size:0.82rem; width:250px;">
+                    </div>
                 </div>
 
                 <div id="layKpiStrip" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px; padding:12px 20px; background:#fff; border-bottom:1px solid #e2e8f0;"></div>
@@ -1290,6 +1686,14 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
     }
 
     function renderModal() {
+        // زر الحجز المستقبلي للمدير بس، وبيتحدث مع كل عرض عشان تبديل المستخدم
+        // في نفس الجلسة ما يسيبش الزر ظاهر للكاشير ولا مخفي عن المدير.
+        const futureWrap = document.getElementById('layFutureBtnWrap');
+        if (futureWrap) {
+            futureWrap.innerHTML = isLayawayManager()
+                ? '<button type="button" onclick="window.BayanLayaway.openCreateFutureBookingModal()" style="padding:7px 14px; border-radius:10px; border:1.5px solid #7c3aed; background:#7c3aed; color:#fff; font-weight:900; font-size:0.82rem; cursor:pointer;">🔮 حجز مستقبلي (للمدير)</button>'
+                : '';
+        }
         const list = loadSync();
         const today = getTodayISO();
         const q = String(document.getElementById('laySearchInput')?.value || '').trim().toLowerCase();
@@ -1333,7 +1737,7 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
 
         if (q) {
             filtered = filtered.filter(b => {
-                const hay = `${b.id} ${b.customerName} ${b.customerPhone} ${(b.items || []).map(i => i.name).join(' ')}`.toLowerCase();
+                const hay = `${b.id} ${b.customerName} ${b.customerPhone} ${isFutureBooking(b) ? 'مستقبلي future غير موجود' : 'مخزون stock'} ${(b.items || []).map(i => `${i.name} ${i.size || ''} ${i.color || ''}`).join(' ')}`.toLowerCase();
                 return hay.includes(q);
             });
         }
@@ -1346,7 +1750,7 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
                 <div style="background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:36px; text-align:center; color:#64748b;">
                     <div style="font-size:2.2rem; margin-bottom:6px;">🔖</div>
                     <div style="font-weight:900; color:#0f172a;">لا توجد حجوزات في هذا القسم</div>
-                    <div style="font-size:0.8rem; margin-top:4px;">لإنشاء حجز جديد: أضف الأصناف في شاشة البيع واضغط زر «🔖 حجز بعربون».</div>
+                    <div style="font-size:0.8rem; margin-top:4px;">لإنشاء حجز جديد: أضف الأصناف في شاشة البيع واضغط زر «🔖 حجز بعربون».${isLayawayManager() ? ' ولحاجة مش موجودة اضغط «🔮 حجز مستقبلي (للمدير)» فوق.' : ''}</div>
                 </div>`;
             return;
         }
@@ -1358,6 +1762,10 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
                 return `${escapeHtml(it.name)}${v ? ' (' + escapeHtml(v) + ')' : ''} × ${it.qty}`;
             }).join(' ، ');
 
+            const typeBadge = isFutureBooking(b)
+                ? '<span style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">🔮 حجز مستقبلي — غير موجود بالمخزون</span>'
+                : '<span style="background:#f0fdfa;color:#115e59;border:1px solid #99f6e4;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">📦 من المخزون</span>';
+
             const statusBadge = b.status === 'completed'
                 ? '<span style="background:#ecfdf5;color:#059669;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">✅ مكتمل</span>'
                 : (b.status === 'cancelled'
@@ -1367,19 +1775,20 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
                         : '<span style="background:#f0fdfa;color:#0f766e;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">🟢 نشط</span>'));
 
             return `
-            <div style="background:#fff; border:1.5px solid ${isExp ? '#fca5a5' : '#e2e8f0'}; border-radius:14px; padding:14px 16px; margin-bottom:10px; box-shadow:0 2px 6px rgba(0,0,0,0.03);">
+            <div style="background:${isFutureBooking(b) ? '#faf5ff' : '#fff'}; border:1.5px solid ${isExp ? '#fca5a5' : (isFutureBooking(b) ? '#c4b5fd' : '#e2e8f0')}; border-radius:14px; padding:14px 16px; margin-bottom:10px; box-shadow:0 2px 6px rgba(0,0,0,0.03);">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         <span style="font-weight:900; color:#0f172a; font-size:0.95rem;">👤 ${escapeHtml(b.customerName)}</span>
                         ${b.customerPhone ? `<span style="font-size:0.8rem; color:#475569; font-weight:700;">📱 ${escapeHtml(b.customerPhone)}</span>` : ''}
                         <span style="font-size:0.75rem; background:#f1f5f9; color:#334155; padding:2px 8px; border-radius:6px; font-weight:800; font-family:monospace;">#${escapeHtml(b.id)}</span>
+                        ${typeBadge}
                         ${statusBadge}
                     </div>
                     <div style="font-size:0.78rem; color:#64748b; font-weight:700;">
                         تاريخ الحجز: ${escapeHtml(b.createdDateISO)} | ينتهي: <b style="color:${isExp ? '#dc2626' : '#0f766e'};">${escapeHtml(b.expiresDateISO)}</b>
                     </div>
                 </div>
-                <div style="margin-top:8px; font-size:0.83rem; color:#334155; font-weight:700;">📦 ${itemsTxt}</div>
+                <div style="margin-top:8px; font-size:0.83rem; color:#334155; font-weight:700;">${isFutureBooking(b) ? '🔮' : '📦'} ${itemsTxt}${isFutureBooking(b) ? ' <span style="color:#6d28d9;">(بيانات يدوية — ما اتخصمش مخزون)</span>' : ''}</div>
                 <div style="margin-top:10px; padding-top:10px; border-top:1px dashed #e2e8f0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                     <div style="display:flex; gap:16px; flex-wrap:wrap; font-size:0.84rem; font-weight:800;">
                         <span>الإجمالي: <b>${b.totalAmount.toFixed(2)} ج.م</b></span>
@@ -1436,6 +1845,12 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
 
     window.BayanLayaway = {
         openCreateBookingModal,
+        openCreateFutureBookingModal,
+        confirmCreateFutureBooking,
+        createFutureBooking,
+        updateFuturePreview,
+        isManager: isLayawayManager,
+        isFutureBooking,
         updateCreateRemainingPreview,
         onCustomerNameInputChange,
         selectCustomerFromDropdown,
@@ -1455,6 +1870,8 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
     };
     window.openLayawayBookingsModal = openModal;
     window.openCreateLayawayModal = openCreateBookingModal;
+    // للمدير فقط (الحارس جوه الدالة نفسها) — جاهز لو المنسق حب يضيف زر في شاشة البيع
+    window.openCreateFutureLayawayModal = openCreateFutureBookingModal;
 
     document.addEventListener('DOMContentLoaded', () => {
         setTimeout(() => {

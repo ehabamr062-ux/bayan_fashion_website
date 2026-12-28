@@ -3,7 +3,7 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.110';
+const CACHE_NAME = 'bayan-pos-v5.2.111';
 const STATIC_CACHE = 'bayan-static-v5.2.77';
 const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.77';
 
@@ -73,6 +73,7 @@ const STATIC_FILES = [
     './js/supabase_sync.js',
     './js/online_orders.js',
     './js/employee_card.js',
+    './js/layaway_bookings.js',
     './js/login_update_card.js',
     './lib/html2canvas.min.js',
     './lib/sql-wasm-binary.js',

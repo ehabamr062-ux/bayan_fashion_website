@@ -587,11 +587,11 @@ test('ربط صريح بحساب الدخول: أسماء مختلفة، منع 
   const settings = fs.readFileSync(path.join(root, 'js/settings.js'), 'utf8');
   assert.match(settings, /BayanEmployeeCardLink\.clearUserLink\(deletedId\)/);
   const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(index, /js\/employee_card\.js\?v=5\.2\.110/);
-  assert.match(index, /js\/app_backup\.js\?v=5\.2\.110/);
+  assert.match(index, /js\/employee_card\.js\?v=5\.2\.111/);
+  assert.match(index, /js\/app_backup\.js\?v=5\.2\.111/);
   assert.match(index, /js\/settings\.js\?v=5\.2\.106/);
   const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
-  assert.match(sw, /bayan-pos-v5\.2\.110/);
+  assert.match(sw, /bayan-pos-v5\.2\.111/);
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
   assert.match(workflow, /concurrency:\s*\n\s*group: hot-patch-manifest-main\s*\n\s*cancel-in-progress: false/);
 });
@@ -787,8 +787,9 @@ test('قائمة بالساعة وكبسولة 360 وworkflow: قواعد الع
   const empSrc = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
   const css = fs.readFileSync(path.join(root, 'css/theme_base.css'), 'utf8');
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
-  assert.match(empSrc, /r\.payMode === 'hourly'[\s\S]*?<span>سعر الساعة<\/span>/);
-  assert.match(empSrc, /r\.payMode === 'hourly' \? '' : `<div class="emp-row"><span>اليوم \/ الساعة \/ الدقيقة<\/span>/);
+  // قائمة الموظفين المختصرة: بالساعة يظهر سعر ساعته، والشهري مرتبه، من غير صفوف مكررة.
+  assert.match(empSrc, /const payTxt = r\.payMode === 'hourly'\s*\? 'بالساعة ' \+ money\(r\.hourlyRate\)/);
+  assert.match(empSrc, /: 'مرتب ' \+ money\(emp\.monthly_salary\)/);
   assert.match(css, /@media \(max-width: 420px\)[\s\S]*?dashboard-social-capsule[\s\S]*?max-width: 100% !important/);
   assert.match(css, /dashboard-social-capsule > a:nth-child\(2\)[\s\S]*?width: 27px !important/);
   assert.match(workflow, /concurrency:[\s\S]*?group: hot-patch-manifest-main[\s\S]*?cancel-in-progress: false/);
