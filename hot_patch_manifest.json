@@ -1,7 +1,7 @@
 {
   "version": "5.2.69",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-28T19:58:24.301Z",
+  "generatedAt": "2026-12-28T20:38:56.164Z",
   "fileCount": 65,
   "files": {
     "index.html": "84c03827fb00c329ca3d7ac940c7e169429de7fbcfdd62d8b99f83293282214d",
@@ -21,7 +21,7 @@
     "js/cloud_telemetry.js": "40b9da4945466a39ee37caf2df4b5fac630f941c384b002925744484dd10f31b",
     "js/core.js": "0d17b4371d822e6882de07e8b3f6dbd563f567029a560ae1aad3b45bf55804ce",
     "js/db_adapter.js": "911c7695b81a542338940410a4fe4395ad0e057904d98b38ab89aa4344795fae",
-    "js/employee_card.js": "3e1198de1e7078b6669364bf901c5046e6a2feb5bb54fdbc5a78251741239d54",
+    "js/employee_card.js": "47e69684640b6fbb2236b16ab2c28bb3722326bf97d63a5acf290a6ac20d36e4",
     "js/engine_invoices.js": "1b08011a25e1059b1b9d199582f82f1e2fd137c2f5b3a9ac68bc34441c97cb70",
     "js/fraud_radar.js": "97ce59cabf75e760ec36bdc5faa32796a6c946cb8f03218bec17041a8f0465bd",
     "js/history_enhancements.js": "715dd2e35036a630f833d01fd5a8feaecac09642e0ad968f6f06fb53ddfbcdb7",
@@ -31,7 +31,7 @@
     "js/inv_products.js": "c4505112c25f9bc941953992d83f23e149e546357373f250dc9650a297d75230",
     "js/inv_transfers.js": "b78668234e6fb8ee54307ec37b9434e207c661dcff658fbdfa396f9db649d424",
     "js/inv_variants.js": "333c048cde1d5bc3f1e7915e0194bd0e5fd05b7b99ab2199359275a730d2c174",
-    "js/layaway_bookings.js": "60d35b23f91c45b590d4e83aab3f2e7b9b70a3775487d42645502462518d5725",
+    "js/layaway_bookings.js": "5f294f7b6a7ae44f207d47453afa0e86a00bb31d95c0b8b77283b940e86342bd",
     "js/login_update_card.js": "ca4b041597f8f2de5485043379acea914921ed966942e09a0be4b8e241d5b2b1",
     "js/online_orders.js": "9c10f54851dad87df8396df4d09dddf36548ab5b212098f5c68217d7e5a98e6c",
     "js/pre_update_backup_gate.js": "b87032997c28b7b1cd6221c62c83803550d5df550dc77cdfe1ea914579968fd0",
