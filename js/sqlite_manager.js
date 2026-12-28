@@ -439,6 +439,12 @@
             if (this._initPromise) return this._initPromise;
 
             this._initPromise = (async () => {
+                // بوابة النسخة الاحتياطية قبل أول تشغيل للإصدار الجديد:
+                // لا نفتح قاعدة البيانات ولا نبدأ أي ترحيل قبل نجاحها.
+                if (typeof window !== 'undefined' && window.BayanPreUpdateBackupGate &&
+                    typeof window.BayanPreUpdateBackupGate.ready === 'function') {
+                    await window.BayanPreUpdateBackupGate.ready();
+                }
                 console.log("🔄 جاري تهيئة محرك SQLite فائق السرعة...");
                 this._ensureNode();
 

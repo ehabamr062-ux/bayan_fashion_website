@@ -2540,8 +2540,14 @@ window.gracefulCleanShutdown = function() {
         if (!ipcRenderer) return;
 
         // 1. تأكيد نجاح إقلاع الواجهة لنواة إلكترون (لتعطيل التراجع التلقائي Auto-Rollback)
-        const sendBootOk = () => {
-            try { ipcRenderer.send('hot-patch-boot-ok'); } catch (_) { }
+        const sendBootOk = async () => {
+            try {
+                if (window.BayanPreUpdateBackupGate &&
+                    typeof window.BayanPreUpdateBackupGate.ready === 'function') {
+                    await window.BayanPreUpdateBackupGate.ready();
+                }
+                ipcRenderer.send('hot-patch-boot-ok');
+            } catch (_) { }
         };
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', () => setTimeout(sendBootOk, 1200));
@@ -2585,16 +2591,46 @@ window.gracefulCleanShutdown = function() {
             }
         });
 
-        // 3. فحص تلقائي صامت ودوري كل 5 دقائق للتحديثات الفورية (Hot Patch) أثناء بقاء البرنامج مفتوحاً
+        // 3. فحص تلقائي صامت ودوري كل 30 ثانية للتحديثات الفورية (Hot Patch) أثناء بقاء البرنامج مفتوحاً
+        // مع منع تداخل فحصين، وتراجع تدريجي عند فشل الشبكة حتى لا نغرقها بطلبات متلاحقة
         if (!window._bayanHotPatchPollerStarted) {
             window._bayanHotPatchPollerStarted = true;
+            let _hpCheckRunning = false;
+            let _hpFailStreak = 0;
+            let _hpSkipTicks = 0;
+            const runHotPatchCheck = async () => {
+                if (_hpCheckRunning) return;
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+                if (document.getElementById('bayanHotPatchBanner')) return;
+                _hpCheckRunning = true;
+                try {
+                    const res = await ipcRenderer.invoke('check-hot-patch', { manual: false });
+                    if (res && res.success === false && res.error) {
+                        _hpFailStreak = Math.min(_hpFailStreak + 1, 4);
+                        _hpSkipTicks = Math.pow(2, _hpFailStreak) - 1; // الفحص التالي بعد 60ث ثم 120ث ثم 240ث ثم 480ث كحد أقصى
+                    } else {
+                        _hpFailStreak = 0;
+                        _hpSkipTicks = 0;
+                    }
+                } catch (_) {
+                    _hpFailStreak = Math.min(_hpFailStreak + 1, 4);
+                    _hpSkipTicks = Math.pow(2, _hpFailStreak) - 1;
+                } finally {
+                    _hpCheckRunning = false;
+                }
+            };
             setInterval(() => {
                 try {
-                    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-                    if (document.getElementById('bayanHotPatchBanner')) return;
-                    ipcRenderer.invoke('check-hot-patch', { manual: false }).catch(() => { });
+                    if (_hpSkipTicks > 0) { _hpSkipTicks--; return; }
+                    runHotPatchCheck();
                 } catch (_) { }
-            }, 5 * 60 * 1000);
+            }, 30 * 1000);
+            // فحص فوري عند عودة النت بدل انتظار الدورة التالية
+            window.addEventListener('online', () => {
+                _hpFailStreak = 0;
+                _hpSkipTicks = 0;
+                runHotPatchCheck();
+            });
         }
     } catch (_) { }
 })();

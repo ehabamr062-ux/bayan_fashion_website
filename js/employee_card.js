@@ -189,6 +189,8 @@
     // إنشاء الجداول المحلية من ملف القسم نفسه، من غير لمس الجداول الشغالة
     let tablesReady = false;
     function ensureTables() {
+        const gate = window.BayanPreUpdateBackupGate;
+        if (gate && gate.state && gate.state.status !== 'done' && gate.state.status !== 'skipped') return false;
         const d = db(); if (!d) return false;
         if (tablesReady) return true;
         d.run(`CREATE TABLE IF NOT EXISTS employees (
