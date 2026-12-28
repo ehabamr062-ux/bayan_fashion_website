@@ -229,6 +229,130 @@
             return mismatch === 0;
         },
 
+        // AES-256-CBC نقي بالمتصفح: نفس صيغة desktop بالضبط، حتى يفك كل طرف ما عمله الآخر
+        _aesTables: function () {
+            if (this.__aesTables) return this.__aesTables;
+            const exp = new Array(512), log = new Array(256);
+            let x = 1;
+            for (let i = 0; i < 255; i++) { exp[i] = x; log[x] = i; x ^= (x << 1) ^ ((x & 0x80) ? 0x11b : 0); x &= 0xff; }
+            for (let i = 255; i < 512; i++) exp[i] = exp[i - 255];
+            const mul = (a, b) => (a && b) ? exp[log[a] + log[b]] : 0;
+            const sbox = new Array(256), invSbox = new Array(256);
+            for (let i = 0; i < 256; i++) {
+                const inv = i ? exp[255 - log[i]] : 0;
+                let s = inv ^ ((inv << 1 | inv >> 7) & 0xff) ^ ((inv << 2 | inv >> 6) & 0xff) ^ ((inv << 3 | inv >> 5) & 0xff) ^ ((inv << 4 | inv >> 4) & 0xff) ^ 0x63;
+                s &= 0xff; sbox[i] = s; invSbox[s] = i;
+            }
+            this.__aesTables = { mul, sbox, invSbox };
+            return this.__aesTables;
+        },
+        _aesExpandKey: function (key) {
+            const { sbox } = this._aesTables();
+            const rcon = [0x01,0x02,0x04,0x08,0x10,0x20,0x40];
+            const w = Array.from(key);
+            for (let i = 8; i < 60; i++) {
+                let t = w.slice((i - 1) * 4, i * 4);
+                if (i % 8 === 0) t = [sbox[t[1]] ^ rcon[i / 8 - 1], sbox[t[2]], sbox[t[3]], sbox[t[0]]];
+                else if (i % 8 === 4) t = t.map(b => sbox[b]);
+                for (let j = 0; j < 4; j++) w.push(w[(i - 8) * 4 + j] ^ t[j]);
+            }
+            return w;
+        },
+        _aesBlock: function (input, w, decrypt) {
+            const { mul, sbox, invSbox } = this._aesTables();
+            const s = Array.from(input);
+            const addRound = (r) => { for (let i = 0; i < 16; i++) s[i] ^= w[r * 16 + i]; };
+            const sub = (box) => { for (let i = 0; i < 16; i++) s[i] = box[s[i]]; };
+            const shift = (inv) => {
+                const t = s.slice();
+                for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+                    const src = inv ? (c - r + 4) % 4 : (c + r) % 4;
+                    s[c * 4 + r] = t[src * 4 + r];
+                }
+            };
+            const mix = (inv) => {
+                for (let c = 0; c < 4; c++) {
+                    const a = s.slice(c * 4, c * 4 + 4);
+                    if (!inv) {
+                        s[c*4]   = mul(a[0],2) ^ mul(a[1],3) ^ a[2] ^ a[3];
+                        s[c*4+1] = a[0] ^ mul(a[1],2) ^ mul(a[2],3) ^ a[3];
+                        s[c*4+2] = a[0] ^ a[1] ^ mul(a[2],2) ^ mul(a[3],3);
+                        s[c*4+3] = mul(a[0],3) ^ a[1] ^ a[2] ^ mul(a[3],2);
+                    } else {
+                        s[c*4]   = mul(a[0],14) ^ mul(a[1],11) ^ mul(a[2],13) ^ mul(a[3],9);
+                        s[c*4+1] = mul(a[0],9) ^ mul(a[1],14) ^ mul(a[2],11) ^ mul(a[3],13);
+                        s[c*4+2] = mul(a[0],13) ^ mul(a[1],9) ^ mul(a[2],14) ^ mul(a[3],11);
+                        s[c*4+3] = mul(a[0],11) ^ mul(a[1],13) ^ mul(a[2],9) ^ mul(a[3],14);
+                    }
+                }
+            };
+            if (!decrypt) {
+                addRound(0);
+                for (let r = 1; r < 14; r++) { sub(sbox); shift(false); mix(false); addRound(r); }
+                sub(sbox); shift(false); addRound(14);
+            } else {
+                addRound(14);
+                for (let r = 13; r >= 1; r--) { shift(true); sub(invSbox); addRound(r); mix(true); }
+                shift(true); sub(invSbox); addRound(0);
+            }
+            return s;
+        },
+        _hexToBytes: function (hex) {
+            if (!/^[0-9a-fA-F]*$/.test(hex) || hex.length % 2) return null;
+            const out = [];
+            for (let i = 0; i < hex.length; i += 2) out.push(parseInt(hex.substr(i, 2), 16));
+            return out;
+        },
+        _bytesToHex: function (bytes) { return bytes.map(b => (b < 16 ? '0' : '') + b.toString(16)).join(''); },
+        _pureAesCbc: function (bytes, keyBytes, ivBytes, decrypt) {
+            const w = this._aesExpandKey(keyBytes);
+            const out = [];
+            let prev = ivBytes.slice();
+            for (let off = 0; off < bytes.length; off += 16) {
+                const block = bytes.slice(off, off + 16);
+                if (!decrypt) {
+                    const xored = block.map((b, i) => b ^ prev[i]);
+                    const enc = this._aesBlock(xored, w, false);
+                    out.push(...enc); prev = enc;
+                } else {
+                    const dec = this._aesBlock(block, w, true);
+                    out.push(...dec.map((b, i) => b ^ prev[i]));
+                    prev = block;
+                }
+            }
+            return out;
+        },
+        _aesKeyBytes: function (salt) { return this._hexToBytes(this._sha256Hex("BAYAN_AES_KEY_2026_" + salt)); },
+        _pureEncryptV4: function (plainText, salt) {
+            const iv = new Array(16);
+            if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+                const buf = new Uint8Array(16); crypto.getRandomValues(buf);
+                for (let i = 0; i < 16; i++) iv[i] = buf[i];
+            } else for (let i = 0; i < 16; i++) iv[i] = Math.floor(Math.random() * 256);
+            let bytes;
+            if (typeof TextEncoder !== 'undefined') bytes = Array.from(new TextEncoder().encode(String(plainText)));
+            else { const u = unescape(encodeURIComponent(String(plainText))); bytes = Array.from(u, c => c.charCodeAt(0)); }
+            const pad = 16 - (bytes.length % 16);
+            for (let i = 0; i < pad; i++) bytes.push(pad);
+            const enc = this._pureAesCbc(bytes, this._aesKeyBytes(salt), iv, false);
+            return this._bytesToHex(iv) + ':' + this._bytesToHex(enc);
+        },
+        _pureDecryptV4: function (payload, salt) {
+            const parts = String(payload).split(':');
+            if (parts.length !== 2 || parts[0].length !== 32) return null;
+            const iv = this._hexToBytes(parts[0]), data = this._hexToBytes(parts[1]);
+            if (!iv || !data || !data.length || data.length % 16) return null;
+            const dec = this._pureAesCbc(data, this._aesKeyBytes(salt), iv, true);
+            const pad = dec[dec.length - 1];
+            if (!pad || pad > 16) return null;
+            for (let i = dec.length - pad; i < dec.length; i++) if (dec[i] !== pad) return null;
+            const plain = dec.slice(0, dec.length - pad);
+            try {
+                if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(plain));
+                return decodeURIComponent(escape(String.fromCharCode(...plain)));
+            } catch (e) { return null; }
+        },
+
         // 🔒 تشفير متقدم v4 بمعيار AES-256-CBC مع بصمة العتاد أو ملح مخصص
         _encryptV4: function (plainText, customSalt = null) {
             const salt = customSalt || this._getMachineSalt();
@@ -244,6 +368,8 @@
                     console.warn('[Security] AES-256 encrypt notice:', e);
                 }
             }
+            // المتصفح: AES حقيقي بنفس صيغة desktop، لا صيغة بديلة
+            try { return this._pureEncryptV4(plainText, salt); } catch (e) { }
             return this._secureTransformV3(salt + plainText);
         },
 
@@ -266,6 +392,11 @@
                     return null;
                 }
             }
+            // المتصفح يفك AES اللي اتعمل على desktop بنفس الخوارزمية
+            try {
+                const pure = this._pureDecryptV4(payload, salt);
+                if (pure !== null) return pure;
+            } catch (e) { }
             try {
                 const restored = this._secureRestoreV3(payload);
                 if (restored && typeof restored === 'string' && restored.startsWith(salt)) {
