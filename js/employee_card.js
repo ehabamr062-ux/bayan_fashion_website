@@ -389,18 +389,19 @@
     };
 
     function rates(emp) {
-        const salary = Number(emp.monthly_salary) || 0;
-        const hours = Number(emp.work_hours) > 0 ? Number(emp.work_hours) : 8;
+        // الأسعار السالبة من بيانات قديمة/مستوردة لا تقلب الحساب بالسالب.
+        const salary = Math.max(0, Number(emp.monthly_salary) || 0);
+        const hours = Number(emp.work_hours) > 0 ? Math.min(24, Number(emp.work_hours)) : 8;
         const day = salary / 30;
         const derivedHour = day / hours;
-        const manualHour = Number(emp.hourly_rate) > 0 ? Number(emp.hourly_rate) : 0;
+        const manualHour = Math.max(0, Number(emp.hourly_rate) || 0);
         const hourlyRate = manualHour || derivedHour;
         const payMode = emp.pay_mode === 'hourly' ? 'hourly' : 'monthly';
         // قيمة الدقيقة للخصم تتبع الحساب المعتمد
         const minute = (payMode === 'hourly' ? hourlyRate : derivedHour) / 60;
         const hour = derivedHour;
         const dayValue = payMode === 'hourly' ? hourlyRate * hours : day;
-        return { day, hour, minute, derivedHour, manualHour, hourlyRate, payMode, dayValue, workHours: hours };
+        return { salary, day, hour, minute, derivedHour, manualHour, hourlyRate, payMode, dayValue, workHours: hours };
     }
     function fmtHours(mins) {
         const m = Math.max(0, Math.round(Number(mins) || 0));
@@ -417,14 +418,17 @@
         const v = (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
         return isNaN(v) ? null : v;
     }
-    // خصم التأخير: دقائق بعد ميعاد الحضور + السماح × قيمة الدقيقة
+    // خصم التأخير: دقائق بعد ميعاد الحضور + السماح × قيمة الدقيقة.
+    // سقف خصم اليوم قيمة اليوم نفسه: الحاضر متأخر جداً لا يتخصم منه أكتر من الغايب
+    // (مثال مرتب 4000: اليوم 133.33، وتأخير 577 دقيقة خصمه الخام 160.28 فيقف عند 133.33).
     function lateCalc(emp, checkIn) {
         const shift = timeToMin(emp.shift_start || '09:00');
         const inn = timeToMin(checkIn);
         if (shift === null || inn === null) return { late: 0, deduction: 0 };
         const grace = Math.max(0, parseInt(emp.late_grace_minutes, 10) || 0);
         const late = Math.max(0, inn - shift - grace);
-        return { late, deduction: late * rates(emp).minute };
+        const r = rates(emp);
+        return { late, deduction: Math.min(late * r.minute, r.dayValue) };
     }
     function getEmp(id) {
         const rows = query('SELECT * FROM employees WHERE id = ?;', [id]);
@@ -1158,6 +1162,10 @@
             attendanceRows,
             periodReport,
             payrollPeriod,
+            salesPeriod,
+            rates,
+            lateCalc,
+            employeeStartDate,
             buildEmployeeSlipHtml,
             saveAdjustmentRecord,
             deleteAdjustmentRecord,
@@ -1185,22 +1193,44 @@
         const last = new Date(y, m, 0).getDate();
         return { preset: 'month', from: y + '-' + pad(m) + '-01', to: y + '-' + pad(m) + '-' + pad(last), label: 'شهر ' + y + '-' + pad(m), fullBase: true };
     }
-    function earliestEmployeeDate(emp) {
+    // بداية الموظف الفعلية للحساب: أقدم دليل صريح عندنا.
+    // إنشاء الكارت هو الأصل، وأي backfill صريح قبله (حضور/غياب/إجازة/سلفة/مكافأة،
+    // أو بيع باسم السيلز المرتبط) يحرّك البداية لليوم المسجل نفسه فلا يضيع.
+    // اللي قبل البداية لا يتحسب غياباً ولا يدخل مرتب الفترة. لو مفيش أي دليل
+    // (بيانات قديمة بلا created_at ولا سجلات) نرجع null ويكمل الحساب القديم كما هو.
+    function employeeStartDate(emp) {
+        if (!emp) return null;
         const candidates = [];
         const push = v => { const d = String(v || '').slice(0, 10); if (/^\d{4}-\d{2}-\d{2}$/.test(d)) candidates.push(d); };
-        if (emp) {
-            push(emp.created_at);
+        // created_at محفوظ ISO بالتوقيت العالمي: نحوّله ليوم محلي حتى لا تبدأ
+        // البداية قبل يوم الإنشاء المحلي بساعات.
+        if (emp.created_at && String(emp.created_at).includes('T')) {
+            const created = new Date(emp.created_at);
+            if (!isNaN(created.getTime())) push(todayStr(created));
+            else push(emp.created_at);
+        } else push(emp.created_at);
+        if (emp.id != null) {
             const rows = query(
                 "SELECT MIN(d) AS d FROM (" +
                 "SELECT MIN(work_date) AS d FROM employee_attendance WHERE employee_id = ? " +
                 "UNION ALL SELECT MIN(adj_date) AS d FROM employee_adjustments WHERE employee_id = ?);",
                 [emp.id, emp.id]);
             if (rows.length) push(rows[0].d);
-            const name = linkName(emp);
-            if (name) {
-                const sales = query('SELECT MIN(substr(dateISO,1,10)) AS d FROM transactions WHERE salesperson = ?;', [name]);
-                if (sales.length) push(sales[0].d);
-            }
+        }
+        const name = linkName(emp);
+        if (name) {
+            const sales = query('SELECT MIN(substr(dateISO,1,10)) AS d FROM transactions WHERE salesperson = ?;', [name]);
+            if (sales.length) push(sales[0].d);
+        }
+        candidates.sort();
+        return candidates[0] || null;
+    }
+    function earliestEmployeeDate(emp) {
+        const candidates = [];
+        const push = v => { const d = String(v || '').slice(0, 10); if (/^\d{4}-\d{2}-\d{2}$/.test(d)) candidates.push(d); };
+        if (emp) {
+            const start = employeeStartDate(emp);
+            if (start) return start;
         } else {
             const rows = query(
                 "SELECT MIN(d) AS d FROM (" +
@@ -1238,13 +1268,16 @@
             fullBase: !!period.fullBase
         };
     }
-    // مرتب الفترة: الشهر الكامل بمرتبه كاملاً، وأي فترة تانية تتقسم على شهورها حتى اليوم
-    function periodBaseSalary(emp, period) {
-        const salary = Number(emp.monthly_salary) || 0;
+    // مرتب الفترة: الشهر الكامل بمرتبه كاملاً، وأي فترة تانية تتقسم على شهورها حتى اليوم.
+    // الموظف الجديد منتصف الشهر يتحسب له من بداية الموظف الفعلية بس، بنفس قيمة
+    // اليوم (المرتب ÷ 30) وبسقف مرتب الشهر، واللي قبل بدايته مش مرتب ولا غياب.
+    function periodBaseSalary(emp, period, startDate) {
+        const salary = Math.max(0, Number(emp.monthly_salary) || 0);
         const end = period.fullBase ? period.to : (period.to > todayStr() ? todayStr() : period.to);
-        if (period.from > end) return 0;
+        const from = startDate && period.from < startDate ? startDate : period.from;
+        if (from > end) return 0;
         let total = 0;
-        let cursor = parseDateStr(period.from);
+        let cursor = parseDateStr(from);
         const endDate = parseDateStr(end);
         while (cursor <= endDate) {
             const y = cursor.getFullYear(), m = cursor.getMonth();
@@ -1273,9 +1306,11 @@
         });
         const r = rates(emp);
         const today = todayStr();
+        const startDate = employeeStartDate(emp);
         const weeklyOff = (emp.weekly_off_day === null || emp.weekly_off_day === undefined) ? 5 : parseInt(emp.weekly_off_day, 10);
         const days = [];
-        let totalDeduction = 0, presentDays = 0, absentDays = 0, leaveDays = 0, lateTotal = 0;
+        let totalDeduction = 0, lateDeduction = 0, absentDeduction = 0;
+        let presentDays = 0, absentDays = 0, leaveDays = 0, lateTotal = 0, preStartDays = 0;
         let weeklyOffDays = 0, workedMinutes = 0, incompleteDays = 0;
         let cursor = parseDateStr(period.from);
         const endDate = parseDateStr(period.to);
@@ -1287,17 +1322,24 @@
                 .slice().sort((a, b) => String(a.check_in).localeCompare(String(b.check_in)) || Number(a.id) - Number(b.id));
             const att = presentRows[0] || dayRows[0] || null;
             let status, deduction = 0, late = 0, worked = 0;
-            if (!presentRows.length && dayRows.some(x => x.status === 'leave')) { status = 'إجازة'; leaveDays++; }
+            if (startDate && date < startDate) {
+                // قبل بداية الموظف الفعلية: لا غياب وهمي ولا خصم ولا إجازة أسبوعية.
+                // أي سجل صريح قبل إنشاء الكارت كان هيحرّك startDate ليومه أصلاً.
+                status = 'قبل بداية الموظف'; preStartDays++;
+            }
+            else if (!presentRows.length && dayRows.some(x => x.status === 'leave')) { status = 'إجازة'; leaveDays++; }
             else if (!presentRows.length && dayRows.some(x => x.status === 'absent')) {
                 // غياب صريح من المدير يتحسب حتى لو النهاردة، وخصمه من يومه.
                 status = 'غياب'; absentDays++;
                 deduction = date <= today ? r.dayValue : 0;
+                absentDeduction += deduction;
             }
             else if (presentRows.length) {
                 status = 'حاضر'; presentDays++;
                 // التأخير على أول دخول في اليوم فقط، وباقي الفترات تتجمع ساعاتها.
                 const calc = lateCalc(emp, presentRows[0].check_in);
                 late = calc.late; deduction = calc.deduction; lateTotal += late;
+                lateDeduction += deduction;
                 presentRows.forEach(period => {
                     const inn = timeToMin(period.check_in), out = timeToMin(period.check_out);
                     if (inn !== null && out !== null) {
@@ -1309,7 +1351,7 @@
             } else if (date > today) { status = '—'; }
             else if (weeklyOff >= 0 && dow === weeklyOff) { status = 'إجازة أسبوعية'; weeklyOffDays++; }
             else if (date === today) { status = 'لسه ما حضرش'; }
-            else { status = 'غياب'; absentDays++; deduction = r.dayValue; }
+            else { status = 'غياب'; absentDays++; deduction = r.dayValue; absentDeduction += deduction; }
             totalDeduction += deduction;
             const openPeriods = presentRows.filter(x => !x.check_out).length;
             days.push({
@@ -1326,14 +1368,27 @@
             cursor.setDate(cursor.getDate() + 1);
         }
         const hourlyTotal = (workedMinutes / 60) * r.hourlyRate;
-        const baseSalary = periodBaseSalary(emp, period);
-        const remaining = baseSalary - totalDeduction;
+        const baseSalary = periodBaseSalary(emp, period, startDate);
+        // الخام signed للحساب الداخلي حتى الزيادة ما تضيعش، والمعروض لا يظهر بالسالب:
+        // المعتمد/الباقي يقف عند صفر، والخصومات الزيادة عن مرتب الفترة تظهر موجبة
+        // وتدخل في «عليه للترحيل» في payrollPeriod لو ما غطتهاش مكافأة/عمولة.
+        // بالساعة: المعتمد ساعات فعلية × سعر الساعة، وخصم التأخير/الغياب معلومة
+        // بس ومش مخصوم تاني فوق الساعات اللي ما اشتغلهاش أصلاً.
+        const remainingRaw = baseSalary - totalDeduction;
+        const remaining = Math.max(0, remainingRaw);
+        const deductionExcess = r.payMode === 'hourly' ? 0 : Math.max(0, -remainingRaw);
+        const approvedRaw = r.payMode === 'hourly' ? hourlyTotal : remainingRaw;
         return {
-            period, days, totalDeduction, presentDays, absentDays, leaveDays, weeklyOffDays,
+            period, days, startDate, preStartDays,
+            totalDeduction, lateDeduction, absentDeduction,
+            deductionApplied: r.payMode === 'hourly' ? 0 : totalDeduction,
+            presentDays, absentDays, leaveDays, weeklyOffDays,
             lateTotal, lateHours: lateTotal / 60, workedMinutes, workedHours: workedMinutes / 60,
             incompleteDays, checkInCount, checkOutCount,
-            hourlyRate: r.hourlyRate, hourlyTotal, baseSalary, remaining,
-            approvedTotal: r.payMode === 'hourly' ? hourlyTotal : remaining, payMode: r.payMode
+            hourlyRate: r.hourlyRate, hourlyTotal, baseSalary, remaining, remainingRaw,
+            deductionExcess, approvedRaw,
+            approvedTotal: Math.max(0, approvedRaw), payMode: r.payMode,
+            dayRate: r.dayValue, minuteRate: r.minute
         };
     }
     function monthReport(emp, ym) { return periodReport(emp, monthPeriod(ym)); }
@@ -1348,7 +1403,7 @@
         const period = normalizePeriod(periodInput, emp);
         const name = linkName(emp);
         const pct = Math.min(100, Math.max(0, Number(emp.commission_pct) || 0));
-        const empty = { name, pct, invoices: 0, salesTotal: 0, returnsCount: 0, returnsTotal: 0, netSales: 0, commission: 0, list: [], returnsList: [] };
+        const empty = { name, pct, invoices: 0, salesTotal: 0, returnsCount: 0, returnsTotal: 0, netSales: 0, returnsExcess: 0, commission: 0, commissionRaw: 0, commissionExcess: 0, list: [], returnsList: [] };
         if (!name || !ensureTables()) return empty;
         const afterTo = addDaysStr(period.to, 1);
         const saleRows = query(
@@ -1367,10 +1422,15 @@
         const salesTotal = saleRows.reduce((a, r) => a + (Number(r.inv_total) || 0), 0);
         const returnsTotal = returnRows.reduce((a, r) => a + Math.abs(Number(r.inv_total) || 0), 0);
         const netSales = salesTotal - returnsTotal;
+        // مرتجع أكبر من مبيعات الفترة: العمولة المعروضة تقف عند صفر، وعمولة
+        // المرتجع الزيادة تفضل محسوبة موجبة وتتخصم من المستحق/تدخل في عليه.
+        const commissionRaw = netSales * pct / 100;
         return {
             name, pct, invoices: saleRows.length, salesTotal,
             returnsCount: returnRows.length, returnsTotal, netSales,
-            commission: netSales * pct / 100,
+            returnsExcess: Math.max(0, -netSales),
+            commission: Math.max(0, commissionRaw), commissionRaw,
+            commissionExcess: Math.max(0, -commissionRaw),
             list: saleRows.map(r => ({ invoiceId: r.invoiceId, date: String(r.dateISO || '').slice(0, 10), partner: r.partner, total: Number(r.inv_total) || 0 })),
             returnsList: returnRows.map(r => ({ invoiceId: r.invoiceId, originalInvoiceId: r.originalInvoiceId, date: String(r.dateISO || '').slice(0, 10), total: Math.abs(Number(r.inv_total) || 0) }))
         };
@@ -1702,7 +1762,14 @@
         const rep = periodReport(emp, period);
         const sales = salesPeriod(emp, period);
         const adj = adjustmentsPeriod(emp, period);
-        const totalDue = rep.approvedTotal + sales.commission + adj.bonuses - adj.advances;
+        // الخام بالسالب داخلياً بس عشان الزيادة ما تضيعش؛ اللي يظهر للمدير:
+        // «الصافي المستحق» موجب أو صفر، وأي زيادة خصومات/سلف/عمولة مرتجع
+        // تظهر «عليه للترحيل» برقم موجب. مفيش إقفال فترة في النظام، فالترحيل
+        // مش خصم تلقائي من فترة جاية منفصلة؛ اختيار فترة تشمل الاتنين بينتّجهم.
+        const rawSum = rep.approvedRaw + sales.commissionRaw + adj.bonuses - adj.advances;
+        const rawTotalDue = Math.abs(rawSum) < 0.005 ? 0 : rawSum;
+        const totalDue = Math.max(0, rawTotalDue);
+        const amountOwed = Math.max(0, -rawTotalDue);
         const effectiveHourlyCost = rep.workedHours > 0 ? totalDue / rep.workedHours : 0;
         const approvedHourlyCost = rep.workedHours > 0 ? rep.approvedTotal / rep.workedHours : 0;
         let monthlyBreakdown = [];
@@ -1723,7 +1790,7 @@
                 cursor = new Date(y, m + 1, 1);
             }
         }
-        return { period, rep, sales, adj, totalDue, effectiveHourlyCost, approvedHourlyCost, monthlyBreakdown };
+        return { period, rep, sales, adj, rawTotalDue, totalDue, amountOwed, carryoverDebt: amountOwed, effectiveHourlyCost, approvedHourlyCost, monthlyBreakdown };
     }
     function payrollMonth(emp, ym) { return payrollPeriod(emp, monthPeriod(ym), false); }
     const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -2418,8 +2485,8 @@
             return acc ? 'حساب مربوط: ' + userDisplayName(acc) + ' ✓' : '⚠️ الحساب المرتبط مش موجود';
         })();
         const payTxt = r.payMode === 'hourly'
-            ? 'بالساعة ' + money(r.hourlyRate) + ' جنيه'
-            : 'مرتب شهري ' + money(emp.monthly_salary) + ' جنيه • اليوم ' + money(r.day) + ' • الساعة ' + money(r.hour);
+            ? 'بالساعة ' + money(r.hourlyRate) + ' جنيه • الدقيقة ' + money(r.minute) + ' • اليوم (' + r.workHours + ' ساعة) ' + money(r.dayValue)
+            : 'مرتب شهري ' + money(r.salary) + ' جنيه • اليوم ' + money(r.day) + ' • الساعة ' + money(r.hour) + ' • الدقيقة ' + money(r.minute);
         const quickBtn = (st.kind === 'inside' || st.kind === 'open-old')
             ? `<button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 خروج الآن</button>`
             : `<button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 دخول الآن</button>`;
@@ -2456,14 +2523,18 @@
                     ${rep.payMode === 'hourly'
                         ? `<div class="emp-total"><div class="v">${money(rep.hourlyTotal)}</div><div class="k">بالساعة: ${rep.workedHours.toFixed(2)} ساعة × ${money(rep.hourlyRate)}</div></div>`
                         : `<div class="emp-total"><div class="v">${money(rep.baseSalary)}</div><div class="k">مرتب الفترة قبل الخصم</div></div>
-                    <div class="emp-total"><div class="v">${money(rep.totalDeduction)}</div><div class="k">إجمالي الخصومات</div></div>`}
+                    <div class="emp-total"><div class="v">${money(rep.totalDeduction)}</div><div class="k">إجمالي الخصومات (غياب ${money(rep.absentDeduction)} • تأخير ${money(rep.lateDeduction)})</div></div>`}
                     <div class="emp-total approved"><div class="v">${money(rep.approvedTotal)}</div><div class="k">المعتمد (${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'})</div></div>
                     <div class="emp-total"><div class="v">${money(sales.commission)}</div><div class="k">العمولة${Number(sales.pct) > 0 ? ' ' + esc(sales.pct) + '%' : ''}</div></div>
                     <div class="emp-total"><div class="v">${money(adj.bonuses)}</div><div class="k">مكافآت +</div></div>
                     <div class="emp-total"><div class="v">${money(adj.advances)}</div><div class="k">سلف −</div></div>
                     <div class="emp-total approved"><div class="v">${money(totalDue)}</div><div class="k">الصافي المستحق</div></div>
+                    ${pay.amountOwed > 0 ? `<div class="emp-total"><div class="v">${money(pay.amountOwed)}</div><div class="k">عليه للترحيل (خصومات/سلف زيادة)</div></div>` : ''}
                 </div>
-                ${Number(sales.pct) > 0 ? `<div class="emp-meta" style="margin-top:8px">مبيعات الفترة ${money(sales.salesTotal)} • مرتجع ${money(sales.returnsTotal)} • صافي ${money(sales.netSales)} (${esc(sales.name)})</div>` : ''}
+                ${rep.startDate && rep.startDate > period.from ? `<div class="emp-meta" style="margin-top:8px">بداية الحساب من ${esc(rep.startDate)} (بداية الموظف الفعلية)، واللي قبلها مش غياب ومش داخل المرتب. لو اشتغل قبل كده، سجّل حضوره/إجازته/غيابه للأيام دي وهيتحسب من أول يوم مسجل.</div>` : ''}
+                ${rep.payMode === 'hourly' ? '<div class="emp-meta" style="margin-top:8px">الحساب بالساعة على الساعات الفعلية بس، فالتأخير والغياب مش مخصومين تاني فوق الساعات اللي ما اشتغلهاش.</div>' : ''}
+                ${pay.amountOwed > 0 ? `<div class="emp-meta" style="margin-top:8px">الصافي المستحق صفر ومش بالسالب، والزيادة ${money(pay.amountOwed)} جنيه عليه للترحيل عشان الخصومات/السلف/عمولة المرتجع أكبر من مستحقه في الفترة دي.</div>` : ''}
+                ${Number(sales.pct) > 0 ? `<div class="emp-meta" style="margin-top:8px">مبيعات الفترة ${money(sales.salesTotal)} • مرتجع ${money(sales.returnsTotal)} • ${sales.netSales >= 0 ? 'صافي ' + money(sales.netSales) : 'مرتجع زيادة عن مبيعات الفترة ' + money(sales.returnsExcess) + ' وعمولتها الزيادة ' + money(sales.commissionExcess) + ' تتخصم من مستحقه'} (${esc(sales.name)})</div>` : ''}
             </div>
 
             <div class="emp-section">
@@ -2493,7 +2564,7 @@
                     <td>${m.pay.rep.checkInCount} / ${m.pay.rep.checkOutCount}</td>
                     <td>${money(m.pay.rep.approvedTotal)}</td><td>${money(m.pay.sales.commission)}</td>
                     <td>${money(m.pay.adj.bonuses)}</td><td>${money(m.pay.adj.advances)}</td>
-                    <td><b>${money(m.pay.totalDue)}</b></td>
+                    <td><b>${money(m.pay.totalDue)}</b>${m.pay.amountOwed > 0 ? '<br><small>عليه ' + money(m.pay.amountOwed) + ' للترحيل</small>' : ''}</td>
                 </tr>`).join('')}
             </table></div></div>` : `<div class="emp-section"><div class="emp-section-title">أيام الفترة</div>
             <div class="emp-table-wrap"><table class="emp-table">
@@ -2723,7 +2794,7 @@
                 <div class="slip-info slip-period"><span class="k">الفترة</span><span class="v">${esc(period.label)}</span>
                     <span class="sub">من <span dir="ltr">${esc(period.from)}</span> إلى <span dir="ltr">${esc(period.to)}</span></span></div>
                 <div class="slip-info"><span class="k">الحالة</span><span class="v">${emp.is_active ? 'مفعّل' : 'موقوف'}</span></div>
-                <div class="slip-info"><span class="k">الحساب المعتمد</span><span class="v">${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'}</span></div>
+                <div class="slip-info"><span class="k">الحساب المعتمد</span><span class="v">${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'}</span>${rep.startDate && rep.startDate > period.from ? '<span class="sub">بداية الحساب من ' + esc(rep.startDate) + '، واللي قبلها مش غياب</span>' : ''}</div>
             </div>
             <div class="slip-group">الحضور والشغل</div>
             <div class="slip-stats">
@@ -2735,7 +2806,7 @@
                 <div class="slip-info"><span class="k">دخول</span><span class="v">${rep.checkInCount} مرة</span></div>
                 <div class="slip-info"><span class="k">خروج</span><span class="v">${rep.checkOutCount} مرة</span></div>
                 <div class="slip-info"><span class="k">فترات بلا خروج</span><span class="v">${rep.incompleteDays}</span></div>
-                <div class="slip-info"><span class="k">إجمالي الخصومات</span><span class="v">${money(rep.totalDeduction)} جنيه</span></div>
+                <div class="slip-info"><span class="k">إجمالي الخصومات${rep.payMode === 'hourly' ? ' (مش مخصومة تاني من الساعات)' : ''}</span><span class="v">${money(rep.totalDeduction)} جنيه</span><span class="sub">غياب ${money(rep.absentDeduction)} • تأخير ${money(rep.lateDeduction)}</span></div>
             </div>
             <div class="slip-group">بنود المرتب</div>
             <table>
@@ -2743,15 +2814,19 @@
                 ${rep.payMode === 'hourly'
                     ? `<tr><td>سعر الساعة</td><td>${money(rep.hourlyRate)}</td></tr>
                 <tr><td>الحساب بالساعة (${rep.workedHours.toFixed(2)} ساعة × ${money(rep.hourlyRate)})</td><td>${money(rep.hourlyTotal)}</td></tr>`
-                    : `<tr><td>المرتب الشهري</td><td>${money(emp.monthly_salary)}</td></tr>
+                    : `<tr><td>المرتب الشهري</td><td>${money(Math.max(0, Number(emp.monthly_salary) || 0))}</td></tr>
                 <tr><td>مرتب الفترة قبل الخصم</td><td>${money(rep.baseSalary)}</td></tr>
                 <tr><td>إجمالي الخصومات</td><td>− ${money(rep.totalDeduction)}</td></tr>`}
                 <tr><td>الإجمالي المعتمد (${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'})</td><td>${money(rep.approvedTotal)}</td></tr>
+                ${rep.deductionExcess > 0 ? `<tr><td>خصومات زيادة عن مرتب الفترة</td><td>− ${money(rep.deductionExcess)}</td></tr>` : ''}
                 <tr><td>العمولة</td><td>+ ${money(sales.commission)}</td></tr>
+                ${sales.commissionExcess > 0 ? `<tr><td>عمولة زيادة تتخصم</td><td>− ${money(sales.commissionExcess)}</td></tr>` : ''}
                 <tr><td>المكافآت</td><td>+ ${money(adj.bonuses)}</td></tr>
                 <tr><td>السلف</td><td>− ${money(adj.advances)}</td></tr>
                 <tr><th>الصافي المستحق</th><th>${money(pay.totalDue)}</th></tr>
+                ${pay.amountOwed > 0 ? `<tr><th>عليه للترحيل (خصومات/سلف زيادة)</th><th>${money(pay.amountOwed)}</th></tr>` : ''}
             </table>
+            ${pay.amountOwed > 0 ? '<div class="sum">الصافي المستحق صفر ومش بالسالب، والزيادة عليه للترحيل.</div>' : ''}
             <h3>تفاصيل السلف والمكافآت</h3>
             <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>سند الصرف</th><th>ملاحظة</th></tr>${adjRows}</table>
             ${opts.extraHtml || ''}
@@ -2771,7 +2846,7 @@
         if (!list || !list.length) { alert('لسه مفيش موظفين لطباعة تقريرهم.'); return; }
         const period = readPeriodControls('empAll', null);
         allPeriodState = period;
-        const totals = { deductions: 0, approved: 0, commission: 0, bonuses: 0, advances: 0, due: 0 };
+        const totals = { deductions: 0, approved: 0, commission: 0, bonuses: 0, advances: 0, due: 0, owed: 0 };
         const rows = list.map(emp => {
             const pay = payrollPeriod(emp, period, false);
             totals.deductions += pay.rep.totalDeduction;
@@ -2780,6 +2855,7 @@
             totals.bonuses += pay.adj.bonuses;
             totals.advances += pay.adj.advances;
             totals.due += pay.totalDue;
+            totals.owed += pay.amountOwed;
             return `<tr>
                 <td>${esc(emp.name)}${emp.is_active ? '' : ' (موقوف)'}</td>
                 <td>${pay.rep.presentDays}</td><td>${pay.rep.absentDays}</td>
@@ -2787,23 +2863,23 @@
                 <td>${fmtHours(pay.rep.workedMinutes)}</td><td>${pay.rep.checkInCount} / ${pay.rep.checkOutCount}</td>
                 <td>${money(pay.rep.totalDeduction)}</td><td>${money(pay.rep.approvedTotal)}</td>
                 <td>${money(pay.sales.commission)}</td><td>${money(pay.adj.bonuses)}</td>
-                <td>${money(pay.adj.advances)}</td><th>${money(pay.totalDue)}</th>
+                <td>${money(pay.adj.advances)}</td><th>${money(pay.totalDue)}</th><th>${money(pay.amountOwed)}</th>
             </tr>`;
         }).join('');
         openPrintWindow('تقرير كل الموظفين ' + period.label, `
             <h2>🪪 تقرير كل الموظفين — ${esc(period.label)}</h2>
             <div>من ${esc(period.from)} إلى ${esc(period.to)}</div>
-            <div class="sum">عدد الموظفين ${list.length} | الصافي المستحق للكل ${money(totals.due)} جنيه</div>
+            <div class="sum">عدد الموظفين ${list.length} | الصافي المستحق للكل ${money(totals.due)} جنيه${totals.owed > 0 ? ' | عليه للترحيل للكل ' + money(totals.owed) + ' جنيه' : ''}</div>
             <table>
                 <tr><th>الموظف</th><th>حاضر</th><th>غياب</th><th>إجازة</th><th>إجمالي تأخير الفترة (دقيقة)</th>
                 <th>اشتغل</th><th>دخول / خروج</th>
-                <th>خصومات</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>الصافي</th></tr>
+                <th>خصومات</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>الصافي المستحق</th><th>عليه للترحيل</th></tr>
                 ${rows}
                 <tr><th>الإجمالي</th><th colspan="6"></th><th>${money(totals.deductions)}</th><th>${money(totals.approved)}</th>
                 <th>${money(totals.commission)}</th><th>${money(totals.bonuses)}</th>
-                <th>${money(totals.advances)}</th><th>${money(totals.due)}</th></tr>
+                <th>${money(totals.advances)}</th><th>${money(totals.due)}</th><th>${money(totals.owed)}</th></tr>
             </table>
-            <div class="sum">الصافي لكل موظف = المعتمد + العمولة + المكافآت − السلف.</div>`);
+            <div class="sum">الصافي المستحق لكل موظف لا يظهر بالسالب؛ أي خصومات/سلف زيادة تظهر «عليه للترحيل» برقم موجب. بالساعة الحساب على الساعات الفعلية والخصومات مش بتتخصم تاني.</div>`);
     };
 
     window.empCardPrint = function (id) {
@@ -2819,7 +2895,7 @@
                     <td>${m.pay.rep.checkInCount} / ${m.pay.rep.checkOutCount}</td>
                     <td>${money(m.pay.rep.approvedTotal)}</td><td>${money(m.pay.sales.commission)}</td>
                     <td>${money(m.pay.adj.bonuses)}</td><td>${money(m.pay.adj.advances)}</td>
-                    <td><b>${money(m.pay.totalDue)}</b></td></tr>`).join('')}
+                    <td><b>${money(m.pay.totalDue)}</b>${m.pay.amountOwed > 0 ? '<br><small>عليه ' + money(m.pay.amountOwed) + ' للترحيل</small>' : ''}</td></tr>`).join('')}
             </table>` : `<table><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>ساعات فعلية</th><th>تأخير اليوم</th><th>خصم</th></tr>
             ${rep.days.map(d => `<tr><td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.status)}</td>
                 <td colspan="2">${esc(d.periodsText || ((d.check_in || '—') + ' ← ' + (d.check_out || '—')))}</td>

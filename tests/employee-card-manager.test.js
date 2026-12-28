@@ -144,13 +144,26 @@ function addEmployee(db, sandbox, overrides = {}) {
   const e = {
     id: 7, name: 'ولاء', monthly_salary: 6000, shift_start: '09:00', work_hours: 8,
     commission_pct: 0, is_active: 1, late_grace_minutes: 10, weekly_off_day: 5,
-    hourly_rate: 0, pay_mode: 'monthly', salesperson_name: 'ولاء', ...overrides
+    hourly_rate: 0, pay_mode: 'monthly', salesperson_name: 'ولاء', created_at: null, ...overrides
   };
   db.run(
-    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?);',
+    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?);',
     [e.id, e.name, e.monthly_salary, e.shift_start, e.work_hours, e.commission_pct, e.is_active,
-     e.late_grace_minutes, e.weekly_off_day, e.hourly_rate, e.pay_mode, e.salesperson_name]);
+     e.late_grace_minutes, e.weekly_off_day, e.hourly_rate, e.pay_mode, e.salesperson_name, e.created_at]);
   return rows(db, 'SELECT * FROM employees WHERE id=?;', [e.id])[0];
+}
+
+function assertMoney(actual, expected, msg) {
+  assert.ok(Math.abs(actual - expected) < 0.01, `${msg || 'مبلغ'}: ${actual} != ${expected}`);
+}
+function insertPresentRange(db, empId, from, to, checkIn = '09:00', checkOut = '17:00') {
+  const start = new Date(from + 'T00:00:00Z');
+  const end = new Date(to + 'T00:00:00Z');
+  for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+    db.run(
+      "INSERT INTO employee_attendance (employee_id,work_date,check_in,check_out,status) VALUES (?,?,?,?,'present');",
+      [empId, d.toISOString().slice(0, 10), checkIn, checkOut]);
+  }
 }
 
 test('المدير يدخل ويخرج الموظف مباشرة من غير رقم سري، وبعد الخروج الحالة خلّص مش حاضر', async () => {
@@ -425,4 +438,186 @@ test('الطباعة: غياب وإجازة وتأخير وسلف وخصومات
   assert.match(all, /سلف/);
   assert.match(all, /الصافي/);
   assert.doesNotMatch(all, /صافي المبيعات|إجمالي مبيعات|مرتجع|7%/);
+});
+
+test('موظف جديد منتصف الشهر: اللي قبل بدايته مش غياب، والمرتب من بدايته، والbackfill الصريح يتحسب', async () => {
+  const { db, sandbox, elements } = await makeSandbox();
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+  // مرتب 4000: اليوم 133.33 والساعة 16.67 والدقيقة 0.28 تقريباً.
+  const emp = addEmployee(db, sandbox, {
+    monthly_salary: 4000, weekly_off_day: -1,
+    created_at: new Date(2025, 0, 16, 0, 30).toISOString()
+  });
+  const r = prompt._test.rates(emp);
+  assertMoney(r.day, 133.33, 'قيمة اليوم');
+  assertMoney(r.hour, 16.67, 'قيمة الساعة');
+  assertMoney(r.minute, 0.28, 'قيمة الدقيقة');
+  insertPresentRange(db, emp.id, '2025-01-16', '2025-01-31');
+
+  let pay = prompt._test.payrollPeriod(emp, '2025-01', false);
+  assert.equal(pay.rep.startDate, '2025-01-16');
+  assert.equal(pay.rep.preStartDays, 15);
+  assert.equal(pay.rep.absentDays, 0, 'أول 15 يوم قبل البداية مش غياب وهمي');
+  assert.equal(pay.rep.presentDays, 16);
+  assertMoney(pay.rep.baseSalary, 2133.33, 'مرتب الفترة من 16 لـ31');
+  assertMoney(pay.totalDue, 2133.33, 'الصافي');
+  assert.equal(pay.amountOwed, 0);
+
+  sandbox.window.empCardDetail(emp.id, '2025-01');
+  const html = elements.get('empCardDetail').innerHTML;
+  assert.match(html, /بداية الحساب من 2025-01-16/);
+  assert.match(html, /قبل بداية الموظف/);
+  assert.match(html, /اليوم .*الساعة .*الدقيقة/);
+
+  // شهر كامل قبل إنشاء الكارت: لا مرتب ولا غياب ولا سالب.
+  pay = prompt._test.payrollPeriod(emp, '2024-12', false);
+  assert.equal(pay.rep.preStartDays, 31);
+  assert.equal(pay.rep.absentDays, 0);
+  assert.equal(pay.rep.baseSalary, 0);
+  assert.equal(pay.totalDue, 0);
+  assert.equal(pay.amountOwed, 0);
+
+  // backfill صريح قبل إنشاء الكارت ما يضيعش: غياب 10 يناير يحرّك البداية ليومه،
+  // والأيام الفاضية بعده لحد أول حضور تتحسب غياب زي أي فترة شغل مسجلة.
+  assert.equal(prompt._test.saveAttendance(emp, '2025-01-10', null, null, 'absent', 'تعديل المدير'), true);
+  pay = prompt._test.payrollPeriod(emp, '2025-01', false);
+  assert.equal(pay.rep.startDate, '2025-01-10');
+  assert.equal(pay.rep.preStartDays, 9);
+  assert.equal(pay.rep.absentDays, 6);
+  assertMoney(pay.rep.baseSalary, 2933.33, 'مرتب الفترة بعد الbackfill');
+  assertMoney(pay.rep.absentDeduction, 800, 'خصم الغياب');
+  assertMoney(pay.totalDue, 2133.33, 'الصافي بعد الbackfill');
+});
+
+test('تأخير 577 دقيقة سقفه قيمة اليوم، وإجازة وأسبوعية بلا خصم، وخصومات أكبر من المرتب عليه للترحيل', async () => {
+  const { db, sandbox } = await makeSandbox();
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+  const emp = addEmployee(db, sandbox, {
+    monthly_salary: 4000, weekly_off_day: -1, created_at: '2025-02-01'
+  });
+  // دخول 18:47 وسماح 10: التأخير 577 دقيقة، خام خصمه 160.28 لكن سقفه اليوم 133.33.
+  insertPresentRange(db, emp.id, '2025-02-03', '2025-02-03', '18:47', '19:47');
+  let rep = prompt._test.periodReport(emp,
+    { preset: 'custom', from: '2025-02-03', to: '2025-02-03', label: 'يوم التأخير' });
+  assert.equal(rep.lateTotal, 577);
+  assertMoney(rep.lateDeduction, 133.33, 'خصم التأخير بسقف اليوم');
+  assertMoney(rep.baseSalary, 133.33, 'مرتب اليوم');
+  assert.equal(rep.approvedTotal, 0);
+  assert.equal(rep.deductionExcess, 0);
+
+  // تأخير عادي 30 دقيقة بعد السماح: 30 × 0.2777 = 8.33.
+  insertPresentRange(db, emp.id, '2025-02-04', '2025-02-04', '09:40', '17:00');
+  rep = prompt._test.periodReport(emp,
+    { preset: 'custom', from: '2025-02-04', to: '2025-02-04', label: 'يوم عادي' });
+  assert.equal(rep.lateTotal, 30);
+  assertMoney(rep.lateDeduction, 8.33, 'خصم تأخير 30 دقيقة');
+
+  // إجازة صريحة + إجازة أسبوعية (الجمعة 4 يوليو 2025) من غير خصم شهري.
+  const emp2 = addEmployee(db, sandbox, {
+    id: 8, name: 'تانية', salesperson_name: 'تانية', monthly_salary: 4000,
+    weekly_off_day: 5, created_at: '2025-07-01'
+  });
+  db.run("INSERT INTO employee_attendance (employee_id,work_date,status) VALUES (?,'2025-07-02','leave');", [emp2.id]);
+  ['2025-07-01', '2025-07-03', '2025-07-05', '2025-07-06', '2025-07-07']
+    .forEach(d => insertPresentRange(db, emp2.id, d, d));
+  rep = prompt._test.periodReport(emp2,
+    { preset: 'custom', from: '2025-07-01', to: '2025-07-07', label: 'أسبوع' });
+  assert.equal(rep.absentDays, 0);
+  assert.equal(rep.leaveDays, 1);
+  assert.equal(rep.weeklyOffDays, 1);
+  assert.equal(rep.totalDeduction, 0);
+  assertMoney(rep.approvedTotal, 933.33, 'معتمد الأسبوع');
+
+  // غياب شهر 31 يوم كله: خصم 4133.33 على مرتب 4000، المعتمد صفر والزيادة عليه.
+  const emp3 = addEmployee(db, sandbox, {
+    id: 9, name: 'تالتة', salesperson_name: 'تالتة', monthly_salary: 4000,
+    weekly_off_day: -1, created_at: '2025-01-01'
+  });
+  const pay = prompt._test.payrollPeriod(emp3, '2025-01', false);
+  assert.equal(pay.rep.absentDays, 31);
+  assertMoney(pay.rep.totalDeduction, 4133.33, 'خصم غياب الشهر');
+  assert.equal(pay.rep.approvedTotal, 0, 'المعتمد ما يظهرش بالسالب');
+  assertMoney(pay.rep.deductionExcess, 133.33, 'خصومات زيادة');
+  assert.equal(pay.totalDue, 0, 'الصافي المستحق ما يظهرش بالسالب');
+  assertMoney(pay.amountOwed, 133.33, 'عليه للترحيل');
+  assertMoney(pay.rawTotalDue, -133.33, 'الخام الداخلي ما ضاعش');
+});
+
+test('سلف أكبر ومرتجع أكبر من المبيعات وبالساعة: الصافي صفر أو موجب والزيادة عليه للترحيل', async () => {
+  const { db, sandbox, elements } = await makeSandbox();
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+  const emp = addEmployee(db, sandbox, {
+    monthly_salary: 4000, commission_pct: 10, weekly_off_day: -1, created_at: '2025-03-01'
+  });
+  insertPresentRange(db, emp.id, '2025-03-01', '2025-03-30');
+  db.run("INSERT INTO employee_adjustments (employee_id,adj_date,adj_type,amount) VALUES (?,'2025-03-15','advance',5000);",
+    [emp.id]);
+  let pay = prompt._test.payrollPeriod(emp,
+    { preset: 'custom', from: '2025-03-01', to: '2025-03-30', label: 'مارس' }, false);
+  assertMoney(pay.rep.approvedTotal, 4000, 'معتمد مارس');
+  assert.equal(pay.totalDue, 0);
+  assertMoney(pay.amountOwed, 1000, 'سلف زيادة عليه للترحيل');
+  sandbox.window.empCardDetail(emp.id,
+    { preset: 'custom', from: '2025-03-01', to: '2025-03-30', label: 'مارس' });
+  assert.match(elements.get('empCardDetail').innerHTML, /عليه للترحيل/);
+  const slip = prompt._test.buildEmployeeSlipHtml(emp, pay.period, pay);
+  assert.match(slip, /الصافي المستحق/);
+  assert.match(slip, /عليه للترحيل/);
+  assert.doesNotMatch(slip, /مرتجع/);
+
+  // مكافأة تغطي الزيادة وتزيد: النتنجة داخل نفس الفترة.
+  db.run("INSERT INTO employee_adjustments (employee_id,adj_date,adj_type,amount) VALUES (?,'2025-03-16','bonus',1500);",
+    [emp.id]);
+  pay = prompt._test.payrollPeriod(emp,
+    { preset: 'custom', from: '2025-03-01', to: '2025-03-30', label: 'مارس' }, false);
+  assertMoney(pay.totalDue, 500, 'الصافي بعد المكافأة');
+  assert.equal(pay.amountOwed, 0);
+
+  // مرتجع 3000 أكبر من مبيعات 1000 بعمولة 10%: العمولة صفر وزيادتها 200 تتخصم.
+  insertPresentRange(db, emp.id, '2025-04-01', '2025-04-30');
+  db.run(`INSERT INTO transactions (id,invoiceId,dateISO,type,partner,salesperson,total,paidAmount,isInvoiceHead,raw_json)
+          VALUES ('S_10','10','2025-04-10','بيع','عميل','ولاء',1000,1000,1,'{}');`);
+  db.run(`INSERT INTO transactions (id,invoiceId,originalInvoiceId,dateISO,type,partner,total,paidAmount,isInvoiceHead,raw_json)
+          VALUES ('SR_11','11','10','2025-04-11','مرتجع بيع','عميل',3000,3000,1,'{}');`);
+  pay = prompt._test.payrollPeriod(emp,
+    { preset: 'custom', from: '2025-04-01', to: '2025-04-30', label: 'أبريل' }, false);
+  assert.equal(pay.sales.commission, 0, 'العمولة ما تظهرش بالسالب');
+  assertMoney(pay.sales.commissionRaw, -200, 'عمولة خام');
+  assertMoney(pay.sales.commissionExcess, 200, 'عمولة مرتجع زيادة');
+  assertMoney(pay.sales.returnsExcess, 2000, 'مرتجع زيادة عن المبيعات');
+  assertMoney(pay.totalDue, 3800, 'الصافي بعد خصم عمولة المرتجع الزيادة');
+  assert.equal(pay.amountOwed, 0);
+
+  db.run("INSERT INTO employee_adjustments (employee_id,adj_date,adj_type,amount) VALUES (?,'2025-04-15','advance',5000);",
+    [emp.id]);
+  pay = prompt._test.payrollPeriod(emp,
+    { preset: 'custom', from: '2025-04-01', to: '2025-04-30', label: 'أبريل' }, false);
+  assert.equal(pay.totalDue, 0);
+  assertMoney(pay.amountOwed, 1200, 'عليه بعد سلف ومرتجع أكبر');
+  sandbox.window.empCardDetail(emp.id,
+    { preset: 'custom', from: '2025-04-01', to: '2025-04-30', label: 'أبريل' });
+  assert.match(elements.get('empCardDetail').innerHTML, /مرتجع زيادة عن مبيعات الفترة/);
+  assert.match(elements.get('empCardDetail').innerHTML, /عليه للترحيل/);
+
+  // بالساعة: 7 ساعات × 30 = 210، وخصم تأخير/غياب معلومة بس مش خصم تاني.
+  const hourly = addEmployee(db, sandbox, {
+    id: 8, name: 'ساعية', salesperson_name: 'ساعية', monthly_salary: 0,
+    hourly_rate: 30, pay_mode: 'hourly', late_grace_minutes: 0,
+    weekly_off_day: -1, created_at: '2025-05-01'
+  });
+  insertPresentRange(db, hourly.id, '2025-05-01', '2025-05-01', '09:30', '16:30');
+  db.run("INSERT INTO employee_attendance (employee_id,work_date,status) VALUES (?,'2025-05-02','absent');",
+    [hourly.id]);
+  pay = prompt._test.payrollPeriod(hourly,
+    { preset: 'custom', from: '2025-05-01', to: '2025-05-02', label: 'يومين' }, false);
+  assertMoney(pay.rep.hourlyTotal, 210, 'حساب بالساعة');
+  assertMoney(pay.rep.totalDeduction, 255, 'تأخير 15 + غياب 240 معلومة');
+  assert.equal(pay.rep.deductionApplied, 0);
+  assertMoney(pay.totalDue, 210, 'صافي بالساعة من غير خصم مكرر');
+  db.run("INSERT INTO employee_adjustments (employee_id,adj_date,adj_type,amount) VALUES (?,'2025-05-02','advance',300);",
+    [hourly.id]);
+  pay = prompt._test.payrollPeriod(hourly,
+    { preset: 'custom', from: '2025-05-01', to: '2025-05-02', label: 'يومين' }, false);
+  assert.equal(pay.totalDue, 0);
+  assertMoney(pay.amountOwed, 90, 'عليه بالساعة بعد سلفة أكبر');
 });

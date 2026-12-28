@@ -119,7 +119,9 @@ test('الكاشير لا يرى خيار المستقبلي ولا يقدر ي�
   assert.equal(app.lay.openCreateFutureBookingModal(), false);
   assert.equal(app.insertedHtml.join('').includes('layawayFutureModal'), false, 'النموذج ما ظهرش');
 
-  const booking = await app.lay.createFutureBooking(futureInput);
+  assert.equal(app.lay.searchFutureProducts('ج').length, 0, 'الكاشير ما يبحثش في الحجز المستقبلي');
+  assert.equal(app.lay.selectFutureProduct(5), false);
+  const booking = await app.lay.createFutureBooking({ ...futureInput, productId: 5, priceType: 'wholesale' });
   assert.equal(booking, null, 'الإنشاء البرمجي مرفوض');
   assert.equal(app.lay.getBookings().length, 0);
   assert.equal(app.sandbox.transactions.length, 0);
@@ -203,7 +205,7 @@ test('القائمة تعرض نوع الحجز بوضوح', async () => {
   app.ensureEl('layKpiStrip');
   const content = app.ensureEl('layListContent');
   app.lay.renderModal();
-  assert.ok(content.innerHTML.includes('حجز مستقبلي — غير موجود بالمخزون'));
+  assert.ok(content.innerHTML.includes('حجز مستقبلي — من غير خصم مخزون'));
   assert.ok(content.innerHTML.includes('جاكيت جلد بني'));
   assert.ok(content.innerHTML.includes('XL/بني'));
 });
@@ -238,4 +240,237 @@ test('بيانات ناقصة تترفض: من غير اسم أو سعر أو ع
   assert.equal(await app.lay.createFutureBooking({ ...futureInput, qty: 0 }), null);
   assert.equal(await app.lay.createFutureBooking({ ...futureInput, customerName: '' }), null);
   assert.equal(app.lay.getBookings().length, 0);
+});
+
+test('بحث أول حرف يظهر صنفاً متسجلاً كميته صفر، والاختيار يملأ المربعات من غير ما يخفيها', async () => {
+  const products = [{
+    id: 11, name: 'جاكيت شتوي', barcode: 'JKT-11', stock: 0,
+    warehouseStocks: { 'المخزن الرئيسي': 0 },
+    price: 1200, wholesale: 900, cost: 650,
+    variants: [
+      { size: 'XL', color: 'أسود', barcode: 'JKT-XL-BLK', stock: 0, price: 1300, wholesale: 980, cost: 700 },
+      { size: 'L', color: 'بني', barcode: 'JKT-L-BRN', stock: 0, price: 1250, wholesale: 940, cost: 680 }
+    ]
+  }, {
+    id: 12, name: 'قميص صيفي', barcode: 'SH-12', stock: 4, price: 500, wholesale: 350, cost: 220
+  }];
+  const app = loadApp({ user: MANAGER, products });
+
+  app.lay.openCreateFutureBookingModal();
+  const html = app.insertedHtml.join('');
+  for (const id of ['layFutureName', 'layFutureProductDropdown', 'layFutureVariantChoices',
+    'layFutureSize', 'layFutureColor', 'layFuturePriceType', 'layFuturePrice', 'layFutureQty']) {
+    assert.ok(html.includes(`id="${id}"`), `المربع ${id} ظاهر`);
+  }
+  assert.ok(html.includes('>قطاعي<') && html.includes('>جملة<') && html.includes('>شراء<'));
+
+  // أول حرف بس: الصنف اللي كميته صفر يظهر، واللي مش مطابق ما يظهرش
+  const results = app.lay.onFutureProductSearchInput('ج', true);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].id, 11);
+  const dd = app.elements.get('layFutureProductDropdown');
+  assert.equal(dd.style.display, 'block');
+  assert.ok(dd.innerHTML.includes('جاكيت شتوي'));
+  assert.ok(dd.innerHTML.includes('الكمية الحالية: 0'));
+  assert.equal(dd.innerHTML.includes('قميص صيفي'), false);
+
+  // الدوس على الصنف ينزّل الاسم والسعر القطاعي الافتراضي p.price
+  assert.equal(app.lay.selectFutureProductByIndex(0), true);
+  assert.equal(app.elements.get('layFutureName').value, 'جاكيت شتوي');
+  assert.equal(app.elements.get('layFuturePriceType').value, 'retail');
+  assert.equal(Number(app.elements.get('layFuturePrice').value), 1200);
+  assert.ok(app.elements.get('layFutureSelectedInfo').innerHTML.includes('JKT-11'));
+  assert.ok(app.elements.get('layFutureSelectedInfo').innerHTML.includes('الكمية الحالية: <b>0</b>'));
+
+  // اختيارات variants ظاهرة بأسعارها، والمقاس/اللون مربعات لسه موجودة
+  const choices = app.elements.get('layFutureVariantChoices');
+  assert.equal(choices.style.display, 'block');
+  assert.ok(choices.innerHTML.includes('XL / أسود'));
+  assert.ok(choices.innerHTML.includes('قطاعي 1300.00'));
+  assert.ok(choices.innerHTML.includes('جملة 980.00'));
+  assert.ok(choices.innerHTML.includes('شراء 700.00'));
+  assert.ok(app.elements.has('layFutureSize') && app.elements.has('layFutureColor'));
+
+  // اختيار variant يملأ مربعات المقاس واللون والسعر، ولا يستبدلها/يخفيها
+  assert.equal(app.lay.selectFutureVariant(0), true);
+  assert.equal(app.elements.get('layFutureSize').value, 'XL');
+  assert.equal(app.elements.get('layFutureColor').value, 'أسود');
+  assert.equal(Number(app.elements.get('layFuturePrice').value), 1300, 'سعر variant القطاعي');
+
+  // نوع السعر يغيّر القيمة: جملة variant ثم شراء variant ثم جملة تاني للحفظ
+  app.elements.get('layFuturePriceType').value = 'wholesale';
+  app.lay.onFuturePriceTypeChange();
+  assert.equal(Number(app.elements.get('layFuturePrice').value), 980);
+  app.elements.get('layFuturePriceType').value = 'cost';
+  app.lay.onFuturePriceTypeChange();
+  assert.equal(Number(app.elements.get('layFuturePrice').value), 700);
+  app.elements.get('layFuturePriceType').value = 'wholesale';
+  app.lay.onFuturePriceTypeChange();
+  assert.equal(Number(app.elements.get('layFuturePrice').value), 980);
+
+  app.elements.get('layFutureQty').value = '2';
+  app.ensureEl('layCustName').value = 'عميل الصنف الصفر';
+  app.ensureEl('layCustPhone').value = '01000000000';
+  app.ensureEl('layFutureDeposit').value = '500';
+  app.ensureEl('layDepositMethod').value = 'كاش (نقدي)';
+  app.ensureEl('layExpireDate').value = '2099-01-01';
+  app.ensureEl('layNotes').value = '';
+  const booking = await app.lay.confirmCreateFutureBooking();
+
+  assert.ok(booking);
+  assert.equal(booking.totalAmount, 1960);
+  const item = booking.items[0];
+  assert.equal(item.productId, 11);
+  assert.equal(item.id, 11);
+  assert.equal(item.barcode, 'JKT-XL-BLK');
+  assert.equal(item.priceType, 'wholesale');
+  assert.equal(item.price, 980);
+  assert.equal(item.cost, 700);
+  assert.equal(item.size, 'XL');
+  assert.equal(item.color, 'أسود');
+  assert.equal(item.isFuture, true);
+  assert.equal(products[0].stock, 0, 'ما اتخصمش مخزون');
+  assert.equal(products[0].warehouseStocks['المخزن الرئيسي'], 0);
+  assert.equal(products[0].variants[0].stock, 0);
+  const saved = JSON.parse(app.store.get(STORAGE_KEY));
+  assert.equal(saved[0].items[0].productId, 11);
+  assert.equal(saved[0].items[0].barcode, 'JKT-XL-BLK');
+  assert.equal(saved[0].items[0].priceType, 'wholesale');
+  assert.equal(saved[0].items[0].cost, 700);
+});
+
+test('صنف متسجل من غير variants: قطاعي/جملة/شراء من p.price وp.wholesale وp.cost ومن غير خصم', async () => {
+  const products = [{
+    id: 'p-20', name: 'بنطلون جينز', barcode: 'JN-20', stock: 6,
+    warehouseStocks: { 'المخزن الرئيسي': 6 }, price: 800, wholesale: 600, cost: 420
+  }];
+  const app = loadApp({ user: MANAGER, products });
+  app.lay.openCreateFutureBookingModal();
+  assert.equal(app.lay.selectFutureProduct('p-20'), true);
+  assert.equal(Number(app.elements.get('layFuturePrice').value), 800);
+  assert.equal(app.elements.get('layFutureVariantChoices').style.display, 'none');
+  // مربعات المقاس واللون لسه ظاهرة وقابلة للكتابة حتى من غير variants
+  app.elements.get('layFutureSize').value = '34';
+  app.elements.get('layFutureColor').value = 'أزرق';
+
+  app.elements.get('layFuturePriceType').value = 'wholesale';
+  app.lay.onFuturePriceTypeChange();
+  assert.equal(Number(app.elements.get('layFuturePrice').value), 600);
+  app.elements.get('layFuturePriceType').value = 'cost';
+  app.lay.onFuturePriceTypeChange();
+  assert.equal(Number(app.elements.get('layFuturePrice').value), 420);
+  app.elements.get('layFuturePriceType').value = 'retail';
+  app.lay.onFuturePriceTypeChange();
+  assert.equal(Number(app.elements.get('layFuturePrice').value), 800);
+
+  const booking = await app.lay.createFutureBooking({
+    productId: 'p-20', priceType: 'wholesale', qty: 3,
+    customerName: 'عميل جملة', customerPhone: '01000000000', depositPaid: 0
+  });
+  assert.ok(booking);
+  assert.equal(booking.items[0].name, 'بنطلون جينز');
+  assert.equal(booking.items[0].barcode, 'JN-20');
+  assert.equal(booking.items[0].priceType, 'wholesale');
+  assert.equal(booking.items[0].price, 600, 'السعر اتجاب من p.wholesale');
+  assert.equal(booking.items[0].cost, 420, 'التكلفة اتحفظت من p.cost');
+  assert.equal(products[0].stock, 6, 'حتى لو فيه كمية، المستقبلي ما يخصمش');
+  assert.equal(products[0].warehouseStocks['المخزن الرئيسي'], 6);
+});
+
+test('تعديل المقاس يدوياً بعد اختيار variant يسيب المربعات والصنف ويلغي باركود الـvariant بس', async () => {
+  const products = [{
+    id: 31, name: 'حذاء رياضي', barcode: 'SHOE-31', stock: 0, price: 1000, wholesale: 750, cost: 500,
+    variants: [{ size: '42', color: 'أبيض', barcode: 'SHOE-42-W', stock: 0, price: 1050, wholesale: 790, cost: 530 }]
+  }];
+  const app = loadApp({ user: MANAGER, products });
+  app.lay.openCreateFutureBookingModal();
+  app.lay.selectFutureProduct(31);
+  app.lay.selectFutureVariant(0);
+  assert.equal(app.lay.getFutureSelection().barcode, 'SHOE-42-W');
+
+  app.elements.get('layFutureSize').value = '43';
+  app.lay.onFutureVariantBoxInput();
+  assert.equal(app.elements.get('layFutureSize').value, '43', 'المربع فضل بقيمته المعدلة');
+  assert.equal(app.elements.get('layFutureColor').value, 'أبيض');
+  assert.equal(app.lay.getFutureSelection().productId, 31);
+  assert.equal(app.lay.getFutureSelection().variantIndex, null);
+  assert.equal(app.lay.getFutureSelection().barcode, 'SHOE-31');
+
+  app.elements.get('layFutureQty').value = '1';
+  app.ensureEl('layCustName').value = 'عميل تعديل';
+  app.ensureEl('layCustPhone').value = '';
+  app.ensureEl('layFutureDeposit').value = '0';
+  app.ensureEl('layDepositMethod').value = 'كاش (نقدي)';
+  app.ensureEl('layExpireDate').value = '2099-01-01';
+  app.ensureEl('layNotes').value = '';
+  const booking = await app.lay.confirmCreateFutureBooking();
+  assert.equal(booking.items[0].productId, 31);
+  assert.equal(booking.items[0].barcode, 'SHOE-31');
+  assert.equal(booking.items[0].size, '43');
+  assert.equal(booking.items[0].cost, 500);
+  assert.equal(products[0].stock, 0);
+});
+
+test('إلغاء واستكمال حجز صنف متسجل كميته صفر ما يلمسوش المخزون أبداً', async () => {
+  const makeProducts = () => [{
+    id: 41, name: 'شنطة يد', barcode: 'BAG-41', stock: 0,
+    warehouseStocks: { 'المخزن الرئيسي': 0 }, price: 700, wholesale: 520, cost: 360,
+    variants: [{ size: 'وسط', color: 'أسود', barcode: 'BAG-M-BLK', stock: 0, price: 720, wholesale: 540, cost: 375 }]
+  }];
+  const input = {
+    productId: 41, variantIndex: 0, priceType: 'retail', qty: 2,
+    customerName: 'عميلة شنطة', customerPhone: '01000000000', depositPaid: 400
+  };
+
+  const products1 = makeProducts();
+  const app1 = loadApp({ user: MANAGER, products: products1 });
+  const b1 = await app1.lay.createFutureBooking(input);
+  assert.equal(b1.items[0].price, 720);
+  assert.equal(b1.items[0].cost, 375);
+  app1.ensureEl('layRefundDepositChk').checked = true;
+  app1.ensureEl('layRefundMethod').value = 'كاش (نقدي)';
+  await app1.lay.confirmCancelBooking(b1.id);
+  assert.equal(products1[0].stock, 0);
+  assert.equal(products1[0].variants[0].stock, 0);
+
+  const products2 = makeProducts();
+  const app2 = loadApp({ user: MANAGER, products: products2 });
+  const b2 = await app2.lay.createFutureBooking(input);
+  app2.ensureEl('layCompleteMethod').value = 'كاش (نقدي)';
+  await app2.lay.confirmCompleteBooking(b2.id);
+  assert.equal(products2[0].stock, 0);
+  assert.equal(products2[0].variants[0].stock, 0);
+  const sale = app2.sandbox.transactions.find(t => t.isLayawayCompletion);
+  assert.equal(sale.productId, 41);
+  assert.equal(sale.barcode, 'BAG-M-BLK');
+  assert.equal(sale.priceType, 'retail');
+  assert.equal(sale.cost, 375);
+});
+
+test('productId مش متسجل يترفض بدل ما يتحفظ ربط وهمي', async () => {
+  const app = loadApp({ user: MANAGER, products: [] });
+  const booking = await app.lay.createFutureBooking({
+    productId: 999, priceType: 'retail', qty: 1,
+    customerName: 'عميل', customerPhone: '01000000000', depositPaid: 0
+  });
+  assert.equal(booking, null);
+  assert.equal(app.lay.getBookings().length, 0);
+});
+
+test('كتابة الاسم من غير دوس على نتيجة البحث ما تحفظش حجزاً من غير ربط بالصنف', async () => {
+  const products = [{ id: 51, name: 'عباية سوداء', barcode: 'AB-51', stock: 0, price: 900, wholesale: 700, cost: 480 }];
+  const app = loadApp({ user: MANAGER, products });
+  app.lay.openCreateFutureBookingModal();
+  app.elements.get('layFutureName').value = 'عباية سوداء';
+  app.elements.get('layFuturePrice').value = '900';
+  app.elements.get('layFutureQty').value = '1';
+  app.ensureEl('layCustName').value = 'عميلة';
+  app.ensureEl('layCustPhone').value = '';
+  app.ensureEl('layFutureDeposit').value = '0';
+  assert.equal(await app.lay.confirmCreateFutureBooking(), null);
+  assert.equal(app.lay.getBookings().length, 0);
+  assert.ok(app.toasts.some(t => t.msg.includes('اختر صنفاً متسجلاً')));
+  // المربعات ما اختفتش ولا اتمسحت
+  assert.equal(app.elements.get('layFutureName').value, 'عباية سوداء');
+  assert.ok(app.elements.has('layFutureSize') && app.elements.has('layFutureColor'));
 });

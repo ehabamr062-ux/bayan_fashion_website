@@ -4,8 +4,9 @@
 // - ترحيل العربون لتقرير الحركة اليومية وخزينة يوم الدفع الفعلي
 // - ترحيل المتبقي فقط لخزينة يوم استكمال البيع بدون تكرار أو عجز وهمي
 // - فك الحجز وإعادة المخزون مع خيار رد العربون من خزينة يوم الإلغاء
-// - حجز مستقبلي (للمدير فقط): حاجة غير موجودة بالمخزون ببيانات يدوية،
-//   من غير خصم مخزون عند الإنشاء أو الإلغاء أو الاستكمال
+// - حجز مستقبلي (للمدير فقط): اختيار صنف متسجل أصلاً في البضاعة حتى لو كميته
+//   صفر (مع بقاء مربعات البيانات ظاهرة وقابلة للتعديل)، من غير خصم مخزون
+//   عند الإنشاء أو الإلغاء أو الاستكمال
 // الإصدار: V5.2.3
 // =========================================================================
 (function () {
@@ -16,6 +17,8 @@
     let _loadedFromDb = false;
     let _activeTab = 'active';
     let _isSubmitting = false;
+    let _futureSelection = null;
+    let _futureSearchResults = [];
 
     function escapeHtml(str) {
         return String(str == null ? '' : str)
@@ -646,7 +649,7 @@
 
                     ${isLayawayManager() ? `
                     <div style="margin-top:12px; text-align:center;">
-                        <button type="button" onclick="window.BayanLayaway.openCreateFutureBookingModal()" style="background:#f5f3ff; color:#6d28d9; border:1.5px dashed #a78bfa; border-radius:10px; padding:9px 16px; font-weight:900; cursor:pointer;">🔮 أو حجز مستقبلي لحاجة مش موجودة في المخزون (للمدير فقط)</button>
+                        <button type="button" onclick="window.BayanLayaway.openCreateFutureBookingModal()" style="background:#f5f3ff; color:#6d28d9; border:1.5px dashed #a78bfa; border-radius:10px; padding:9px 16px; font-weight:900; cursor:pointer;">🔮 أو حجز مستقبلي لصنف متسجل من غير خصم مخزون (للمدير فقط)</button>
                     </div>` : ''}
 
                     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
@@ -839,12 +842,310 @@
     }
 
     // =========================================================================
-    // 🔮 الحجز المستقبلي (للمدير فقط): حاجة غير موجودة بالمخزون ببيانات يدوية
+    // 🔮 الحجز المستقبلي (للمدير فقط): صنف متسجل في البضاعة حتى لو كميته صفر
     // - لا يخصم مخزوناً أبداً (لا عند الإنشاء ولا الإلغاء ولا الاستكمال)
     // - العربون اختياري: لو اتدفع يترحّل لخزينة اليوم زي الحجز العادي، ولو صفر
     //   ما يتعملش سند قبض أصلاً
     // - الحارس هنا في قلب الإنشاء نفسه، فالكاشير ما يقدرش ينشئه برمجياً كمان
     // =========================================================================
+
+    // =========================================================================
+    // 🔎 اختيار صنف متسجل للحجز المستقبلي (حتى لو كميته صفر)
+    // البحث يملأ مربعات الاسم/المقاس/اللون/السعر، والمربعات نفسها تفضل ظاهرة
+    // وقابلة للتعديل؛ اختيارات variants تملأ المربعات ولا تستبدلها أو تخفيها.
+    // =========================================================================
+    function getProductsList() {
+        return (typeof productsDB !== 'undefined' && Array.isArray(productsDB))
+            ? productsDB
+            : (Array.isArray(window.productsDB) ? window.productsDB : []);
+    }
+
+    function normalizeFuturePriceType(value) {
+        const v = String(value || '').trim().toLowerCase();
+        if (v === 'wholesale' || v === 'جملة' || v === 'جمله') return 'wholesale';
+        if (v === 'cost' || v === 'purchase' || v === 'شراء' || v === 'تكلفة' || v === 'تكلفه') return 'cost';
+        return 'retail';
+    }
+
+    function positiveNumber(value) {
+        const n = parseFloat(value);
+        return (isFinite(n) && n > 0) ? n : 0;
+    }
+
+    // سعر الـvariant لو متسجل، وإلا سعر الصنف نفسه: قطاعي p.price،
+    // جملة p.wholesale، شراء p.cost.
+    function futurePriceFor(product, variant, priceType) {
+        if (!product) return 0;
+        const type = normalizeFuturePriceType(priceType);
+        if (type === 'wholesale') {
+            return positiveNumber(variant && (variant.wholesale || variant.wholesalePrice)) ||
+                positiveNumber(product.wholesale || product.wholesalePrice);
+        }
+        if (type === 'cost') {
+            return positiveNumber(variant && variant.cost) || positiveNumber(product.cost);
+        }
+        return positiveNumber(variant && variant.price) || positiveNumber(product.price);
+    }
+
+    function futureCostFor(product, variant) {
+        if (!product) return 0;
+        return positiveNumber(variant && variant.cost) || positiveNumber(product.cost);
+    }
+
+    function futureBarcodeFor(product, variant) {
+        return String((variant && (variant.barcode || variant.code)) ||
+            (product && (product.barcode || product.code)) || '').trim();
+    }
+
+    function findFutureProduct(productId) {
+        if (productId == null || productId === '') return null;
+        return getProductsList().find(p => p && p.id != null && String(p.id) === String(productId)) || null;
+    }
+
+    function findFutureVariant(product, data) {
+        if (!product || !Array.isArray(product.variants) || product.variants.length === 0) return null;
+        const d = data || {};
+        if (d.variantIndex != null && d.variantIndex !== '') {
+            const byIndex = product.variants[parseInt(d.variantIndex, 10)];
+            if (byIndex) return byIndex;
+        }
+        const barcode = String(d.barcode || d.variantBarcode || '').trim();
+        if (barcode) {
+            const byBarcode = product.variants.find(v => v && String(v.barcode || v.code || '').trim() === barcode);
+            if (byBarcode) return byBarcode;
+        }
+        const size = String(d.size || '').trim();
+        const color = String(d.color || '').trim();
+        if (size || color) {
+            return product.variants.find(v => v &&
+                (!size || String(v.size || '').trim() === size) &&
+                (!color || String(v.color || '').trim() === color)) || null;
+        }
+        return null;
+    }
+
+    function futureStockForDisplay(product, variant) {
+        const source = variant || product;
+        if (!source) return 0;
+        if (source.stock != null && source.stock !== '' && isFinite(parseFloat(source.stock))) {
+            return parseFloat(source.stock) || 0;
+        }
+        if (source.warehouseStocks && typeof source.warehouseStocks === 'object') {
+            return Object.values(source.warehouseStocks).reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
+        }
+        if (!variant && Array.isArray(product.variants) && product.variants.length > 0) {
+            return product.variants.reduce((sum, v) => sum + (parseFloat(v && v.stock) || 0), 0);
+        }
+        return 0;
+    }
+
+    // البحث في كل البضاعة المتسجلة من غير أي شرط على الكمية، فالصفر يظهر عادي.
+    function searchFutureProducts(query) {
+        if (!isLayawayManager()) return [];
+        const raw = String(query || '').trim();
+        if (!raw) return [];
+        const clean = normalizeArabicName(raw);
+        const scored = [];
+        getProductsList().forEach(p => {
+            if (!p || !p.name) return;
+            const name = normalizeArabicName(p.name);
+            const barcode = String(p.barcode || p.code || '').trim();
+            const variantBarcodeHit = Array.isArray(p.variants) && p.variants.some(v =>
+                v && String(v.barcode || v.code || '').trim().includes(raw));
+            let score = -1;
+            if (clean && name.startsWith(clean)) score = 0;
+            else if (clean && name.includes(clean)) score = 1;
+            else if (barcode.includes(raw) || variantBarcodeHit) score = 2;
+            if (score >= 0) scored.push({ product: p, score });
+        });
+        return scored
+            .sort((a, b) => a.score - b.score || String(a.product.name).localeCompare(String(b.product.name), 'ar'))
+            .slice(0, 12)
+            .map(x => x.product);
+    }
+
+    function updateFutureSelectedInfo() {
+        const info = document.getElementById('layFutureSelectedInfo');
+        if (!info) return;
+        if (!_futureSelection) {
+            info.style.display = 'none';
+            info.innerHTML = '';
+            return;
+        }
+        const product = findFutureProduct(_futureSelection.productId);
+        if (!product) {
+            info.style.display = 'none';
+            info.innerHTML = '';
+            return;
+        }
+        const variant = (_futureSelection.variantIndex != null && Array.isArray(product.variants))
+            ? product.variants[_futureSelection.variantIndex] : null;
+        const barcode = futureBarcodeFor(product, variant);
+        info.style.display = 'block';
+        info.innerHTML = `✅ صنف متسجل: <b>${escapeHtml(product.name)}</b>` +
+            `${barcode ? ' | باركود: <b>' + escapeHtml(barcode) + '</b>' : ''}` +
+            ` | الكمية الحالية: <b>${futureStockForDisplay(product, variant)}</b>` +
+            ` | قطاعي: <b>${futurePriceFor(product, variant, 'retail').toFixed(2)}</b>` +
+            ` | جملة: <b>${futurePriceFor(product, variant, 'wholesale').toFixed(2)}</b>` +
+            ` | شراء: <b>${futurePriceFor(product, variant, 'cost').toFixed(2)}</b>` +
+            `<br>المربعات اللي تحت ظاهرة وقابلة للتعديل، والحجز مش هيخصم مخزون.`;
+    }
+
+    function renderFutureVariantChoices() {
+        const box = document.getElementById('layFutureVariantChoices');
+        if (!box) return;
+        const product = _futureSelection ? findFutureProduct(_futureSelection.productId) : null;
+        const variants = (product && Array.isArray(product.variants)) ? product.variants.map((v, idx) => ({ v, idx })).filter(x => x.v) : [];
+        if (!product || variants.length === 0) {
+            box.style.display = 'none';
+            box.innerHTML = '';
+            return;
+        }
+        box.style.display = 'block';
+        box.innerHTML = `<div style="font-size:0.82rem; font-weight:900; color:#5b21b6; margin-bottom:7px;">📏🎨 اختر مقاس / لون متسجل (هيملأ مربعات المقاس واللون اللي تحت، والمربعات هتفضل ظاهرة):</div>` +
+            `<div style="display:flex; flex-wrap:wrap; gap:7px;">` +
+            variants.map(({ v, idx }) => {
+                const selected = _futureSelection.variantIndex === idx;
+                const label = [v.size, v.color].filter(Boolean).join(' / ') || ('اختيار ' + (idx + 1));
+                const prices = [
+                    futurePriceFor(product, v, 'retail') > 0 ? 'قطاعي ' + futurePriceFor(product, v, 'retail').toFixed(2) : '',
+                    futurePriceFor(product, v, 'wholesale') > 0 ? 'جملة ' + futurePriceFor(product, v, 'wholesale').toFixed(2) : '',
+                    futurePriceFor(product, v, 'cost') > 0 ? 'شراء ' + futurePriceFor(product, v, 'cost').toFixed(2) : ''
+                ].filter(Boolean).join(' | ');
+                return `<button type="button" onclick="window.BayanLayaway.selectFutureVariant(${idx})"
+                    style="text-align:right; border:1.5px solid ${selected ? '#7c3aed' : '#ddd6fe'}; background:${selected ? '#ede9fe' : '#ffffff'}; color:#4c1d95; border-radius:10px; padding:8px 11px; font-weight:800; cursor:pointer;">
+                    ${selected ? '✅ ' : ''}${escapeHtml(label)}
+                    <span style="display:block; font-size:0.72rem; color:#6d28d9; font-weight:700;">الكمية: ${futureStockForDisplay(product, v)}${v.barcode ? ' | ' + escapeHtml(v.barcode) : ''}${prices ? ' | ' + escapeHtml(prices) : ''}</span>
+                </button>`;
+            }).join('') + `</div>`;
+    }
+
+    function clearFutureSelection() {
+        _futureSelection = null;
+        renderFutureVariantChoices();
+        updateFutureSelectedInfo();
+    }
+
+    function onFutureProductSearchInput(value, showDropdown = true) {
+        const raw = String(value || '');
+        if (_futureSelection) {
+            const selected = findFutureProduct(_futureSelection.productId);
+            if (!selected || raw.trim() !== String(selected.name || '').trim()) clearFutureSelection();
+        }
+        const dd = document.getElementById('layFutureProductDropdown');
+        if (!dd) return [];
+        if (!showDropdown || !raw.trim()) {
+            dd.style.display = 'none';
+            _futureSearchResults = [];
+            return [];
+        }
+        _futureSearchResults = searchFutureProducts(raw);
+        if (_futureSearchResults.length === 0) {
+            dd.innerHTML = `<div style="padding:10px 12px; font-size:0.82rem; font-weight:800; color:#64748b;">لا توجد أصناف متسجلة مطابقة في البضاعة</div>`;
+            dd.style.display = 'block';
+            return [];
+        }
+        dd.innerHTML = _futureSearchResults.map((p, idx) => `
+            <div onmousedown="window.BayanLayaway.selectFutureProductByIndex(${idx})"
+                style="padding:9px 12px; cursor:pointer; border-bottom:1px solid #f5f3ff; display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:0.82rem;"
+                onmouseover="this.style.background='#f5f3ff'" onmouseout="this.style.background='#ffffff'">
+                <span style="font-weight:900; color:#0f172a;">📦 ${escapeHtml(p.name)}
+                    <span style="display:block; font-size:0.72rem; color:#64748b; font-weight:700;">${p.barcode || p.code ? 'باركود: ' + escapeHtml(p.barcode || p.code) + ' | ' : ''}الكمية الحالية: ${futureStockForDisplay(p, null)}${Array.isArray(p.variants) && p.variants.length ? ' | ' + p.variants.length + ' مقاس/لون' : ''}</span>
+                </span>
+                <span style="font-size:0.74rem; color:#6d28d9; font-weight:900; white-space:nowrap;">قطاعي ${futurePriceFor(p, null, 'retail').toFixed(2)}<br>جملة ${futurePriceFor(p, null, 'wholesale').toFixed(2)} | شراء ${futurePriceFor(p, null, 'cost').toFixed(2)}</span>
+            </div>`).join('');
+        dd.style.display = 'block';
+        return _futureSearchResults;
+    }
+
+    function selectFutureProduct(productId) {
+        if (!isLayawayManager()) return false;
+        const product = findFutureProduct(productId);
+        if (!product) return false;
+        _futureSelection = {
+            productId: product.id,
+            variantIndex: null,
+            barcode: futureBarcodeFor(product, null),
+            priceType: 'retail',
+            cost: futureCostFor(product, null)
+        };
+        const nameEl = document.getElementById('layFutureName');
+        const sizeEl = document.getElementById('layFutureSize');
+        const colorEl = document.getElementById('layFutureColor');
+        const priceTypeEl = document.getElementById('layFuturePriceType');
+        const priceEl = document.getElementById('layFuturePrice');
+        const dd = document.getElementById('layFutureProductDropdown');
+        if (nameEl) nameEl.value = product.name || '';
+        if (sizeEl) sizeEl.value = product.size || '';
+        if (colorEl) colorEl.value = product.color || '';
+        if (priceTypeEl) priceTypeEl.value = 'retail';
+        if (priceEl) priceEl.value = futurePriceFor(product, null, 'retail') || '';
+        if (dd) dd.style.display = 'none';
+        renderFutureVariantChoices();
+        updateFutureSelectedInfo();
+        updateFuturePreview();
+        return true;
+    }
+
+    function selectFutureProductByIndex(index) {
+        const product = _futureSearchResults[parseInt(index, 10)];
+        return product ? selectFutureProduct(product.id) : false;
+    }
+
+    function selectFutureVariant(index) {
+        if (!isLayawayManager() || !_futureSelection) return false;
+        const product = findFutureProduct(_futureSelection.productId);
+        const idx = parseInt(index, 10);
+        const variant = (product && Array.isArray(product.variants)) ? product.variants[idx] : null;
+        if (!product || !variant) return false;
+        const priceType = normalizeFuturePriceType(document.getElementById('layFuturePriceType')?.value || _futureSelection.priceType);
+        _futureSelection.variantIndex = idx;
+        _futureSelection.barcode = futureBarcodeFor(product, variant);
+        _futureSelection.priceType = priceType;
+        _futureSelection.cost = futureCostFor(product, variant);
+        const sizeEl = document.getElementById('layFutureSize');
+        const colorEl = document.getElementById('layFutureColor');
+        const priceEl = document.getElementById('layFuturePrice');
+        // الاختيار يملأ المربعات بس؛ المربعات نفسها تفضل ظاهرة وقابلة للتعديل.
+        if (sizeEl) sizeEl.value = variant.size || '';
+        if (colorEl) colorEl.value = variant.color || '';
+        if (priceEl) priceEl.value = futurePriceFor(product, variant, priceType) || '';
+        renderFutureVariantChoices();
+        updateFutureSelectedInfo();
+        updateFuturePreview();
+        return true;
+    }
+
+    function onFuturePriceTypeChange() {
+        const priceType = normalizeFuturePriceType(document.getElementById('layFuturePriceType')?.value);
+        if (_futureSelection) {
+            const product = findFutureProduct(_futureSelection.productId);
+            const variant = (product && _futureSelection.variantIndex != null && Array.isArray(product.variants))
+                ? product.variants[_futureSelection.variantIndex] : null;
+            _futureSelection.priceType = priceType;
+            const priceEl = document.getElementById('layFuturePrice');
+            if (product && priceEl) priceEl.value = futurePriceFor(product, variant, priceType) || '';
+        }
+        updateFuturePreview();
+        return priceType;
+    }
+
+    // تعديل المقاس/اللون يدوياً يلغي ربط الـvariant وباركوده بس، ويفضل الصنف
+    // المتسجل والمربعات زي ما هي ظاهرة وقابلة للتعديل.
+    function onFutureVariantBoxInput() {
+        if (!_futureSelection || _futureSelection.variantIndex == null) return;
+        const product = findFutureProduct(_futureSelection.productId);
+        _futureSelection.variantIndex = null;
+        _futureSelection.barcode = futureBarcodeFor(product, null);
+        _futureSelection.cost = futureCostFor(product, null);
+        renderFutureVariantChoices();
+        updateFutureSelectedInfo();
+    }
+
+    function getFutureSelection() {
+        return _futureSelection ? { ..._futureSelection } : null;
+    }
+
     async function createFutureBooking(input) {
         if (!isLayawayManager()) {
             if (typeof showToast === 'function') showToast('🔒 الحجز المستقبلي للمدير فقط — الكاشير يحجز الموجود في المخزون فقط', 'warning');
@@ -852,10 +1153,25 @@
         }
         if (_isSubmitting) return null;
         const data = input || {};
-        const itemName = String(data.name || data.description || '').trim();
-        const itemSize = String(data.size || '').trim();
-        const itemColor = String(data.color || '').trim();
-        const price = parseFloat(data.price) || 0;
+        const priceType = normalizeFuturePriceType(data.priceType);
+        const requestedProductId = (data.productId != null && data.productId !== '') ? data.productId : null;
+        const selectedProduct = requestedProductId != null ? findFutureProduct(requestedProductId) : null;
+        if (requestedProductId != null && !selectedProduct) {
+            if (typeof showToast === 'function') showToast('⚠️ اختر صنفاً متسجلاً من نتائج البحث أولاً', 'warning');
+            return null;
+        }
+        const selectedVariant = selectedProduct ? findFutureVariant(selectedProduct, data) : null;
+        const itemName = String(data.name || data.description || (selectedProduct && selectedProduct.name) || '').trim();
+        const itemSize = String(data.size || '').trim() || String((selectedVariant && selectedVariant.size) || (selectedProduct && selectedProduct.size) || '').trim();
+        const itemColor = String(data.color || '').trim() || String((selectedVariant && selectedVariant.color) || (selectedProduct && selectedProduct.color) || '').trim();
+        const enteredPrice = parseFloat(data.price) || 0;
+        const price = enteredPrice > 0 ? enteredPrice : futurePriceFor(selectedProduct, selectedVariant, priceType);
+        const itemBarcode = selectedProduct
+            ? futureBarcodeFor(selectedProduct, selectedVariant)
+            : String(data.barcode || '').trim();
+        const itemCost = selectedProduct
+            ? futureCostFor(selectedProduct, selectedVariant)
+            : (parseFloat(data.cost) || 0);
         const qty = parseFloat(data.qty) || 0;
         const custName = String(data.customerName || '').trim();
         const custPhone = String(data.customerPhone || '').trim();
@@ -905,22 +1221,26 @@
             const cashier = getCurrentUserName();
 
             const manualItem = {
-                id: null,
-                productId: null,
+                id: selectedProduct ? selectedProduct.id : null,
+                productId: selectedProduct ? selectedProduct.id : null,
                 name: itemName,
-                barcode: '',
+                barcode: itemBarcode,
+                variantBarcode: selectedVariant ? String(selectedVariant.barcode || selectedVariant.code || '').trim() : '',
                 size: itemSize,
                 color: itemColor,
+                selectedSize: itemSize,
+                selectedColor: itemColor,
                 qty: qty,
-                unit: 'قطعة',
-                unitFactor: 1,
+                unit: String(data.unit || (selectedProduct && selectedProduct.unit) || 'قطعة'),
+                unitFactor: parseFloat(data.unitFactor) || parseFloat(selectedProduct && selectedProduct.unitFactor) || 1,
                 price: price,
-                cost: 0,
+                priceType: priceType,
+                cost: itemCost,
                 isFuture: true,
                 total: totalAmt
             };
 
-            // لا خصم مخزون هنا أبداً: الحاجة مش موجودة أصلاً.
+            // لا خصم مخزون هنا أبداً، حتى لو الصنف متسجل وكميته صفر أو موجودة.
             let depositTx = null;
             let depositVoucherNo = null;
             if (depositAmt > 0) {
@@ -948,7 +1268,7 @@
                     treasury: treasury,
                     warehouse: warehouse,
                     user: cashier,
-                    notes: `عربون حجز مستقبلي #${bookingId} (حاجة غير موجودة بالمخزون) | إجمالي المطلوب: ${totalAmt.toFixed(2)} | ${overpaymentCredit > 0 ? 'فائض رصيد دائن للعميل: +' + overpaymentCredit.toFixed(2) : 'متبقي: ' + remainingAmt.toFixed(2)} | ينتهي: ${expireDate}${notes ? ' | ' + notes : ''}`,
+                    notes: `عربون حجز مستقبلي #${bookingId} (${selectedProduct ? 'صنف متسجل من غير خصم مخزون' : 'بيانات يدوية من غير خصم مخزون'}) | إجمالي المطلوب: ${totalAmt.toFixed(2)} | ${overpaymentCredit > 0 ? 'فائض رصيد دائن للعميل: +' + overpaymentCredit.toFixed(2) : 'متبقي: ' + remainingAmt.toFixed(2)} | ينتهي: ${expireDate}${notes ? ' | ' + notes : ''}`,
                     bookingId: bookingId,
                     bookingType: 'future'
                 };
@@ -1021,6 +1341,8 @@
         }
         document.getElementById('layawayCreateModal')?.remove();
         document.getElementById('layawayFutureModal')?.remove();
+        _futureSelection = null;
+        _futureSearchResults = [];
 
         const existingCustName = document.getElementById('customerName')?.value?.trim() ||
             document.getElementById('posCustomerName')?.value?.trim() || '';
@@ -1033,26 +1355,41 @@
         <div id="layawayFutureModal" class="modal" style="display:flex; position:fixed; inset:0; background:rgba(15,23,42,0.7); backdrop-filter:blur(4px); z-index:99995; align-items:center; justify-content:center; padding:16px;">
             <div style="background:#fff; width:min(680px, 95vw); max-height:94vh; overflow-y:auto; border-radius:20px; box-shadow:0 25px 60px rgba(0,0,0,0.35); border:1.5px solid #c4b5fd; direction:rtl;">
                 <div style="background:linear-gradient(135deg, #5b21b6, #7c3aed); color:#fff; padding:16px 22px; border-radius:18px 18px 0 0; display:flex; align-items:center; justify-content:space-between;">
-                    <div style="font-size:1.08rem; font-weight:900;">🔮 حجز مستقبلي — حاجة غير موجودة في المخزون (للمدير فقط)</div>
+                    <div style="font-size:1.08rem; font-weight:900;">🔮 حجز مستقبلي — صنف متسجل من غير خصم مخزون (للمدير فقط)</div>
                     <button type="button" onclick="document.getElementById('layawayFutureModal').remove()" style="background:rgba(255,255,255,0.2); color:#fff; border:none; border-radius:8px; padding:5px 10px; font-weight:900; cursor:pointer;">✕</button>
                 </div>
                 <div style="padding:20px 24px;">
                     <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:12px; padding:11px 16px; margin-bottom:16px; font-size:0.85rem; font-weight:800; color:#5b21b6;">
-                        اكتب بيانات الحاجة يدوياً زي ما العميل طلبها. الحجز ده <b>مش هيخصم أي مخزون</b>، وهيظهر في قائمة الحجوزات بعلامة «حجز مستقبلي».
+                        ابحث واختر صنفاً <b>متسجلاً أصلاً في البضاعة حتى لو كميته صفر</b>. البحث هيملأ البيانات، ومربعات المقاس واللون وباقي البيانات هتفضل <b>ظاهرة وقابلة للتعديل</b>. الحجز ده <b>مش هيخصم أي مخزون</b>.
                     </div>
 
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
-                        <div style="grid-column:1 / -1;">
-                            <label style="${labelStyle}">📝 وصف / اسم الحاجة المطلوبة *</label>
-                            <input type="text" id="layFutureName" placeholder="مثال: جاكيت جلد بني موديل كذا..." style="${inputStyle}">
+                        <div style="grid-column:1 / -1; position:relative;">
+                            <label style="${labelStyle}">🔎 ابحث واختر صنفاً متسجلاً في البضاعة (حتى لو كميته صفر) *</label>
+                            <input type="text" id="layFutureName" autocomplete="off"
+                                onfocus="window.BayanLayaway.onFutureProductSearchInput(this.value, true)"
+                                oninput="window.BayanLayaway.onFutureProductSearchInput(this.value, true)"
+                                onblur="setTimeout(()=>{ const d=document.getElementById('layFutureProductDropdown'); if(d) d.style.display='none'; }, 180)"
+                                placeholder="اكتب أول حرف من اسم الصنف أو الباركود..." style="${inputStyle}">
+                            <div id="layFutureProductDropdown" style="display:none; position:absolute; top:100%; right:0; left:0; background:#ffffff; border:1.5px solid #a78bfa; border-radius:10px; box-shadow:0 12px 28px rgba(15,23,42,0.18); max-height:230px; overflow-y:auto; z-index:99999; margin-top:4px;"></div>
+                            <div id="layFutureSelectedInfo" style="display:none; margin-top:7px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:8px 11px; font-size:0.78rem; font-weight:700; color:#5b21b6; line-height:1.7;"></div>
                         </div>
+                        <div id="layFutureVariantChoices" style="display:none; grid-column:1 / -1; background:#faf5ff; border:1px solid #ede9fe; border-radius:12px; padding:11px 12px;"></div>
                         <div>
                             <label style="${labelStyle}">📏 المقاس</label>
-                            <input type="text" id="layFutureSize" placeholder="مثال: XL أو 42" style="${inputStyle}">
+                            <input type="text" id="layFutureSize" placeholder="مثال: XL أو 42" oninput="window.BayanLayaway.onFutureVariantBoxInput()" style="${inputStyle}">
                         </div>
                         <div>
                             <label style="${labelStyle}">🎨 اللون</label>
-                            <input type="text" id="layFutureColor" placeholder="مثال: أسود" style="${inputStyle}">
+                            <input type="text" id="layFutureColor" placeholder="مثال: أسود" oninput="window.BayanLayaway.onFutureVariantBoxInput()" style="${inputStyle}">
+                        </div>
+                        <div>
+                            <label style="${labelStyle}">🏷️ نوع السعر</label>
+                            <select id="layFuturePriceType" onchange="window.BayanLayaway.onFuturePriceTypeChange()" style="${inputStyle} background:#fff;">
+                                <option value="retail" selected>قطاعي</option>
+                                <option value="wholesale">جملة</option>
+                                <option value="cost">شراء</option>
+                            </select>
                         </div>
                         <div>
                             <label style="${labelStyle}">💰 السعر للقطعة *</label>
@@ -1125,7 +1462,18 @@
     }
 
     async function confirmCreateFutureBooking() {
+        const selection = getFutureSelection();
+        if (!selection) {
+            if (typeof showToast === 'function') showToast('⚠️ ابحث واختر صنفاً متسجلاً من النتائج أولاً — بعد الاختيار المربعات تفضل ظاهرة وقابلة للتعديل', 'warning');
+            document.getElementById('layFutureName')?.focus();
+            return null;
+        }
         const booking = await createFutureBooking({
+            productId: selection ? selection.productId : null,
+            variantIndex: selection ? selection.variantIndex : null,
+            barcode: selection ? selection.barcode : '',
+            priceType: document.getElementById('layFuturePriceType')?.value || (selection ? selection.priceType : 'retail'),
+            cost: selection ? selection.cost : 0,
             name: document.getElementById('layFutureName')?.value || '',
             size: document.getElementById('layFutureSize')?.value || '',
             color: document.getElementById('layFutureColor')?.value || '',
@@ -1163,7 +1511,7 @@
                 </div>
                 <div style="padding:16px 18px; font-size:0.86rem;">
                     <div style="margin-bottom:8px;"><b>👤 العميل:</b> ${escapeHtml(booking.customerName)} ${booking.customerPhone ? '(' + escapeHtml(booking.customerPhone) + ')' : ''}</div>
-                    ${isFutureBooking(booking) ? `<div style="margin-bottom:8px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:8px; padding:7px 10px; color:#5b21b6; font-weight:800;">🔮 حجز مستقبلي — الحاجة كانت غير موجودة بالمخزون، والاستكمال مش هيخصم مخزون.</div>` : ''}
+                    ${isFutureBooking(booking) ? `<div style="margin-bottom:8px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:8px; padding:7px 10px; color:#5b21b6; font-weight:800;">🔮 حجز مستقبلي — الاستكمال مش هيخصم مخزون.</div>` : ''}
                     <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:12px; line-height:1.8;">
                         <div>💰 إجمالي الفاتورة: <strong>${booking.totalAmount.toFixed(2)} ج.م</strong></div>
                         <div style="color:#0f766e;">🔖 الدفعة/العربون المسدد سابقاً (${escapeHtml(booking.createdDateISO)}): <strong>-${booking.depositPaid.toFixed(2)} ج.م</strong></div>
@@ -1240,6 +1588,7 @@
                 unit: it.unit || 'قطعة',
                 unitFactor: parseFloat(it.unitFactor) || 1,
                 price: itPrice,
+                priceType: it.priceType || null,
                 cost: itCost,
                 total: itTotal,
                 profit: itProfit,
@@ -1307,7 +1656,7 @@
                 </div>
                 <div style="padding:16px 18px; font-size:0.85rem;">
                     <div style="margin-bottom:10px;">${isFutureBooking(booking)
-                        ? '🔮 ده حجز مستقبلي لحاجة غير موجودة بالمخزون، فالإلغاء <b>مش هيرجع أي مخزون</b> (ما اتخصمش أصلاً).'
+                        ? '🔮 ده حجز مستقبلي من غير خصم مخزون، فالإلغاء <b>مش هيرجع أي مخزون</b> (ما اتخصمش أصلاً).'
                         : `سيتم فك الحجز وإعادة كافة القطع تلقائياً إلى رصيد <b>${escapeHtml(booking.warehouse)}</b>.`}</div>
                     ${booking.depositPaid > 0 ? `
                     <label style="display:flex; align-items:center; gap:8px; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:10px 12px; cursor:pointer; font-weight:800; color:#991b1b;">
@@ -1500,7 +1849,7 @@
                 ${(showCustomShopHeader && shopAddress) ? `<div style="font-size:11.5px; font-weight:900;">${escapeHtml(shopAddress)}</div>` : ''}
                 ${(showCustomShopHeader && shopPhone) ? `<div style="font-size:11.5px; font-weight:900;">📞 ${escapeHtml(shopPhone)}</div>` : ''}
                 <div style="font-size:${is57 ? '13.5px' : '15.5px'}; font-weight:900; border:2px solid #000000; display:inline-block; padding:3px 12px; margin-top:3px; border-radius:4px;">🔖 ${title}</div>
-                <div style="font-size:${is57 ? '12px' : '13px'}; font-weight:900; margin-top:4px;">رقم الحجز: #${escapeHtml(booking.id)}${futureBooking ? ' — 🔮 حجز مستقبلي (غير موجود بالمخزون حالياً)' : ''}</div>
+                <div style="font-size:${is57 ? '12px' : '13px'}; font-weight:900; margin-top:4px;">رقم الحجز: #${escapeHtml(booking.id)}${futureBooking ? ' — 🔮 حجز مستقبلي (من غير خصم مخزون)' : ''}</div>
             </div>
 
             <div style="border-top:2px dashed #000000; margin:5px 0;"></div>
@@ -1763,7 +2112,7 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
             }).join(' ، ');
 
             const typeBadge = isFutureBooking(b)
-                ? '<span style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">🔮 حجز مستقبلي — غير موجود بالمخزون</span>'
+                ? '<span style="background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">🔮 حجز مستقبلي — من غير خصم مخزون</span>'
                 : '<span style="background:#f0fdfa;color:#115e59;border:1px solid #99f6e4;padding:3px 9px;border-radius:7px;font-weight:900;font-size:0.75rem;">📦 من المخزون</span>';
 
             const statusBadge = b.status === 'completed'
@@ -1788,7 +2137,7 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
                         تاريخ الحجز: ${escapeHtml(b.createdDateISO)} | ينتهي: <b style="color:${isExp ? '#dc2626' : '#0f766e'};">${escapeHtml(b.expiresDateISO)}</b>
                     </div>
                 </div>
-                <div style="margin-top:8px; font-size:0.83rem; color:#334155; font-weight:700;">${isFutureBooking(b) ? '🔮' : '📦'} ${itemsTxt}${isFutureBooking(b) ? ' <span style="color:#6d28d9;">(بيانات يدوية — ما اتخصمش مخزون)</span>' : ''}</div>
+                <div style="margin-top:8px; font-size:0.83rem; color:#334155; font-weight:700;">${isFutureBooking(b) ? '🔮' : '📦'} ${itemsTxt}${isFutureBooking(b) ? ' <span style="color:#6d28d9;">(ما اتخصمش مخزون)</span>' : ''}</div>
                 <div style="margin-top:10px; padding-top:10px; border-top:1px dashed #e2e8f0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                     <div style="display:flex; gap:16px; flex-wrap:wrap; font-size:0.84rem; font-weight:800;">
                         <span>الإجمالي: <b>${b.totalAmount.toFixed(2)} ج.م</b></span>
@@ -1848,6 +2197,14 @@ ${includeButtons ? `<script>window.onload=function(){setTimeout(function(){windo
         openCreateFutureBookingModal,
         confirmCreateFutureBooking,
         createFutureBooking,
+        searchFutureProducts,
+        onFutureProductSearchInput,
+        selectFutureProduct,
+        selectFutureProductByIndex,
+        selectFutureVariant,
+        onFuturePriceTypeChange,
+        onFutureVariantBoxInput,
+        getFutureSelection,
         updateFuturePreview,
         isManager: isLayawayManager,
         isFutureBooking,
