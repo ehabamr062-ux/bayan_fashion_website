@@ -1,7 +1,7 @@
 {
   "version": "5.2.67",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-28T16:01:36.558Z",
+  "generatedAt": "2026-12-28T16:49:38.251Z",
   "fileCount": 65,
   "files": {
     "index.html": "f7c9260c70386ed520e5ebe4dab845d17c0fd8515d6d0de03db749e6c3545a67",
@@ -10,7 +10,7 @@
     "js/acc_partners.js": "a506a3e584efbc31ce572d72282e21fb186d448187a3a80fa16e0a927e1491aa",
     "js/acc_reports.js": "1637ad508b09371d0c94594a434d8b3fe36855144ef88aaf9784f9d9cd0747ca",
     "js/acc_vouchers.js": "b51d73520c2333ba616943f2f0168b47e26420342d567450e9a28b581289ebb1",
-    "js/app_backup.js": "2c9d81cc632e31bc599f70e858cd9f4c3677310f0155531d55070a18526f8ab5",
+    "js/app_backup.js": "256ee1cb012e460e50b2d8c8a6bab1473aefef04b3cbda2a3682fde455e19470",
     "js/app_export_share.js": "0554d047abfdf3904301d55adeec3a6e1de546d2e2d12fc096419c5906bd72ed",
     "js/app_license.js": "afc0ea62680c0e91e19e4aa53ba1563817de0c72eed1d832ab3f341409551925",
     "js/app_units_payments.js": "28214ea6dc73981f2865a94da15cbd1ffd97ca7743d59f2632ddfc164c94b338",
@@ -21,7 +21,7 @@
     "js/cloud_telemetry.js": "40b9da4945466a39ee37caf2df4b5fac630f941c384b002925744484dd10f31b",
     "js/core.js": "0d17b4371d822e6882de07e8b3f6dbd563f567029a560ae1aad3b45bf55804ce",
     "js/db_adapter.js": "911c7695b81a542338940410a4fe4395ad0e057904d98b38ab89aa4344795fae",
-    "js/employee_card.js": "8572bd1500f1eb431537a1357f2e6b22b2d3c496c05b957dab7381b02a2e7b1f",
+    "js/employee_card.js": "a32c667d169ca9490b674d2103603e0a0b2a579ae951c9262814c3d57d367414",
     "js/engine_invoices.js": "1b08011a25e1059b1b9d199582f82f1e2fd137c2f5b3a9ac68bc34441c97cb70",
     "js/fraud_radar.js": "97ce59cabf75e760ec36bdc5faa32796a6c946cb8f03218bec17041a8f0465bd",
     "js/history_enhancements.js": "715dd2e35036a630f833d01fd5a8feaecac09642e0ad968f6f06fb53ddfbcdb7",
