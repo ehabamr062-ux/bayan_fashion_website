@@ -587,11 +587,11 @@ test('ربط صريح بحساب الدخول: أسماء مختلفة، منع 
   const settings = fs.readFileSync(path.join(root, 'js/settings.js'), 'utf8');
   assert.match(settings, /BayanEmployeeCardLink\.clearUserLink\(deletedId\)/);
   const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(index, /js\/employee_card\.js\?v=5\.2\.108/);
-  assert.match(index, /js\/app_backup\.js\?v=5\.2\.108/);
+  assert.match(index, /js\/employee_card\.js\?v=5\.2\.110/);
+  assert.match(index, /js\/app_backup\.js\?v=5\.2\.110/);
   assert.match(index, /js\/settings\.js\?v=5\.2\.106/);
   const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
-  assert.match(sw, /bayan-pos-v5\.2\.108/);
+  assert.match(sw, /bayan-pos-v5\.2\.110/);
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
   assert.match(workflow, /concurrency:\s*\n\s*group: hot-patch-manifest-main\s*\n\s*cancel-in-progress: false/);
 });
@@ -853,4 +853,35 @@ test('أكتر من فترة حضور في نفس اليوم: اختيار جد�
   assert.equal(periods.length, 2);
   assert.equal(periods[1].check_in, '16:00');
   assert.equal(periods[1].check_out, '20:00');
+});
+
+test('خطأ غير متوقع في التحقق: الأزرار ترجع شغالة والحضور ما يتقفلش، وإعادة المحاولة تنجح', async () => {
+  const { db, sandbox, prompt, today } = await setupInsideCashier();
+  let logoutCalls = 0;
+  assert.equal(prompt.beforeLogout(() => { logoutCalls++; }), true);
+  let overlay = sandbox.document.getElementById('empLogoutAttendanceOverlay');
+  const originalVerify = sandbox.BayanSecurity.verifyPin;
+  sandbox.BayanSecurity.verifyPin = () => { throw new Error('boom'); };
+  let password = sandbox.document.getElementById('empLogoutPassword');
+  password.value = 'ahmed-pass';
+  overlay.querySelectorAll('[data-logout-att-action]').find(b => b.action === 'checkout').click();
+  await tick(); await tick();
+  // لا قفل حضور ولا خروج، والنافذة رجعت برسالة واضحة وأزرار مفتوحة.
+  assert.equal(logoutCalls, 0);
+  assert.equal(rows(db, 'SELECT check_out FROM employee_attendance WHERE employee_id=? AND work_date=?;', [emp.id, today])[0].check_out, null);
+  overlay = sandbox.document.getElementById('empLogoutAttendanceOverlay');
+  assert.ok(overlay);
+  assert.match(overlay.innerHTML, /حصل خطأ غير متوقع/);
+  const buttons = overlay.querySelectorAll('[data-logout-att-action]');
+  assert.deepEqual(buttons.map(b => b.action), ['checkout', 'leave', 'cancel']);
+  assert.ok(buttons.every(b => !b.disabled));
+  assert.doesNotMatch(buttons.find(b => b.action === 'checkout').textContent, /جاري التحقق/);
+  // إعادة المحاولة بعد زوال الخطأ تقفل الحضور وتخرج مرة واحدة.
+  sandbox.BayanSecurity.verifyPin = originalVerify;
+  password = sandbox.document.getElementById('empLogoutPassword');
+  password.value = 'ahmed-pass';
+  buttons.find(b => b.action === 'checkout').click();
+  await tick(); await tick();
+  assert.equal(logoutCalls, 1);
+  assert.match(rows(db, 'SELECT check_out FROM employee_attendance WHERE employee_id=? AND work_date=?;', [emp.id, today])[0].check_out, /^\d{2}:\d{2}$/);
 });

@@ -2392,14 +2392,34 @@ window.checkUnsavedDataInAllTabs = function() {
 try {
     const electron = window.require ? window.require('electron') : (typeof require !== 'undefined' ? require('electron') : null);
     if (electron && electron.ipcRenderer) {
+        let attendanceQuitPromptOpen = false;
+        let quitFlowActive = false;
+        let quitContinuing = false;
         electron.ipcRenderer.on('trigger-backup-before-quit', async () => {
+            // لو نافذة الحضور مفتوحة أصلاً وضغط X تاني، نلغي مهلة القفل ونسيب النافذة مكانها.
+            if (attendanceQuitPromptOpen) {
+                electron.ipcRenderer.send('cancel-quit');
+                return;
+            }
+            // حارس قفل واحد: ضغطة X تانية أثناء النسخ/القفل ما تبدأش مساراً تانياً فوق الأول.
+            if (quitFlowActive) return;
+            quitFlowActive = true;
             // 1. فحص هل هناك أي بيانات غير محفوظة في التبويبات المفتوحة قبل أي شيء
-            const unsaved = (typeof window.checkUnsavedDataInAllTabs === 'function')
-                ? window.checkUnsavedDataInAllTabs()
-                : null;
+            let unsaved = null;
+            try {
+                unsaved = (typeof window.checkUnsavedDataInAllTabs === 'function')
+                    ? window.checkUnsavedDataInAllTabs()
+                    : null;
+            } catch (unsavedErr) {
+                console.error('Unsaved data check before quit error:', unsavedErr);
+                quitFlowActive = false;
+                electron.ipcRenderer.send('cancel-quit');
+                return;
+            }
 
             if (unsaved && unsaved.hasUnsaved) {
                 // إلغاء الإغلاق فوراً
+                quitFlowActive = false;
                 if (electron && electron.ipcRenderer) electron.ipcRenderer.send('cancel-quit');
 
                 // التوجه والرجوع التلقائي للتبويب المفتوح الذي يحتوي على البيانات غير المحفوظة
@@ -2420,7 +2440,15 @@ try {
                 return;
             }
 
-            // 2. إذا كانت كافة البيانات محفوظة، نقوم بالنسخ الاحتياطي فقط إذا كان مفعلاً صراحة
+            // 2. علامة X زي زرار «خروج» بالضبط: لو الكاشير مسجل حضور ولسه الوردية
+            // مفتوحة، نلغي القفل فوراً (عشان مهلة main.js ما تقفلش البرنامج وهو بيختار)
+            // ونعرض نفس نافذة تسجيل خروج الحضور. الاختيار اللي بيكمل القفل يرجع هنا
+            // فيتعمل النسخ الاحتياطي والإغلاق النظيف قبل proceed-quit.
+            const continueQuitAfterAttendance = async () => {
+            if (quitContinuing) return;
+            quitContinuing = true;
+            attendanceQuitPromptOpen = false;
+            // 3. إذا كانت كافة البيانات محفوظة، نقوم بالنسخ الاحتياطي فقط إذا كان مفعلاً صراحة
             try {
                 let shouldBackup = false;
                 try {
@@ -2461,6 +2489,37 @@ try {
                     }
                 } catch(e) {}
             }
+            };
+            const attendancePrompt = window.BayanEmployeeAttendancePrompt;
+            if (attendancePrompt && typeof attendancePrompt.beforeLogout === 'function') {
+                attendanceQuitPromptOpen = true;
+                let promptShown = false;
+                try {
+                    promptShown = attendancePrompt.beforeLogout(() => {
+                        continueQuitAfterAttendance();
+                    });
+                } catch (attendanceErr) {
+                    console.error('Attendance check before quit error:', attendanceErr);
+                    promptShown = false;
+                }
+                if (promptShown) {
+                    electron.ipcRenderer.send('cancel-quit');
+                    // إلغاء النافذة من زرار «إلغاء والرجوع للشغل» بيقفلها من غير callback،
+                    // فنحرر الحارس لما تختفي عشان ضغطة X اللي بعدها تشتغل من جديد.
+                    const releaseGuard = () => {
+                        if (!document.getElementById('empLogoutAttendanceOverlay')) {
+                            attendanceQuitPromptOpen = false;
+                            if (!quitContinuing) quitFlowActive = false;
+                            return;
+                        }
+                        setTimeout(releaseGuard, 250);
+                    };
+                    setTimeout(releaseGuard, 250);
+                    return;
+                }
+                attendanceQuitPromptOpen = false;
+            }
+            await continueQuitAfterAttendance();
         });
     }
 } catch (e) {

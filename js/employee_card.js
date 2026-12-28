@@ -954,9 +954,11 @@
                 }
                 if (action !== 'checkout') return;
                 busy = true;
+                const checkoutLabel = btn.textContent;
                 ov.querySelectorAll('[data-logout-att-action]').forEach(b => { b.disabled = true; });
                 if (passwordEl) passwordEl.disabled = true;
                 btn.textContent = 'جاري التحقق...';
+                try {
                 const verification = await verifyCurrentUserPassword(enteredPassword);
                 if (!verification.ok) {
                     const msg = verification.reason === 'locked'
@@ -985,6 +987,22 @@
                 }
                 attendanceToast('اتسجل خروج حضورك الساعة ' + time + ' ✅', 'success');
                 finishLogout();
+                } catch (checkoutErr) {
+                    // خطأ غير متوقع في التحقق أو الحفظ: ما نقفلش حضور ولا نخرج،
+                    // ونرجع النافذة شغالة عشان يقدر يعيد المحاولة أو يلغي.
+                    console.error('Logout attendance checkout error:', checkoutErr);
+                    const msg = 'حصل خطأ غير متوقع، فما اتأكدناش من قفل الحضور ولسه ما خرجتش من البرنامج. جرّب تاني أو إلغاء والرجوع للشغل.';
+                    try {
+                        renderLogoutAttendancePrompt(state, proceedLogout, msg);
+                    } catch (renderErr) {
+                        busy = false;
+                        ov.querySelectorAll('[data-logout-att-action]').forEach(b => { b.disabled = false; });
+                        if (passwordEl) passwordEl.disabled = false;
+                        btn.textContent = checkoutLabel;
+                        if (typeof attendanceToast === 'function') attendanceToast(msg, 'error');
+                        else if (typeof alert === 'function') alert(msg);
+                    }
+                }
             });
         });
         const passwordEl = document.getElementById('empLogoutPassword');
