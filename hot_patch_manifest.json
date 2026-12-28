@@ -1,10 +1,10 @@
 {
   "version": "5.2.66",
   "minNativeVersion": "5.2.1",
-  "generatedAt": "2026-12-28T14:21:27.348Z",
+  "generatedAt": "2026-12-28T14:43:56.341Z",
   "fileCount": 64,
   "files": {
-    "index.html": "8b3b95b77af00d4cc3e0bf01331e95774a894daa8db1f6b514d1662f04a2d1c5",
+    "index.html": "097f7cac327ab953f767df6a91be590ff320767c772454a233599ab687ff16f8",
     "version.json": "a8fb7f622e64c2e344522196758b7a128237352a388493f1d590a31669bedbe2",
     "js/acc_invoices.js": "440f7f93e15b4ae7c7c7166b678a8bcb0d26c09e1a0c9093cd3ab07996ec44d4",
     "js/acc_partners.js": "a506a3e584efbc31ce572d72282e21fb186d448187a3a80fa16e0a927e1491aa",
@@ -21,7 +21,7 @@
     "js/cloud_telemetry.js": "40b9da4945466a39ee37caf2df4b5fac630f941c384b002925744484dd10f31b",
     "js/core.js": "cba4e94f5483b66ea9d910cdadf36760df12c24af1ce29bad8586fd8ae498c63",
     "js/db_adapter.js": "911c7695b81a542338940410a4fe4395ad0e057904d98b38ab89aa4344795fae",
-    "js/employee_card.js": "d77e36bbbba314d28b60ab24495a457d227ec9fdb4c1bc3f7ceabffe781d11a2",
+    "js/employee_card.js": "8ee136c959622b73bf3db37b192ab16f3d897fb99b8850a61c5fc07087008c64",
     "js/engine_invoices.js": "1b08011a25e1059b1b9d199582f82f1e2fd137c2f5b3a9ac68bc34441c97cb70",
     "js/fraud_radar.js": "97ce59cabf75e760ec36bdc5faa32796a6c946cb8f03218bec17041a8f0465bd",
     "js/history_enhancements.js": "715dd2e35036a630f833d01fd5a8feaecac09642e0ad968f6f06fb53ddfbcdb7",
@@ -65,7 +65,7 @@
     "css/premium.css": "8f21e5f73737949644c9d6d2293047af29f6fe9c765f9efa41fb028c4dd22b50",
     "css/sales_pos.css": "f4852acd2791e2328567ae11b5b8c62ed800f9601b3ad6c01f3feefab87916f1",
     "css/scrollbars.css": "0e70826796b7738a3b2e4ed301a989c78488db927027b3c856638843473610eb",
-    "css/theme_base.css": "6a08a38b38ee3d94d6ba10223ba4e2d5a07e54eea8079838e33455ef1ce241e3",
+    "css/theme_base.css": "2a58095ae53377ffeffffb030c76213f0aceeac8d8d2df4532acd6743388d6b4",
     "css/treasury_audit.css": "1e38f65820ea2e63bc068f9c870734d3a1d1c12b6a0152936837e733b99579f9",
     "css/ui_modals.css": "dcbda90237bae3dc715f8bf1e9d12b0126ccb7c0d7dc2badb33257b5840e8e4a"
   }
