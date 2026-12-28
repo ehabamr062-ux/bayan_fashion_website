@@ -493,3 +493,105 @@ test('الصلاحية والحضور في SQLite بعد إعادة فتح ال�
   assert.equal(restoredAtt.check_in, '09:05');
   assert.equal(restoredAtt.check_out, '17:10');
 });
+
+test('ربط صريح بحساب الدخول: أسماء مختلفة، منع التكرار، fallback قديم، وحفظ SQLite والنسخ الاحتياطي', async () => {
+  const { SQL, db, sandbox } = await makeSandbox();
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+  // إنشاء الجداول بنفس مسار القسم (فيه migration عمود linked_user_id).
+  assert.equal(prompt._test.context().state.kind, 'unlinked');
+  const empCols = rows(db, 'PRAGMA table_info(employees);').map(c => c.name);
+  assert.ok(empCols.includes('linked_user_id'), 'عمود الربط الصريح موجود في SQLite');
+
+  const cashier = { id: 42, name: 'حساب الكاشير', username: 'cashier42', role: 'cashier', permissions: { general: {} } };
+  const other = { id: 43, name: 'زميل تاني', role: 'cashier', permissions: { general: {} } };
+  const manager = { id: 1, name: 'المدير', role: 'admin' };
+  sandbox.users = [manager, cashier, other];
+  // القائمة للمدير: غير المدير فقط.
+  assert.deepEqual(prompt._test.linkableUsers().map(u => u.id), [42, 43]);
+
+  // موظف اسمه واسم السيلز مختلفين تماماً عن اسم الحساب، لكن مربوط صراحة به.
+  db.run(
+    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name,linked_user_id) VALUES (?,?,?,?,?,?,?,?,?);',
+    [10, 'محمود السيد', 7000, '09:00', 8, 0, 1, 'محمود بيع', '42']
+  );
+  sandbox.currentUser = cashier;
+  assert.equal(prompt._test.currentCashierEmployee().id, 10, 'الربط الصريح يعرّف الكاشير رغم اختلاف الأسماء');
+  // نافذة الحضور تعمل والقسم مخفي عنه (لا صلاحية إظهار).
+  assert.equal(prompt.canViewEmployeeCard(), false);
+  assert.equal(prompt._test.context().state.kind, 'not-in');
+  assert.equal(prompt._test.context().state.emp.id, 10);
+
+  // مستخدم آخر لا يأخذ كرته، حتى لو اسمه يطابق اسم الموظف.
+  sandbox.currentUser = { ...other, name: 'محمود السيد' };
+  sandbox.users = [manager, cashier, sandbox.currentUser];
+  assert.equal(prompt._test.currentCashierEmployee(), null, 'موظف مربوط بحساب آخر لا يظهر بالاسم لغيره');
+
+  // منع ربط نفس الحساب بموظف ثانٍ على مستوى قاعدة البيانات.
+  assert.throws(() => db.run(
+    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name,linked_user_id) VALUES (?,?,?,?,?,?,?,?,?);',
+    [11, 'موظف تاني', 5000, '09:00', 8, 0, 1, 'تاني', '42']
+  ), /UNIQUE|constraint/i);
+
+  // fallback الاسم القديم يعمل عند غياب ربط صريح.
+  db.run(
+    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name,linked_user_id) VALUES (?,?,?,?,?,?,?,?,?);',
+    [12, 'زميل تاني', 5000, '09:00', 8, 0, 1, 'زميل', null]
+  );
+  sandbox.currentUser = other;
+  sandbox.users = [manager, cashier, other];
+  assert.equal(prompt._test.currentCashierEmployee().id, 12, 'الربط القديم بالاسم لسه شغال');
+
+  // حساب مجمّد أو محذوف أثناء الجلسة لا يسجل حضوراً.
+  sandbox.currentUser = cashier;
+  sandbox.users = [manager, { ...cashier, isFrozen: true }, other];
+  assert.equal(prompt._test.currentCashierEmployee(), null, 'المجمّد لا يأخذ كارتاً');
+  sandbox.users = [manager, other];
+  assert.equal(prompt._test.currentCashierEmployee(), null, 'المحذوف لا يأخذ كارتاً');
+
+  // حذف الحساب من الإعدادات يمسح الربط من الكارت.
+  sandbox.users = [manager, cashier, other];
+  assert.equal(sandbox.window.BayanEmployeeCardLink.clearUserLink(42), true);
+  assert.equal(rows(db, 'SELECT linked_user_id FROM employees WHERE id=10;')[0].linked_user_id, null);
+  // إعادة الربط للحفظ والنسخ الاحتياطي.
+  db.run('UPDATE employees SET linked_user_id=? WHERE id=10;', ['42']);
+
+  // تصدير SQLite وإعادة فتحها: الربط يرجع من القاعدة.
+  const reopened = new SQL.Database(db.export());
+  assert.equal(rows(reopened, 'SELECT linked_user_id FROM employees WHERE id=10;')[0].linked_user_id, '42');
+
+  // النسخ الاحتياطي بالدوال الحقيقية يحمل الربط، والاستعادة ترجعه.
+  sandbox.BayanSQLite.db = reopened;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8'), sandbox);
+  const payload = await sandbox.window.compileBayanBackupPayload();
+  assert.equal(payload.employees.find(e => e.id === 10).linked_user_id, '42');
+  const restoredDb = new SQL.Database();
+  sandbox.BayanSQLite.db = restoredDb;
+  assert.equal(sandbox._restoreEmployeeTables(payload), true);
+  assert.equal(rows(restoredDb, 'SELECT linked_user_id FROM employees WHERE id=10;')[0].linked_user_id, '42');
+
+  // ربط مكرر داخل نسخة احتياطية: الأول يحتفظ به والثاني من غير ربط، من غير ما الاستعادة تقع.
+  const dupPayload = JSON.parse(JSON.stringify(payload));
+  dupPayload.employees.push({ ...dupPayload.employees.find(e => e.id === 10), id: 13, name: 'نسخة مكررة' });
+  const dupDb = new SQL.Database();
+  sandbox.BayanSQLite.db = dupDb;
+  assert.equal(sandbox._restoreEmployeeTables(dupPayload), true);
+  assert.equal(rows(dupDb, 'SELECT linked_user_id FROM employees WHERE id=10;')[0].linked_user_id, '42');
+  assert.equal(rows(dupDb, 'SELECT linked_user_id FROM employees WHERE id=13;')[0].linked_user_id, null);
+
+  // النموذج والرسالة وحذف المستخدم موصولين في الكود.
+  const employeeCard = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(employeeCard, /حساب الدخول المرتبط/);
+  assert.match(employeeCard, /مش مربوط بحساب/);
+  assert.match(employeeCard, /كارت موظف > تعديل الموظف > «حساب الدخول المرتبط» > يختار حسابك > حفظ/);
+  assert.match(employeeCard, /حساب واحد ما ينفعش يرتبط بموظفين/);
+  const settings = fs.readFileSync(path.join(root, 'js/settings.js'), 'utf8');
+  assert.match(settings, /BayanEmployeeCardLink\.clearUserLink\(deletedId\)/);
+  const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(index, /js\/employee_card\.js\?v=5\.2\.106/);
+  assert.match(index, /js\/app_backup\.js\?v=5\.2\.106/);
+  assert.match(index, /js\/settings\.js\?v=5\.2\.106/);
+  const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
+  assert.match(sw, /bayan-pos-v5\.2\.106/);
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
+  assert.match(workflow, /concurrency:\s*\n\s*group: hot-patch-manifest-main\s*\n\s*cancel-in-progress: false/);
+});

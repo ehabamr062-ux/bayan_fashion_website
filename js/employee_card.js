@@ -103,19 +103,74 @@
     function normalizeIdentity(value) {
         return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
     }
-    // الكاشير لا يرى قائمة الموظفين أبداً: إما كرته وحده لو اسمه مربوط بموظف واحد،
+    function isManagerAccount(user) {
+        if (!user) return false;
+        const role = String(user.role || '').toLowerCase().trim();
+        return role === 'admin' || role === 'manager' || role === 'owner' ||
+            role === 'مدير' || role === 'مدير النظام' || user.isAdmin === true ||
+            String(user.id) === 'admin' || String(user.id) === '1';
+    }
+    function appUsers() {
+        return (typeof window.users !== 'undefined' && Array.isArray(window.users)) ? window.users : [];
+    }
+    // حسابات الدخول القابلة للربط بموظف: كل مستخدمي البرنامج ما عدا المدير.
+    // لا نعرض أي كلمة مرور أو رقم سري، الاسم واسم الدخول فقط.
+    function linkableUsers() {
+        return appUsers().filter(u => u && u.id != null && !isManagerAccount(u));
+    }
+    function userDisplayName(user) {
+        if (!user) return '';
+        const name = String(user.name || '').trim();
+        const username = String(user.username || '').trim();
+        if (name && username && normalizeIdentity(name) !== normalizeIdentity(username)) {
+            return name + ' (' + username + ')';
+        }
+        return name || username || ('حساب ' + user.id);
+    }
+    function linkedUserIdOf(emp) {
+        const v = emp && emp.linked_user_id;
+        return (v == null || String(v).trim() === '') ? null : String(v).trim();
+    }
+    // الكاشير لا يرى قائمة الموظفين أبداً: إما كرته وحده لو مربوط بموظف واحد،
     // أو شاشة رقم سري عامة من غير أي اسم لو الربط غير مؤكد.
+    // الربط الصريح linked_user_id هو الحكم الأول، حتى لو الأسماء مختلفة تماماً.
+    // الاسم القديم fallback للتركيبات القديمة فقط، وموظف مربوط صراحة بحساب
+    // آخر لا يظهر لمستخدم مختلف لمجرد تشابه الاسم.
     function currentCashierEmployee(list) {
         if (isManager()) return null;
         const u = currentAppUser();
-        const identities = [u && u.name, u && u.username].map(normalizeIdentity).filter(Boolean);
-        if (!identities.length) return null;
+        if (!u || u.id == null) return null;
+        // أحدث نسخة من الحساب تحكم: حساب اتحذف أو اتجمّد أثناء الجلسة لا يسجل حضوراً.
+        const users = appUsers();
+        let fresh = u;
+        if (users.length) {
+            const found = users.find(x => x && x.id != null && String(x.id) === String(u.id));
+            if (!found) return null;
+            fresh = found;
+        }
+        if (fresh.isFrozen || isManagerAccount(fresh)) return null;
         const employees = Array.isArray(list) ? list : (listEmployees() || []);
-        const matches = employees.filter(emp =>
+        const explicit = employees.filter(emp => linkedUserIdOf(emp) === String(fresh.id));
+        if (explicit.length === 1) return explicit[0];
+        if (explicit.length > 1) return null;
+        const identities = [fresh.name, fresh.username].map(normalizeIdentity).filter(Boolean);
+        if (!identities.length) return null;
+        const matches = employees.filter(emp => !linkedUserIdOf(emp) && (
             identities.includes(normalizeIdentity(emp.name)) ||
-            identities.includes(normalizeIdentity(emp.salesperson_name)));
+            identities.includes(normalizeIdentity(emp.salesperson_name))));
         return matches.length === 1 ? matches[0] : null;
     }
+    // عند حذف حساب دخول من الإعدادات نمسح ربطه من كارت الموظف حتى لا يبقى ربط وهمي.
+    window.BayanEmployeeCardLink = {
+        clearUserLink: function (userId) {
+            if (userId == null || !ensureTables()) return false;
+            try {
+                db().run('UPDATE employees SET linked_user_id = NULL WHERE linked_user_id = ?;', [String(userId)]);
+                markDirty();
+                return true;
+            } catch (e) { console.error('[EmployeeCard link]', e); return false; }
+        }
+    };
     // بصمة الرقم السري (لا يُحفظ الرقم نفسه أبداً في القاعدة أو النسخة الاحتياطية)
     function pinHash(pin) {
         const text = 'bayan-employee-attendance-pin-v1|' + String(pin || '');
@@ -170,6 +225,9 @@
         if (!empCols.includes('attendance_pin_hash')) d.run('ALTER TABLE employees ADD COLUMN attendance_pin_hash TEXT;');
         // صورة الموظف/الكاشير المصغرة (data URL صغيرة) داخل نفس جدول الموظفين
         if (!empCols.includes('photo_data')) d.run('ALTER TABLE employees ADD COLUMN photo_data TEXT;');
+        // ربط صريح بحساب دخول البرنامج: المدير يختاره من قائمة في نموذج الموظف،
+        // ويتحفظ في SQLite نفسها. نص لأن أرقام الحسابات قد تأتي رقماً أو نصاً.
+        if (!empCols.includes('linked_user_id')) d.run('ALTER TABLE employees ADD COLUMN linked_user_id TEXT;');
         // السلف والمكافآت: سجلات حقيقية في قاعدة البيانات تدخل النسخ الاحتياطي والاستعادة
         d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -225,6 +283,13 @@
             'CREATE INDEX IF NOT EXISTS idx_tx_return_period_cover ON transactions(originalInvoiceId, dateISO, type, status, invoiceId, total);'
         ];
         indexes.forEach(sql => { try { d.run(sql); } catch (e) { console.error('[EmployeeCard index]', e); } });
+        // حساب دخول واحد لا يرتبط بموظفين: فهرس فريد جزئي على الربط الصريح فقط.
+        // لو قاعدة قديمة فيها تكرار أصلاً يفشل إنشاؤه بأمان ويفضل فحص الحفظ في النموذج هو الحكم.
+        try {
+            d.run("CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_linked_user ON employees(linked_user_id) WHERE linked_user_id IS NOT NULL AND linked_user_id <> '';");
+        } catch (e) {
+            try { d.run('CREATE INDEX IF NOT EXISTS idx_employees_linked_user_lookup ON employees(linked_user_id);'); } catch (e2) { }
+        }
         tablesReady = true;
         markDirty();
         return true;
@@ -444,6 +509,10 @@
         if (emp && !isManager()) {
             const own = currentCashierEmployee();
             if (own && String(own.id) !== String(emp.id)) emp = null;
+            // موظف مربوط صراحة بحساب آخر لا يسجل برقمه السري من حساب مختلف.
+            const lid = linkedUserIdOf(emp);
+            const me = currentAppUser();
+            if (lid && (!me || lid !== String(me.id))) emp = null;
         }
         if (!emp) {
             const key = pendingPinAction.attemptKey || 'pin-only';
@@ -584,7 +653,7 @@
         } else if (state.kind === 'inactive') {
             icon = '⛔';
             title = 'الحضور مش متسجل';
-            text = 'حسابك مربوط بموظف موقوف في كارت الموظف، فمش هنسجل حضور. المدير لازم يفعّل الموظف أو يربط اسم الحساب بموظف واحد شغال. تقدر تكمل للبرنامج دلوقتي.';
+            text = 'حسابك مربوط بموظف موقوف في كارت الموظف، فمش هنسجل حضور. المدير لازم يفعّل الموظف من كارت موظف > تعديل الموظف. تقدر تكمل للبرنامج دلوقتي.';
             actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
         } else if (state.kind === 'invalid') {
             icon = '⚠️';
@@ -594,7 +663,7 @@
         } else {
             icon = '🔗';
             title = 'الحساب مش مربوط بموظف';
-            text = 'حسابك مش مربوط بموظف واحد بالضبط في كارت الموظف، فمش هنسجل حضور لشخص غلط. المدير لازم يربط اسم الحساب بموظف واحد هناك. تقدر تكمل للبرنامج دلوقتي من غير تسجيل حضور.';
+            text = 'حسابك لسه مش مربوط بكارت موظف، فمش هنسجل حضور لشخص غلط. المدير يربطه مرة واحدة كده: كارت موظف > تعديل الموظف > «حساب الدخول المرتبط» > يختار حسابك > حفظ. وبعدها اخرج وادخل تاني وهتظهر لك نافذة تسجيل الحضور. تقدر تكمل للبرنامج دلوقتي من غير تسجيل حضور.';
             actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
         }
 
@@ -922,6 +991,8 @@
             verifyCurrentUserPassword,
             fetchFreshCurrentUserRecord,
             doCheckOut,
+            currentCashierEmployee,
+            linkableUsers,
             saveAttendance,
             getAttendance,
             todayStr
@@ -1421,6 +1492,7 @@
                 <div class="emp-row"><span>اليوم / الساعة / الدقيقة</span><b>${money(r.day)} / ${money(r.hour)} / ${money(r.minute)}</b></div>
                 <div class="emp-row"><span>النهاردة</span><b>${esc(todayTxt)}</b></div>
                 <div class="emp-row"><span>رقم الحضور السري</span><b>${emp.attendance_pin_hash ? 'محفوظ ✓' : 'لسه ما اتضبطش'}</b></div>
+            <div class="emp-row"><span>حساب الدخول المرتبط</span><b>${(() => { const lid = linkedUserIdOf(emp); if (!lid) return 'مش مربوط بحساب'; const acc = linkableUsers().find(u => String(u.id) === lid); return acc ? esc(userDisplayName(acc)) + ' ✓' : '⚠️ حساب غير موجود — عدّل الموظف واختر حساباً'; })()}</b></div>
                 <div class="emp-actions">
                     <button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 دخول</button>
                     <button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 خروج</button>
@@ -1536,9 +1608,31 @@
             const rows = query('SELECT * FROM employees WHERE id = ?;', [id]);
             if (rows.length) emp = rows[0];
         }
+        // قائمة الربط الصريح: المدير يختار حساب الدخول بدل مطابقة الأسماء.
+        const currentLinkedId = linkedUserIdOf(emp);
+        const allEmployees = listEmployees() || [];
+        const linkOptions = ['<option value="">مش مربوط بحساب</option>'];
+        let currentLinkShown = !currentLinkedId;
+        linkableUsers().forEach(u => {
+            const uid = String(u.id);
+            const owner = allEmployees.find(e => linkedUserIdOf(e) === uid && String(e.id) !== String(id || ''));
+            let label = userDisplayName(u);
+            if (u.isFrozen) label += ' — مجمّد';
+            if (owner) label += ' — مربوط بـ«' + owner.name + '»';
+            const selected = currentLinkedId === uid;
+            if (selected) currentLinkShown = true;
+            const disabled = u.isFrozen && !selected;
+            linkOptions.push(`<option value="${esc(uid)}" ${selected ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${esc(label)}</option>`);
+        });
+        if (!currentLinkShown) {
+            // الحساب المرتبط اتحذف أو بقى مديراً: نعرضه كتحذير والحفظ يطلب اختياراً صحيحاً.
+            linkOptions.push(`<option value="${esc(currentLinkedId)}" selected>⚠️ حساب مرتبط غير موجود دلوقتي — اختر حساباً أو «مش مربوط بحساب»</option>`);
+        }
         document.getElementById('empCardForm').innerHTML = `
         <form class="emp-form" onsubmit="return window.empCardSave(event, ${id || 'null'})">
             <label>اسم الموظف<input id="empFName" required value="${esc(emp.name)}" placeholder="مثال: أحمد"></label>
+            <label>حساب الدخول المرتبط<select id="empFLinkedUser" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem">${linkOptions.join('')}</select>
+            <span style="font-size:.82rem;font-weight:600;color:#64748b">اختار حساب الكاشير اللي بيدخل بيه البرنامج، وبكده حضوره يتسجل في الكارت ده على طول حتى لو اسم الحساب مختلف عن اسم الموظف.</span></label>
             <div>
                 <div style="font-weight:900;font-size:.9rem;margin-bottom:7px">صورة الموظف / الكاشير</div>
                 <div class="emp-photo-field">
@@ -1613,19 +1707,49 @@
         }
         const dup = query('SELECT id, name FROM employees WHERE id IS NOT ? AND COALESCE(NULLIF(TRIM(salesperson_name), \'\'), name) = ?;', [id || -1, salesName]);
         if (dup.length && !confirm('اسم السيلز «' + salesName + '» مربوط بالموظف «' + dup[0].name + '» أصلاً، والمبيعات هتتحسب للاتنين. أكمل؟')) return false;
+        // الربط الصريح: حساب موجود غير مدير، وحساب واحد لموظف واحد بس.
+        const oldEmpForLink = id ? getEmp(id) : null;
+        const oldLinkedUserId = linkedUserIdOf(oldEmpForLink);
+        const linkedEl = document.getElementById('empFLinkedUser');
+        // غياب عنصر الربط من النموذج لا يمسح الربط الحالي.
+        const linkedUserId = linkedEl ? (linkedEl.value ? String(linkedEl.value).trim() : null) : oldLinkedUserId;
+        if (linkedUserId) {
+            const account = linkableUsers().find(u => String(u.id) === linkedUserId);
+            if (!account) {
+                alert('حساب الدخول المختار مش موجود دلوقتي. اختر حساباً من القائمة أو «مش مربوط بحساب» واحفظ تاني.');
+                return false;
+            }
+            if (account.isFrozen && linkedUserId !== oldLinkedUserId) {
+                alert('حساب «' + userDisplayName(account) + '» مجمّد، فمش هنربطه بموظف جديد. فعّل الحساب الأول من الإعدادات > المستخدمين.');
+                return false;
+            }
+            const linkOwner = query(
+                'SELECT id, name FROM employees WHERE id IS NOT ? AND linked_user_id = ?;', [id || -1, linkedUserId]);
+            if (linkOwner.length) {
+                alert('حساب «' + userDisplayName(account) + '» مربوط أصلاً بالموظف «' + linkOwner[0].name +
+                    '». حساب واحد ما ينفعش يرتبط بموظفين. فك الربط من كارت «' + linkOwner[0].name + '» الأول لو عايز تنقله.');
+                return false;
+            }
+        }
         const now = new Date().toISOString();
         const d = db();
-        if (id) {
-            const oldEmp = getEmp(id);
-            const finalPinHash = clearPin ? null : (newPinHash || (oldEmp ? oldEmp.attendance_pin_hash || null : null));
-            const finalPhoto = pendingEmployeePhoto === undefined
-                ? (oldEmp && validEmployeePhoto(oldEmp.photo_data) ? oldEmp.photo_data : null)
-                : pendingEmployeePhoto;
-            d.run('UPDATE employees SET name=?, monthly_salary=?, shift_start=?, work_hours=?, commission_pct=?, is_active=?, late_grace_minutes=?, weekly_off_day=?, hourly_rate=?, pay_mode=?, salesperson_name=?, attendance_pin_hash=?, photo_data=?, updated_at=? WHERE id=?;',
-                [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, finalPinHash, finalPhoto, now, id]);
-        } else {
-            d.run('INSERT INTO employees (name, monthly_salary, shift_start, work_hours, commission_pct, is_active, late_grace_minutes, weekly_off_day, hourly_rate, pay_mode, salesperson_name, attendance_pin_hash, photo_data, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
-                [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, newPinHash, validEmployeePhoto(pendingEmployeePhoto) ? pendingEmployeePhoto : null, now, now]);
+        try {
+            if (id) {
+                const oldEmp = oldEmpForLink;
+                const finalPinHash = clearPin ? null : (newPinHash || (oldEmp ? oldEmp.attendance_pin_hash || null : null));
+                const finalPhoto = pendingEmployeePhoto === undefined
+                    ? (oldEmp && validEmployeePhoto(oldEmp.photo_data) ? oldEmp.photo_data : null)
+                    : pendingEmployeePhoto;
+                d.run('UPDATE employees SET name=?, monthly_salary=?, shift_start=?, work_hours=?, commission_pct=?, is_active=?, late_grace_minutes=?, weekly_off_day=?, hourly_rate=?, pay_mode=?, salesperson_name=?, attendance_pin_hash=?, photo_data=?, linked_user_id=?, updated_at=? WHERE id=?;',
+                    [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, finalPinHash, finalPhoto, linkedUserId, now, id]);
+            } else {
+                d.run('INSERT INTO employees (name, monthly_salary, shift_start, work_hours, commission_pct, is_active, late_grace_minutes, weekly_off_day, hourly_rate, pay_mode, salesperson_name, attendance_pin_hash, photo_data, linked_user_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+                    [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, newPinHash, validEmployeePhoto(pendingEmployeePhoto) ? pendingEmployeePhoto : null, linkedUserId, now, now]);
+            }
+        } catch (e) {
+            console.error('[EmployeeCard save]', e);
+            alert('ما قدرناش نحفظ الموظف. لو اخترت حساب دخول، اتأكد إنه مش مربوط بموظف تاني وجرّب تاني.');
+            return false;
         }
         markDirty();
         // يظهر اسم السيلز في قائمة شاشة البيع من غير لمس شاشة البيع
@@ -1680,6 +1804,7 @@
             <div class="emp-row"><span>ميعاد الحضور / ساعات العمل / سماح التأخير</span><b>${esc(emp.shift_start)} / ${esc(emp.work_hours)} ساعة / ${esc(emp.late_grace_minutes || 0)} دقيقة</b></div>
             <div class="emp-row"><span>الإجازة الأسبوعية / نسبة العمولة</span><b>${esc(offName)} / ${esc(emp.commission_pct)}%</b></div>
             <div class="emp-row"><span>رقم الحضور السري</span><b>${emp.attendance_pin_hash ? 'محفوظ ✓' : 'لسه ما اتضبطش'}</b></div>
+            <div class="emp-row"><span>حساب الدخول المرتبط</span><b>${(() => { const lid = linkedUserIdOf(emp); if (!lid) return 'مش مربوط بحساب'; const acc = linkableUsers().find(u => String(u.id) === lid); return acc ? esc(userDisplayName(acc)) + ' ✓' : '⚠️ حساب غير موجود — عدّل الموظف واختر حساباً'; })()}</b></div>
             <div class="emp-actions">
                 <button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 تسجيل دخول</button>
                 <button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 تسجيل خروج</button>

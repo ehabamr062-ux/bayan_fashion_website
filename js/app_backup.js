@@ -64,7 +64,7 @@ window._createPreRestoreSafetyBackup = _createPreRestoreSafetyBackup;
 
 // كارت الموظف في JSON: إنشاء الجداول وكتابتها بأعمدتها الحقيقية (bulkPut العام يفترض raw_json فلا يناسبها)
 function _ensureEmployeeTablesForRestore(d) {
-    d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT, attendance_pin_hash TEXT, photo_data TEXT);`);
+    d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT, attendance_pin_hash TEXT, photo_data TEXT, linked_user_id TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, work_date TEXT NOT NULL, check_in TEXT, check_out TEXT, late_minutes INTEGER DEFAULT 0, deduction REAL DEFAULT 0, note TEXT, status TEXT DEFAULT 'present');`);
     d.run(`CREATE TABLE IF NOT EXISTS salespeople (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, adj_date TEXT NOT NULL, adj_type TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
@@ -74,6 +74,7 @@ function _ensureEmployeeTablesForRestore(d) {
         st.free();
         if (!cols.includes('attendance_pin_hash')) d.run('ALTER TABLE employees ADD COLUMN attendance_pin_hash TEXT;');
         if (!cols.includes('photo_data')) d.run('ALTER TABLE employees ADD COLUMN photo_data TEXT;');
+        if (!cols.includes('linked_user_id')) d.run('ALTER TABLE employees ADD COLUMN linked_user_id TEXT;');
     } catch(e) {}
     ['CREATE INDEX IF NOT EXISTS idx_employees_active_name ON employees(is_active DESC, name ASC);',
      'CREATE INDEX IF NOT EXISTS idx_employees_name ON employees(name);',
@@ -91,6 +92,7 @@ function _ensureEmployeeTablesForRestore(d) {
      'CREATE INDEX IF NOT EXISTS idx_adj_emp_period_cover ON employee_adjustments(employee_id, adj_date, id, adj_type, amount, note, created_by, created_at, updated_at);',
      'CREATE INDEX IF NOT EXISTS idx_adj_period_emp_cover ON employee_adjustments(adj_date, employee_id, id, adj_type, amount);',
      'CREATE INDEX IF NOT EXISTS idx_emp_active_id_name ON employees(is_active DESC, id, name, salesperson_name);',
+     "CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_linked_user ON employees(linked_user_id) WHERE linked_user_id IS NOT NULL AND linked_user_id <> '';",
      'CREATE INDEX IF NOT EXISTS idx_tx_salesperson_period_cover ON transactions(salesperson, dateISO, type, status, invoiceId, total, partner);',
      'CREATE INDEX IF NOT EXISTS idx_tx_return_period_cover ON transactions(originalInvoiceId, dateISO, type, status, invoiceId, total);'
     ].forEach(sql => { try { d.run(sql); } catch (e) {} });
@@ -108,9 +110,19 @@ function _restoreEmployeeTables(data) {
     _ensureEmployeeTablesForRestore(d);
     if (Array.isArray(data.employees)) {
         d.run('DELETE FROM employees;');
-        data.employees.filter(e => e && e.id != null && e.name).forEach(e => d.run(
-            'INSERT OR REPLACE INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,attendance_pin_hash,photo_data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
-            [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null, e.attendance_pin_hash||null, _cleanEmployeePhoto(e.photo_data)]));
+        // حساب دخول واحد لموظف واحد: لو نسخة فيها ربط مكرر، الأول يحتفظ به والباقي من غير ربط.
+        const seenLinkedUsers = new Set();
+        data.employees.filter(e => e && e.id != null && e.name).forEach(e => {
+            let linkedUserId = (e.linked_user_id == null || String(e.linked_user_id).trim() === '')
+                ? null : String(e.linked_user_id).trim();
+            if (linkedUserId) {
+                if (seenLinkedUsers.has(linkedUserId)) linkedUserId = null;
+                else seenLinkedUsers.add(linkedUserId);
+            }
+            d.run(
+                'INSERT OR REPLACE INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,attendance_pin_hash,photo_data,linked_user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+                [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null, e.attendance_pin_hash||null, _cleanEmployeePhoto(e.photo_data), linkedUserId]);
+        });
     }
     if (Array.isArray(data.employeeAttendance)) {
         d.run('DELETE FROM employee_attendance;');

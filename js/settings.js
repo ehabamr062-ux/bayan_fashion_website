@@ -2607,6 +2607,10 @@ function deleteUser(idx) {
             return showToast("❌ فشل حذف الموظف من قاعدة البيانات!", "error");
         }
         saveData('users');
+        // مسح ربط الحساب المحذوف من كارت الموظف حتى لا يبقى ربط وهمي يسجل حضوراً لشخص غلط.
+        if (window.BayanEmployeeCardLink && typeof window.BayanEmployeeCardLink.clearUserLink === 'function') {
+            window.BayanEmployeeCardLink.clearUserLink(deletedId);
+        }
         renderUsersTable();
 
         // تحديث فوري لقائمة المستخدمين في شاشة تسجيل الدخول بدون تسجيل خروج
