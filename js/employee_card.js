@@ -59,6 +59,43 @@
         alert('الحتة دي للمدير فقط. الكاشير يقدر يسجل دخول وخروج بس برقمه السري.');
         return false;
     }
+    // صلاحية «إظهار قسم كارت موظف» من الإعدادات > المستخدمين:
+    // الصح وحده يظهر القسم لغير المدير، وغياب الصلاحية عند مستخدم قديم يعني مخفي.
+    // المدير يرى القسم دائماً بصرف النظر عن المربع.
+    function canViewEmployeeCard(user) {
+        const u = user || currentAppUser();
+        if (!u) return false;
+        // أحدث نسخة من المستخدم في مصفوفة users المحملة من SQLite تحكم، حتى لو تغيرت الصلاحية أو الرتبة أثناء الجلسة.
+        let fresh = u;
+        const list = (typeof window.users !== 'undefined' && Array.isArray(window.users)) ? window.users : null;
+        if (list && u.id != null) {
+            const found = list.find(x => x && x.id != null && String(x.id) === String(u.id));
+            if (found) fresh = found;
+        }
+        if (fresh.isFrozen) return false;
+        const role = String(fresh.role || '').toLowerCase().trim();
+        if (role === 'admin' || role === 'manager' || role === 'owner' ||
+            role === 'مدير' || role === 'مدير النظام' || fresh.isAdmin === true || fresh.id === 'admin') {
+            return true;
+        }
+        return !!(fresh.permissions && fresh.permissions.general &&
+            fresh.permissions.general.employee_card === true);
+    }
+    function clearEmployeeCardDom() {
+        ['empCardList', 'empCardDetail', 'empCardForm', 'empManagerTools', 'empAddEmployeeBar', 'empPinBox']
+            .forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.innerHTML = '';
+            });
+        const ov = document.getElementById('empCardOverlay');
+        if (ov) ov.classList.remove('open');
+    }
+    function requireEmployeeCardAccess() {
+        if (canViewEmployeeCard()) return true;
+        alert('قسم «كارت موظف» مش ظاهر لحسابك. المدير يقدر يفعّله من الإعدادات > المستخدمين > إظهار قسم كارت موظف.');
+        clearEmployeeCardDom();
+        return false;
+    }
     function actorName() {
         const u = currentAppUser();
         return u && (u.name || u.username) ? String(u.name || u.username) : '';
@@ -339,6 +376,7 @@
     let pendingPinAction = null;
     const pinAttempts = {};
     function requestPin(id, action) {
+        if (!requireEmployeeCardAccess()) return;
         const manager = isManager();
         let emp = null;
         if (!manager) {
@@ -389,6 +427,7 @@
     };
     window.empCardPinSubmit = function (ev) {
         ev.preventDefault();
+        if (!requireEmployeeCardAccess()) { pendingPinAction = null; return false; }
         if (!pendingPinAction) return false;
         const input = document.getElementById('empPinInput');
         const pin = input ? input.value.trim() : '';
@@ -454,6 +493,439 @@
         saveAttendance(emp, attDate, att.check_in, nowTime(), 'present', att.note);
         renderList();
         if (isManager() && document.getElementById('empCardDetail').innerHTML) window.empCardDetail(id);
+    };
+
+    // ---------- نافذة الحضور بعد دخول الكاشير برقمه السري ----------
+    // الكاشير لسه مثبت هويته برقم بيان أو NFC، فلا نطلب رقم حضور تاني.
+    // حالة قاعدة البيانات هي الحكم، فإعادة فتح البرنامج لا تسجل دخولاً جديداً.
+    function attendancePromptState(emp, todayAtt, yesterdayAtt) {
+        if (!emp) return { kind: 'unlinked' };
+        if (emp.is_active === false || Number(emp.is_active) === 0) {
+            return { kind: 'inactive', emp };
+        }
+        if (todayAtt && todayAtt.check_in && !todayAtt.check_out) {
+            return { kind: 'inside', emp, att: todayAtt, attDate: todayAtt.work_date, overnight: false };
+        }
+        if (yesterdayAtt && yesterdayAtt.check_in && !yesterdayAtt.check_out) {
+            return { kind: 'inside', emp, att: yesterdayAtt, attDate: yesterdayAtt.work_date, overnight: true };
+        }
+        if (todayAtt && todayAtt.status === 'leave') {
+            return { kind: 'leave', emp, att: todayAtt, attDate: todayAtt.work_date };
+        }
+        if (todayAtt && todayAtt.check_in && todayAtt.check_out) {
+            return { kind: 'finished', emp, att: todayAtt, attDate: todayAtt.work_date };
+        }
+        if (todayAtt && !todayAtt.check_in && todayAtt.check_out) {
+            return { kind: 'invalid', emp, att: todayAtt, attDate: todayAtt.work_date };
+        }
+        return { kind: 'not-in', emp, att: todayAtt || null, attDate: todayStr() };
+    }
+
+    function attendancePromptContext() {
+        const list = listEmployees();
+        if (list === null) return null;
+        const emp = currentCashierEmployee(list);
+        if (!emp) return { state: attendancePromptState(null, null, null) };
+        const today = todayStr();
+        const yesterdayDate = new Date();
+        yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+        const yesterday = todayStr(yesterdayDate);
+        const todayAtt = getAttendance(emp.id, today);
+        const yesterdayAtt = getAttendance(emp.id, yesterday);
+        if (todayAtt && !todayAtt.work_date) todayAtt.work_date = today;
+        if (yesterdayAtt && !yesterdayAtt.work_date) yesterdayAtt.work_date = yesterday;
+        return { state: attendancePromptState(emp, todayAtt, yesterdayAtt) };
+    }
+
+    function closeAttendancePrompt() {
+        const ov = document.getElementById('empAttendancePromptOverlay');
+        if (ov) ov.remove();
+    }
+
+    function attendanceToast(msg, type) {
+        if (typeof window.showToast === 'function') window.showToast(msg, type || 'success');
+        else if (typeof showToast === 'function') showToast(msg, type || 'success');
+    }
+
+    function renderAttendancePrompt(state) {
+        injectStyles();
+        closeAttendancePrompt();
+        const emp = state.emp || null;
+        const name = emp ? esc(emp.name) : '';
+        let icon = '🪪';
+        let title = 'تسجيل الحضور';
+        let text = '';
+        let actions = '';
+
+        if (state.kind === 'not-in') {
+            icon = '🟢';
+            title = 'أهلاً ' + name;
+            text = 'لسه ما سجلتش دخول النهاردة. سجل دخولك عشان وقت حضورك يتحفظ في كارت الموظف.';
+            actions = '<button type="button" class="emp-btn emp-btn-in" data-att-action="in">تسجيل دخول</button>';
+        } else if (state.kind === 'inside') {
+            icon = '🟠';
+            title = 'أهلاً ' + name;
+            text = state.overnight
+                ? 'انت مسجل دخول من امبارح الساعة ' + esc(state.att.check_in) + ' ولسه الوردية مفتوحة. عند الخروج من البرنامج هنسألك تسجل خروج الحضور ولا لا.'
+                : 'انت مسجل دخول من الساعة ' + esc(state.att.check_in) + ' ولسه شغال. عند الخروج من البرنامج هنسألك تسجل خروج الحضور ولا لا.';
+            // لا زر خروج هنا حتى لا يُضغط بالغلط عند إعادة فتح البرنامج.
+            actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل شغل</button>';
+        } else if (state.kind === 'finished') {
+            icon = '✅';
+            title = 'خلصت يومك يا ' + name;
+            text = 'دخول ' + esc(state.att.check_in) + ' / خروج ' + esc(state.att.check_out) +
+                '. أي تعديل على الوقت من المدير في كارت الموظف.';
+            actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
+        } else if (state.kind === 'leave') {
+            icon = '🌴';
+            title = 'إجازة النهاردة يا ' + name;
+            text = 'انت متعلم إجازة النهاردة، فمفيش تسجيل دخول أو خروج من النافذة دي. أي تغيير من المدير في كارت الموظف.';
+            actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
+        } else if (state.kind === 'inactive') {
+            icon = '⛔';
+            title = 'الحضور مش متسجل';
+            text = 'حسابك مربوط بموظف موقوف في كارت الموظف، فمش هنسجل حضور. المدير لازم يفعّل الموظف أو يربط اسم الحساب بموظف واحد شغال. تقدر تكمل للبرنامج دلوقتي.';
+            actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
+        } else if (state.kind === 'invalid') {
+            icon = '⚠️';
+            title = 'الحضور محتاج مراجعة المدير';
+            text = 'فيه تسجيل خروج النهاردة من غير دخول، فمش هنسجل حاجة جديدة عشان ما نبوظش اليوم. المدير يصلحها من كارت الموظف، وتقدر تكمل للبرنامج دلوقتي.';
+            actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
+        } else {
+            icon = '🔗';
+            title = 'الحساب مش مربوط بموظف';
+            text = 'حسابك مش مربوط بموظف واحد بالضبط في كارت الموظف، فمش هنسجل حضور لشخص غلط. المدير لازم يربط اسم الحساب بموظف واحد هناك. تقدر تكمل للبرنامج دلوقتي من غير تسجيل حضور.';
+            actions = '<button type="button" class="emp-btn emp-btn-primary" data-att-action="continue">أكمل للبرنامج</button>';
+        }
+
+        const ov = document.createElement('div');
+        ov.id = 'empAttendancePromptOverlay';
+        ov.innerHTML = '<div class="emp-attendance-card" role="dialog" aria-modal="true" aria-label="تسجيل الحضور">' +
+            '<div class="emp-attendance-icon" aria-hidden="true">' + icon + '</div>' +
+            '<h3 class="emp-attendance-title">' + title + '</h3>' +
+            '<p class="emp-attendance-text">' + text + '</p>' +
+            '<div class="emp-attendance-actions">' + actions + '</div></div>';
+        document.body.appendChild(ov);
+        ov.querySelectorAll('[data-att-action]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const action = btn.getAttribute('data-att-action');
+                if (action === 'continue') closeAttendancePrompt();
+                else renderAttendanceConfirm(state, action);
+            });
+        });
+        const firstBtn = ov.querySelector('[data-att-action]');
+        if (firstBtn) firstBtn.focus();
+    }
+
+    function renderAttendanceConfirm(state, action) {
+        const ov = document.getElementById('empAttendancePromptOverlay');
+        if (!ov || !state.emp) return;
+        const actionLabel = action === 'in' ? 'تسجيل دخول' : 'تسجيل خروج';
+        const shownTime = nowTime();
+        ov.innerHTML = '<div class="emp-attendance-card" role="dialog" aria-modal="true" aria-label="تأكيد تسجيل الحضور">' +
+            '<div class="emp-attendance-icon" aria-hidden="true">' + (action === 'in' ? '🟢' : '🟠') + '</div>' +
+            '<h3 class="emp-attendance-title">تأكيد ' + actionLabel + '</h3>' +
+            '<p class="emp-attendance-text">' + esc(state.emp.name) + '<br>' + actionLabel +
+            ' الساعة ' + esc(shownTime) + '<br>متأكد؟</p>' +
+            '<div class="emp-attendance-actions">' +
+            '<button type="button" class="emp-btn ' + (action === 'in' ? 'emp-btn-in' : 'emp-btn-out') +
+            '" data-att-confirm="1">تأكيد</button>' +
+            '<button type="button" class="emp-btn emp-btn-ghost" data-att-back="1">رجوع</button>' +
+            '</div></div>';
+        ov.querySelector('[data-att-back]').addEventListener('click', () => {
+            const fresh = attendancePromptContext();
+            if (fresh) renderAttendancePrompt(fresh.state);
+            else closeAttendancePrompt();
+        });
+        ov.querySelector('[data-att-confirm]').addEventListener('click', () => {
+            confirmAttendancePrompt(action);
+        });
+        const confirmBtn = ov.querySelector('[data-att-confirm]');
+        if (confirmBtn) confirmBtn.focus();
+    }
+
+    function confirmAttendancePrompt(action) {
+        if (isManager()) { closeAttendancePrompt(); return; }
+        const fresh = attendancePromptContext();
+        if (!fresh) {
+            attendanceToast('قاعدة البيانات لسه بتجهز، جرّب من كارت الموظف بعد ثواني.', 'warning');
+            return;
+        }
+        const state = fresh.state;
+        // نافذة ما بعد الدخول تسجل الدخول فقط؛ الخروج من كارت الموظف.
+        const valid = action === 'in' && state.kind === 'not-in';
+        if (!valid) {
+            attendanceToast('حالة الحضور اتغيرت، راجع الاختيار اللي ظاهر دلوقتي.', 'warning');
+            renderAttendancePrompt(state);
+            return;
+        }
+        const emp = state.emp;
+        const time = nowTime();
+        const saved = action === 'in'
+            ? saveAttendance(emp, todayStr(), time, null, 'present', null)
+            : saveAttendance(emp, state.attDate, state.att.check_in, time, 'present', state.att.note);
+        if (!saved) {
+            attendanceToast('ما قدرناش نحفظ تسجيل الحضور، جرّب تاني.', 'error');
+            return;
+        }
+        closeAttendancePrompt();
+        attendanceToast(action === 'in'
+            ? 'اتسجل دخولك الساعة ' + time + ' ✅'
+            : 'اتسجل خروجك الساعة ' + time + ' ✅', 'success');
+        const cardOverlay = document.getElementById('empCardOverlay');
+        if (cardOverlay && cardOverlay.classList.contains('open')) renderList();
+    }
+
+    // ---------- سؤال خروج الحضور عند الخروج من البرنامج ----------
+    // الاعتراض هنا قبل إنهاء الجلسة، ونافذة الحضور ليست فتحاً لقسم كارت موظف.
+    function closeLogoutAttendancePrompt() {
+        const ov = document.getElementById('empLogoutAttendanceOverlay');
+        if (ov) ov.remove();
+    }
+    // جلب سجل المستخدم الحالي طازجاً من قاعدة البيانات نفسها، لا من متغير الجلسة.
+    // كلمة المرور المكتوبة لا تُحفظ ولا تُسجل؛ تُقارن فقط ثم تُمسح من الخانة.
+    async function fetchFreshCurrentUserRecord() {
+        const current = currentAppUser();
+        if (!current || (current.id == null && !current.name && !current.username)) return null;
+        const wantedId = current.id;
+        const wantedName = current.name || current.username;
+        const reconstruct = row => {
+            if (!row) return null;
+            if (window.BayanSQLite && typeof window.BayanSQLite._reconstructRow === 'function') {
+                try { return window.BayanSQLite._reconstructRow(row); } catch (e) { }
+            }
+            let extra = {};
+            if (row.raw_json) {
+                try { extra = typeof row.raw_json === 'string' ? JSON.parse(row.raw_json) : row.raw_json; } catch (e) { extra = {}; }
+            }
+            return { ...extra, ...row };
+        };
+        try {
+            if (window.BayanSQLite && window.BayanSQLite.isNative && window.BayanSQLite.nativeDb) {
+                const row = wantedId != null
+                    ? window.BayanSQLite.nativeDb.prepare('SELECT * FROM users WHERE id = ? LIMIT 1;').get(wantedId)
+                    : window.BayanSQLite.nativeDb.prepare('SELECT * FROM users WHERE name = ? LIMIT 1;').get(wantedName);
+                return reconstruct(row);
+            }
+        } catch (e) { return null; }
+        try {
+            const rows = wantedId != null
+                ? query('SELECT * FROM users WHERE id = ? LIMIT 1;', [wantedId])
+                : query('SELECT * FROM users WHERE name = ? LIMIT 1;', [wantedName]);
+            if (rows.length) return reconstruct(rows[0]);
+        } catch (e) { return null; }
+        try {
+            const targetDb = window.db || window.bayanDB;
+            if (targetDb && targetDb.users) {
+                if (wantedId != null && typeof targetDb.users.get === 'function') {
+                    const row = await targetDb.users.get(wantedId);
+                    if (row) return row;
+                }
+                if (typeof targetDb.users.toArray === 'function') {
+                    const all = await targetDb.users.toArray();
+                    return (all || []).find(u => u && (wantedId != null
+                        ? String(u.id) === String(wantedId)
+                        : String(u.name || '') === String(wantedName || ''))) || null;
+                }
+            }
+        } catch (e) { return null; }
+        return null;
+    }
+    const logoutPasswordAttempts = {};
+    async function verifyCurrentUserPassword(entered) {
+        const current = currentAppUser();
+        if (!current || isManager()) return { ok: false, reason: 'invalid-account' };
+        const attemptKey = String(current.id != null ? current.id : (current.name || current.username || 'current'));
+        const lock = logoutPasswordAttempts[attemptKey];
+        if (lock && lock.until > Date.now()) {
+            return { ok: false, reason: 'locked', seconds: Math.ceil((lock.until - Date.now()) / 1000) };
+        }
+        const clean = String(entered || '')
+            .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+            .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+            .trim();
+        const fresh = await fetchFreshCurrentUserRecord();
+        const freshRole = fresh ? String(fresh.role || '').toLowerCase().trim() : '';
+        const stored = fresh && fresh.pin != null ? String(fresh.pin).trim() : '';
+        if (!fresh || fresh.isFrozen || freshRole === 'admin' || freshRole === 'manager' ||
+            freshRole === 'owner' || !stored || /^[•*]+$/.test(stored)) {
+            return { ok: false, reason: 'invalid-account' };
+        }
+        if (current.id != null && String(fresh.id) !== String(current.id)) {
+            return { ok: false, reason: 'invalid-account' };
+        }
+        let ok = false;
+        if (clean) {
+            ok = (window.BayanSecurity && typeof window.BayanSecurity.verifyPin === 'function')
+                ? !!window.BayanSecurity.verifyPin(clean, stored)
+                : clean === stored;
+        }
+        if (ok) {
+            delete logoutPasswordAttempts[attemptKey];
+            return { ok: true };
+        }
+        const rec = logoutPasswordAttempts[attemptKey] || { count: 0, until: 0 };
+        rec.count++;
+        if (rec.count >= 5) {
+            rec.until = Date.now() + 60000;
+            rec.count = 0;
+            logoutPasswordAttempts[attemptKey] = rec;
+            return { ok: false, reason: 'locked', seconds: 60 };
+        }
+        logoutPasswordAttempts[attemptKey] = rec;
+        return { ok: false, reason: 'wrong', remaining: 5 - rec.count };
+    }
+    function renderLogoutAttendancePrompt(state, proceedLogout, errorText) {
+        injectStyles();
+        closeLogoutAttendancePrompt();
+        const emp = state.emp;
+        const since = state.overnight
+            ? 'انت مسجل دخول حضور من امبارح الساعة ' + esc(state.att.check_in) + ' ولسه الوردية مفتوحة.'
+            : 'انت مسجل دخول حضور من الساعة ' + esc(state.att.check_in) + ' ولسه ما سجلتش خروج.';
+        const ov = document.createElement('div');
+        ov.id = 'empLogoutAttendanceOverlay';
+        ov.innerHTML = '<div class="emp-attendance-card" role="dialog" aria-modal="true" aria-label="تسجيل خروج الحضور">' +
+            '<div class="emp-attendance-icon" aria-hidden="true">🟠</div>' +
+            '<h3 class="emp-attendance-title">تسجل خروج الحضور دلوقتي؟</h3>' +
+            '<p class="emp-attendance-text">' + esc(emp.name) + '<br>' + since +
+            '<br>اكتب كلمة مرور حساب بيان بتاعتك تاني عشان نقفل حضورك انت بس.' +
+            (errorText ? '<br><b>' + esc(errorText) + '</b>' : '') + '</p>' +
+            '<label style="display:block;text-align:right;font-weight:900;margin:0 0 12px">كلمة مرور حسابك' +
+            '<input id="empLogoutPassword" type="password" autocomplete="current-password" ' +
+            'placeholder="كلمة مرور حساب بيان" style="display:block;width:100%;box-sizing:border-box;margin-top:7px;padding:12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:1rem"></label>' +
+            '<div class="emp-attendance-actions" style="flex-direction:column">' +
+            '<button type="button" class="emp-btn emp-btn-out" data-logout-att-action="checkout">تسجيل خروج الحضور والخروج من البرنامج</button>' +
+            '<button type="button" class="emp-btn emp-btn-ghost" data-logout-att-action="leave">الخروج من البرنامج من غير تسجيل خروج حضور</button>' +
+            '<button type="button" class="emp-btn emp-btn-primary" data-logout-att-action="cancel">إلغاء والرجوع للشغل</button>' +
+            '</div></div>';
+        document.body.appendChild(ov);
+        let finished = false;
+        let busy = false;
+        const finishLogout = () => {
+            if (finished) return;
+            finished = true;
+            closeLogoutAttendancePrompt();
+            if (typeof proceedLogout === 'function') proceedLogout();
+        };
+        ov.querySelectorAll('[data-logout-att-action]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                if (busy || finished) return;
+                const action = btn.getAttribute('data-logout-att-action');
+                const passwordEl = document.getElementById('empLogoutPassword');
+                const enteredPassword = passwordEl ? passwordEl.value : '';
+                if (passwordEl) passwordEl.value = '';
+                if (action === 'cancel') {
+                    closeLogoutAttendancePrompt();
+                    return;
+                }
+                if (action === 'leave') {
+                    finishLogout();
+                    return;
+                }
+                if (action !== 'checkout') return;
+                busy = true;
+                ov.querySelectorAll('[data-logout-att-action]').forEach(b => { b.disabled = true; });
+                if (passwordEl) passwordEl.disabled = true;
+                btn.textContent = 'جاري التحقق...';
+                const verification = await verifyCurrentUserPassword(enteredPassword);
+                if (!verification.ok) {
+                    const msg = verification.reason === 'locked'
+                        ? 'محاولات غلط كتير. استنى ' + verification.seconds + ' ثانية وجرّب تاني، أو اخرج من غير قفل الحضور.'
+                        : verification.reason === 'invalid-account'
+                            ? 'حسابك ما عندوش كلمة مرور صالحة للتحقق هنا، فمش هنقفل الحضور من النافذة. المدير يراجع الحساب أو يسجل الخروج من كارت موظف.'
+                            : 'كلمة المرور غلط، فالحضور لسه مفتوح وانت لسه داخل البرنامج. متبقي ' + verification.remaining + ' محاولات قبل القفل المؤقت.';
+                    renderLogoutAttendancePrompt(state, proceedLogout, msg);
+                    return;
+                }
+                // إعادة فحص الحالة من قاعدة البيانات قبل الحفظ مباشرة.
+                const fresh = attendancePromptContext();
+                if (!fresh || fresh.state.kind !== 'inside' ||
+                    String(fresh.state.emp.id) !== String(emp.id)) {
+                    renderLogoutAttendancePrompt(state, proceedLogout,
+                        'حالة الحضور اتغيرت، فما حفظناش خروج جديد. راجع الاختيار أو ارجع للشغل.');
+                    return;
+                }
+                const time = nowTime();
+                const saved = saveAttendance(fresh.state.emp, fresh.state.attDate,
+                    fresh.state.att.check_in, time, 'present', fresh.state.att.note);
+                if (!saved) {
+                    renderLogoutAttendancePrompt(fresh.state, proceedLogout,
+                        'ما قدرناش نحفظ تسجيل خروج الحضور، فلسه ما خرجتش من البرنامج. جرّب تاني.');
+                    return;
+                }
+                attendanceToast('اتسجل خروج حضورك الساعة ' + time + ' ✅', 'success');
+                finishLogout();
+            });
+        });
+        const passwordEl = document.getElementById('empLogoutPassword');
+        if (passwordEl) passwordEl.focus();
+    }
+    function beforeProgramLogout(proceedLogout) {
+        if (isManager() || !currentAppUser()) return false;
+        const context = attendancePromptContext();
+        if (!context || context.state.kind !== 'inside') return false;
+        renderLogoutAttendancePrompt(context.state, proceedLogout);
+        return true;
+    }
+
+    let attendancePromptSession = 0;
+    let lastAttendancePromptKey = '';
+    let lastAttendancePromptAt = 0;
+    function maybeShowAttendancePrompt(eventDetail) {
+        const method = eventDetail && eventDetail.method;
+        if (method && method !== 'pin' && method !== 'nfc') return;
+        if (isManager()) return;
+        const user = currentAppUser();
+        if (!user) return;
+        const userKey = normalizeIdentity(user.name || user.username);
+        const now = Date.now();
+        // نفس حدث الدخول لو اتكرر بالغلط لا يفتح النافذة مرتين.
+        if (userKey && userKey === lastAttendancePromptKey && now - lastAttendancePromptAt < 3000) return;
+        lastAttendancePromptKey = userKey;
+        lastAttendancePromptAt = now;
+        const session = ++attendancePromptSession;
+        let tries = 0;
+        const attempt = () => {
+            if (session !== attendancePromptSession || isManager()) return;
+            const current = currentAppUser();
+            if (!current || normalizeIdentity(current.name || current.username) !== userKey) return;
+            const context = attendancePromptContext();
+            if (!context) {
+                tries++;
+                if (tries <= 30) setTimeout(attempt, 500);
+                return;
+            }
+            renderAttendancePrompt(context.state);
+        };
+        setTimeout(attempt, 650);
+    }
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('bayan:login-success', ev => {
+            if (typeof window.syncEmployeeCardTileVisibility === 'function') {
+                window.syncEmployeeCardTileVisibility();
+            }
+            maybeShowAttendancePrompt(ev && ev.detail);
+        });
+    }
+    // للاختبارات المحلية فقط: منطق الحالة من غير تشغيل واجهة التطبيق.
+    window.BayanEmployeeAttendancePrompt = {
+        state: attendancePromptState,
+        show: maybeShowAttendancePrompt,
+        beforeLogout: beforeProgramLogout,
+        canViewEmployeeCard,
+        _test: {
+            context: attendancePromptContext,
+            render: renderAttendancePrompt,
+            renderLogout: renderLogoutAttendancePrompt,
+            close: closeAttendancePrompt,
+            closeLogout: closeLogoutAttendancePrompt,
+            verifyCurrentUserPassword,
+            fetchFreshCurrentUserRecord,
+            doCheckOut,
+            saveAttendance,
+            getAttendance,
+            todayStr
+        }
     };
 
     // ---------- فلترة زمنية بأي فترة ----------
@@ -739,6 +1211,17 @@
         .emp-detail{margin-top:14px;border:1.5px solid #38bdf8;border-radius:14px;padding:16px}
         .emp-btn-in{background:#16a34a;color:#fff}
         .emp-btn-out{background:#d97706;color:#fff}
+        #empAttendancePromptOverlay,#empLogoutAttendanceOverlay{position:fixed;inset:0;z-index:200000;background:rgba(2,20,14,.62);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;font-family:inherit}
+        .emp-attendance-card{background:#ffffff;color:#0f172a;border-radius:20px;max-width:430px;width:100%;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.4);text-align:center;direction:rtl;box-sizing:border-box}
+        body.dark-mode .emp-attendance-card{background:#0f172a;color:#f1f5f9;border:1.5px solid #334155}
+        .emp-attendance-icon{font-size:2.3rem;line-height:1.2}
+        .emp-attendance-title{margin:8px 0;font-size:1.25rem;font-weight:950;color:#045c40}
+        body.dark-mode .emp-attendance-title{color:#6ee7b7}
+        .emp-attendance-text{margin:0 0 18px;color:#334155;font-weight:800;line-height:1.85;font-size:1rem;overflow-wrap:anywhere}
+        body.dark-mode .emp-attendance-text{color:#cbd5e1}
+        .emp-attendance-actions{display:flex;gap:10px;flex-wrap:wrap}
+        .emp-attendance-actions .emp-btn{flex:1 1 150px;min-height:52px;font-size:1rem;border-radius:12px}
+        @media (max-width:560px){.emp-attendance-card{padding:22px 18px}.emp-attendance-actions{flex-direction:column}.emp-attendance-actions .emp-btn{width:100%;flex:none}}
         .emp-table{width:100%;border-collapse:collapse;font-size:.88rem;margin-top:10px}
         .emp-table th,.emp-table td{border:1px solid #cbd5e1;padding:6px;text-align:center}
         body.dark-mode .emp-table th,body.dark-mode .emp-table td{border-color:#475569}
@@ -814,6 +1297,7 @@
         }, emp);
     }
     window.empCardAllPresetChange = function () {
+        if (!requireEmployeeCardAccess()) return;
         const presetEl = document.getElementById('empAllPreset');
         if (!presetEl) return;
         allPeriodState = presetEl.value === 'custom'
@@ -822,6 +1306,7 @@
         renderManagerTools();
     };
     window.empCardDetailPresetChange = function (id) {
+        if (!requireEmployeeCardAccess()) return;
         const presetEl = document.getElementById('empPeriodPreset');
         if (!presetEl) return;
         if (presetEl.value === 'custom') return;
@@ -832,11 +1317,13 @@
         window.empCardDetail(id, period);
     };
     window.empCardDetailPeriodApply = function (id) {
+        if (!requireEmployeeCardAccess()) return;
         const emp = getEmp(id);
         window.empCardDetail(id, readPeriodControls('empPeriod', emp));
     };
 
     function renderManagerTools() {
+        if (!canViewEmployeeCard()) return;
         const tools = document.getElementById('empManagerTools');
         const addBar = document.getElementById('empAddEmployeeBar');
         if (!tools) return;
@@ -867,6 +1354,11 @@
     }
 
     function renderList() {
+        if (!canViewEmployeeCard()) {
+            const deniedBox = document.getElementById('empCardList');
+            if (deniedBox) deniedBox.innerHTML = '';
+            return;
+        }
         renderManagerTools();
         const box = document.getElementById('empCardList');
         if (!box) return;
@@ -942,6 +1434,7 @@
     }
 
     window.openEmployeeCard = function () {
+        if (!requireEmployeeCardAccess()) return false;
         ensureOverlay().classList.add('open');
         document.getElementById('empCardForm').innerHTML = '';
         document.getElementById('empCardDetail').innerHTML = '';
@@ -950,8 +1443,7 @@
     };
     window.empCardClose = function () {
         window.empCardPinCancel();
-        const ov = document.getElementById('empCardOverlay');
-        if (ov) ov.classList.remove('open');
+        clearEmployeeCardDom();
     };
 
     // undefined = الصورة الحالية تفضل، نص = صورة جديدة مصغرة، null = حذف الصورة
@@ -964,7 +1456,7 @@
         if (removeBtn) removeBtn.style.display = validEmployeePhoto(photoData) ? '' : 'none';
     }
     window.empCardPhotoRemove = function () {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         pendingEmployeePhoto = null;
         const input = document.getElementById('empFPhoto');
         if (input) input.value = '';
@@ -972,7 +1464,7 @@
         setEmployeePhotoPreview(null, nameEl ? nameEl.value : '');
     };
     window.empCardPhotoChange = async function (input) {
-        if (!requireManager()) { if (input) input.value = ''; return; }
+        if (!requireEmployeeCardAccess() || !requireManager()) { if (input) input.value = ''; return; }
         const file = input && input.files && input.files[0];
         if (!file) return;
         if (!/^image\//.test(file.type || '')) {
@@ -1036,7 +1528,7 @@
     };
 
     window.empCardShowForm = function (id) {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         ensureOverlay();
         let emp = { name: '', monthly_salary: '', shift_start: '09:00', work_hours: 8, commission_pct: 0, is_active: 1, late_grace_minutes: 0, weekly_off_day: 5, hourly_rate: '', pay_mode: 'monthly', salesperson_name: '', photo_data: null };
         pendingEmployeePhoto = undefined;
@@ -1093,7 +1585,7 @@
 
     window.empCardSave = function (ev, id) {
         ev.preventDefault();
-        if (!requireManager()) return false;
+        if (!requireEmployeeCardAccess() || !requireManager()) return false;
         if (!ensureTables()) { alert('قاعدة البيانات لسه بتجهز، جرّب تاني بعد ثواني.'); return false; }
         const name = document.getElementById('empFName').value.trim();
         const salary = parseFloat(document.getElementById('empFSalary').value) || 0;
@@ -1149,7 +1641,7 @@
     };
 
     window.empCardDelete = function (id) {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         if (!confirm('حذف الموظف ده نهائياً مع سجل حضوره وسلفه ومكافآته؟ المبيعات على الفواتير هتفضل زي ما هي.')) return;
         if (!ensureTables()) return;
         db().run('DELETE FROM employee_adjustments WHERE employee_id = ?;', [id]);
@@ -1162,7 +1654,7 @@
 
     let currentDetailId = null;
     window.empCardDetail = function (id, periodInput) {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         const emp = getEmp(id);
         const box = document.getElementById('empCardDetail');
         if (!emp || !box) return;
@@ -1272,7 +1764,7 @@
     };
 
     window.empCardManual = function (id) {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         const box = document.getElementById('empManualForm');
         if (!box) return;
         box.innerHTML = `<form class="emp-form" onsubmit="return window.empCardManualSave(event, ${id})">
@@ -1290,7 +1782,7 @@
     };
     window.empCardManualSave = function (ev, id) {
         ev.preventDefault();
-        if (!requireManager()) return false;
+        if (!requireEmployeeCardAccess() || !requireManager()) return false;
         const emp = getEmp(id); if (!emp) return false;
         const date = document.getElementById('empMDate').value;
         const status = document.getElementById('empMStatus').value;
@@ -1307,7 +1799,7 @@
     };
 
     window.empCardAdjustmentForm = function (empId, adjId) {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         const box = document.getElementById('empAdjustmentForm');
         if (!box) return;
         let adj = { adj_date: todayStr(), adj_type: 'advance', amount: '', note: '' };
@@ -1332,7 +1824,7 @@
     };
     window.empCardAdjustmentSave = function (ev, empId, adjId) {
         ev.preventDefault();
-        if (!requireManager()) return false;
+        if (!requireEmployeeCardAccess() || !requireManager()) return false;
         if (!ensureTables() || !getEmp(empId)) return false;
         const type = document.getElementById('empAdjType').value === 'bonus' ? 'bonus' : 'advance';
         const date = document.getElementById('empAdjDate').value;
@@ -1354,7 +1846,7 @@
         return false;
     };
     window.empCardAdjustmentDelete = function (empId, adjId) {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         if (!confirm('حذف السلفة / المكافأة دي؟')) return;
         if (!ensureTables()) return;
         db().run('DELETE FROM employee_adjustments WHERE id = ? AND employee_id = ?;', [adjId, empId]);
@@ -1458,14 +1950,14 @@
         </div>`;
     }
     window.empCardPrintSlip = function (id) {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         const emp = getEmp(id); if (!emp) return;
         const period = selectedPrintPeriod(emp);
         const pay = payrollPeriod(emp, period, true);
         openPrintWindow('كشف مرتب ' + emp.name + ' ' + period.label, buildEmployeeSlipHtml(emp, period, pay));
     };
     window.empCardPrintAll = function () {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         const list = listEmployees();
         if (!list || !list.length) { alert('لسه مفيش موظفين لطباعة تقريرهم.'); return; }
         const period = readPeriodControls('empAll', null);
@@ -1506,7 +1998,7 @@
     };
 
     window.empCardPrint = function (id) {
-        if (!requireManager()) return;
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         const emp = getEmp(id); if (!emp) return;
         const period = selectedPrintPeriod(emp);
         const pay = payrollPeriod(emp, period, true);
@@ -1546,8 +2038,21 @@
     };
 
     // زر القسم يُحقن ديناميكياً جنب زر الإعدادات في الشاشة الرئيسية
+    function syncEmployeeCardTileVisibility() {
+        const tile = document.getElementById('empCardTile');
+        if (!tile) return false;
+        const visible = canViewEmployeeCard();
+        tile.style.setProperty('display', visible ? '' : 'none', 'important');
+        tile.setAttribute('aria-hidden', visible ? 'false' : 'true');
+        if (!visible) clearEmployeeCardDom();
+        return visible;
+    }
+    window.syncEmployeeCardTileVisibility = syncEmployeeCardTileVisibility;
     function injectTile() {
-        if (document.getElementById('empCardTile')) return true;
+        if (document.getElementById('empCardTile')) {
+            syncEmployeeCardTileVisibility();
+            return true;
+        }
         const settingsTile = document.querySelector('.dm-sec-settings');
         if (!settingsTile || !settingsTile.parentNode) return false;
         const tile = document.createElement('div');
@@ -1559,6 +2064,7 @@
             <span class="label" style="font-size:0.95rem;font-weight:800">كارت موظف</span>`;
         tile.addEventListener('click', window.openEmployeeCard);
         settingsTile.parentNode.insertBefore(tile, settingsTile);
+        syncEmployeeCardTileVisibility();
         return true;
     }
 

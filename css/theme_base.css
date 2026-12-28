@@ -803,9 +803,116 @@ body.dark-mode table th {
     gap: 5px;
     overflow: hidden !important;
     color: white;
-    height: 100vh;
-    max-height: 100vh;
+    /* الهيدر والتبويبات فوق الشاشة الرئيسية، فارتفاعها الباقي بس عشان شريط الروابط يبان من غير تمرير */
+    height: calc(100vh - 90px);
+    height: calc(100dvh - 90px);
+    max-height: calc(100vh - 90px);
+    max-height: calc(100dvh - 90px);
+    min-height: 0;
     box-sizing: border-box;
+}
+
+/* الشاشة الرئيسية بس: الشبكة تنكمش وشريط الروابط آخر جزء ظاهر دائماً */
+#dashboard-section .dm-header,
+#dashboard-section .dm-mid-grid,
+#dashboard-section .dm-section-title {
+    flex: 0 1 auto;
+    min-height: 0;
+}
+
+#dashboard-section .dm-main-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    grid-auto-rows: minmax(0, 1fr);
+}
+
+#dashboard-section .dm-main-grid .dm-action-tile {
+    height: auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
+#dashboard-section .dashboard-social-links {
+    flex: 0 0 auto;
+    margin-top: auto;
+    padding: 6px 20px 8px !important;
+}
+
+@media (max-height: 820px) {
+    #dashboard-section {
+        gap: 3px;
+        padding: 2px 8px;
+    }
+
+    #dashboard-section .dm-top-tile {
+        height: 62px;
+    }
+
+    #dashboard-section .dm-logo-box {
+        width: 52px;
+        height: 52px;
+    }
+
+    #dashboard-section .dm-mid-tile {
+        height: 72px !important;
+        padding: 3px;
+    }
+
+    #dashboard-section #dmSectionTitleDocType {
+        margin-top: 4px !important;
+        margin-bottom: 4px !important;
+    }
+
+    #dashboard-section #dmSectionTitleDocType span {
+        font-size: 1.25rem !important;
+    }
+
+    #dashboard-section .dm-main-grid {
+        gap: 7px;
+        margin-top: 4px;
+    }
+
+    #dashboard-section .dashboard-social-links {
+        padding: 4px 16px 6px !important;
+    }
+
+    #dashboard-section .dashboard-social-capsule {
+        gap: 10px !important;
+        padding: 7px 16px !important;
+    }
+}
+
+@media (max-height: 680px) {
+    #dashboard-section .dm-top-tile {
+        height: 52px;
+    }
+
+    #dashboard-section .dm-logo-box {
+        width: 44px;
+        height: 44px;
+    }
+
+    #dashboard-section .dm-mid-tile {
+        height: 58px !important;
+    }
+
+    #dashboard-section #dmSectionTitleDocType span {
+        font-size: 1.05rem !important;
+    }
+
+    #dashboard-section .dm-main-grid {
+        gap: 5px;
+    }
+
+    #dashboard-section .dm-action-tile .label,
+    #dashboard-section .dm-mid-tile .label {
+        font-size: 0.72rem !important;
+        line-height: 1.15;
+    }
+
+    #dashboard-section .dashboard-social-capsule {
+        padding: 5px 12px !important;
+    }
 }
 
 body.has-wallpaper #dashboard-section {

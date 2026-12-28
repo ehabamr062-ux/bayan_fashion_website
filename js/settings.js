@@ -950,6 +950,13 @@ function applyPermissions() {
     // 23. قسم اختصارات الكيبورد (يختفي إذا لم تكن هناك صلاحية للإعدادات)
     const canShortcuts = typeof hasPermission === 'function' && hasPermission('general_settings') && (p.general && p.general.shortcuts !== undefined ? !!p.general.shortcuts : true);
     toggleTile('.dm-sec-shortcuts', canShortcuts);
+    // 24. قسم كارت موظف: مخفي عن غير المدير افتراضياً، ولا يظهر إلا بعلامة صح صريحة.
+    const canEmployeeCard = isSuperOrAdmin ||
+        (typeof hasPermission === 'function' && hasPermission('general_employee_card'));
+    toggleTile('#empCardTile', canEmployeeCard);
+    if (typeof window.syncEmployeeCardTileVisibility === 'function') {
+        window.syncEmployeeCardTileVisibility();
+    }
 
     // 🔒 إخفاء وضبط أزرار شريط الأدوات داخل شاشة الحسابات والعملاء
     toggleTile('.acc-btn-receipt', typeof hasPermission === 'function' && canReceipt);
@@ -1207,8 +1214,8 @@ async function toggleFreezeUser(idx) {
     // لو كان المستخدم المجمّد هو نفسه المستخدم المسجل حالياً → تسجيل خروج فوري
     if (currentUser && (currentUser.id != null && u.id != null && String(currentUser.id) === String(u.id)) && u.isFrozen) {
         setTimeout(() => {
-            if (typeof logoutUser === 'function') logoutUser();
-            else if (typeof openLoginModal === 'function') openLoginModal();
+            if (typeof logout === 'function') logout();
+            else if (typeof performLogout === 'function') performLogout();
         }, 800);
     }
 }
@@ -1695,6 +1702,9 @@ async function addUser() {
             settings: document.getElementById('perm_gen_settings') ? document.getElementById('perm_gen_settings').checked : false,
             shortcuts: document.getElementById('perm_gen_shortcuts') ? document.getElementById('perm_gen_shortcuts').checked : false,
             users: document.getElementById('perm_gen_users') ? document.getElementById('perm_gen_users').checked : false,
+            // الصح يعني إظهار قسم كارت موظف؛ المدير يراه دائماً ولا يُقفل عليه.
+            employee_card: (role === 'admin') ? true :
+                (document.getElementById('perm_gen_employee_card') ? document.getElementById('perm_gen_employee_card').checked : false),
             columnCustomization: false // 🔒 مجمدة ومقفلة للموظف وحصرية للمدير
         }
     };
@@ -1964,6 +1974,13 @@ function editUser(idx) {
             document.getElementById('perm_gen_shortcuts').checked = (p.general.shortcuts !== undefined) ? !!p.general.shortcuts : !!p.general.settings;
         }
         document.getElementById('perm_gen_users').checked = !!p.general.users;
+        if (document.getElementById('perm_gen_employee_card')) {
+            // مستخدم قديم بلا الصلاحية أصلاً يبقى مخفياً عنه القسم.
+            document.getElementById('perm_gen_employee_card').checked =
+                (u.role === 'admin') ? true : p.general.employee_card === true;
+        }
+    } else if (document.getElementById('perm_gen_employee_card')) {
+        document.getElementById('perm_gen_employee_card').checked = (u.role === 'admin');
     }
 
     const isProfitsHidden = (p.general && p.general.hideProfits !== undefined)
@@ -2132,6 +2149,7 @@ function resetUserForm() {
     if (document.getElementById('perm_gen_lock_daily_user')) document.getElementById('perm_gen_lock_daily_user').checked = true;
     if (document.getElementById('perm_gen_lock_daily_date')) document.getElementById('perm_gen_lock_daily_date').checked = true;
     if (document.getElementById('perm_gen_lock_daily_amounts')) document.getElementById('perm_gen_lock_daily_amounts').checked = true;
+    if (document.getElementById('perm_gen_employee_card')) document.getElementById('perm_gen_employee_card').checked = false;
     if (typeof switchPermCategory === 'function') {
         switchPermCategory('sales');
     }
@@ -2297,7 +2315,8 @@ function toggleAllUserSections(checked, silent = false) {
         'perm_sec_receipt', 'perm_sec_disburse', 'perm_acc_view', 'perm_acc_add', 'perm_acc_statement', 'perm_sec_treasury',
         'perm_stock_view', 'perm_stock_add', 'perm_stock_edit', 'perm_stock_adjust', 'perm_stock_history',
         'perm_stock_transfer', 'perm_sec_warehouse_report', 'perm_stock_inquiry',
-        'perm_gen_reports', 'perm_gen_profits', 'perm_gen_settings', 'perm_gen_shortcuts'
+        'perm_gen_reports', 'perm_gen_profits', 'perm_gen_settings', 'perm_gen_shortcuts',
+        'perm_gen_employee_card'
     ];
     ids.forEach(id => {
         const el = document.getElementById(id);
@@ -2672,6 +2691,9 @@ function resolvePermissionKey(action) {
     if (act === 'accounts_statement' || act === 'statement') act = 'accounts_statement';
     if (act === 'accounts_treasury' || act === 'sec_treasury' || act === 'treasury' || act === 'treasury-audit' || act === 'treasury_audit') act = 'accounts_treasury';
     if (act === 'general_shortcuts' || act === 'shortcuts') act = 'general_shortcuts';
+    if (act === 'employee_card' || act === 'employee-card' || act === 'perm_gen_employee_card') {
+        return { module: 'general', perm: 'employee_card' };
+    }
     if (act === 'column_customization' || act === 'column-customization' || act === 'customize_columns' || act === 'cols_custom' || act === 'columns_customization') {
         return { module: 'general', perm: 'columnCustomization' };
     }
@@ -2701,19 +2723,27 @@ function checkPermission(action) {
         if (!realUser) {
             // المستخدم غير موجود في قاعدة البيانات → تنبيه وتحويل نظيف لشاشة تسجيل الدخول
             console.warn('⚠️ [Auth] المستخدم الحالي لم يعد متطابقاً مع قاعدة البيانات.');
-            if (typeof window.setCurrentUserInternal === 'function') {
-                window.setCurrentUserInternal(null);
-            } else {
-                currentUser = null;
-            }
-            removeStore('pos_session_user');
-            if (typeof initLogin === 'function') {
-                initLogin();
-            } else if (typeof showLoginScreen === 'function') {
-                showLoginScreen();
-            }
-            if (typeof showToast === 'function') {
-                showToast('🔒 انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى', 'warning');
+            const endInvalidSession = () => {
+                if (typeof window.setCurrentUserInternal === 'function') {
+                    window.setCurrentUserInternal(null);
+                } else {
+                    currentUser = null;
+                }
+                removeStore('pos_session_user');
+                if (typeof initLogin === 'function') {
+                    initLogin();
+                } else if (typeof showLoginScreen === 'function') {
+                    showLoginScreen();
+                }
+                if (typeof showToast === 'function') {
+                    showToast('🔒 انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى', 'warning');
+                }
+            };
+            // حتى إنهاء الجلسة غير الصالحة يعدي على سؤال خروج الحضور لو الكاشير داخل.
+            if (!(window.BayanEmployeeAttendancePrompt &&
+                typeof window.BayanEmployeeAttendancePrompt.beforeLogout === 'function' &&
+                window.BayanEmployeeAttendancePrompt.beforeLogout(endInvalidSession))) {
+                endInvalidSession();
             }
             return false;
         }

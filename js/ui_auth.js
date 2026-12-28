@@ -642,7 +642,7 @@ async function _resolvePrimaryAdminUser() {
 }
 
 // ✅ إتمام الدخول الناجح: مصدر واحد لشاشة ما بعد التوثيق،
-// بيستخدمه الدخول بالرقم السري والدخول بالبصمة على السواء.
+// بيستخدمه الدخول بالرقم السري.
 function _finishSuccessfulLogin(foundUser, opts) {
     opts = opts || {};
     // نجاح الدخول: إعادة تعيين عداد المحاولات الخاطئة وحفظها دائماً
@@ -914,94 +914,6 @@ async function attemptLogin() {
         }
     }
 }
-
-// ============================================================
-//  بوابة الدخول بالبصمة (الكاشير فقط)
-//  بتعيد جلب المستخدم طازج من قاعدة البيانات لحظة الدخول،
-//  وترفض المدير والمجمّد وأثناء قفل المحاولات، وبتتحقق من
-//  توقيع جهاز البصمة قبل إنشاء الجلسة. حماية رقم المدير
-//  والاسترداد التلقائي مش متلمسة هنا خالص.
-// ============================================================
-window.BayanBiometricCompleteLogin = async function (username, proof) {
-    try {
-        const name = String(username || '').trim();
-        if (!name) return { ok: false, msg: 'اختر المستخدم الأول.' };
-
-        const { until: lockoutUntil } = getLoginLockoutState();
-        if (Date.now() < lockoutUntil) {
-            const remainingSec = Math.ceil((lockoutUntil - Date.now()) / 1000);
-            return {
-                ok: false,
-                msg: `⏳ تسجيل الدخول مقفل مؤقتاً لحماية النظام، يرجى الانتظار (${remainingSec}) ثانية.`
-            };
-        }
-
-        let foundUser = (typeof users !== 'undefined' && Array.isArray(users))
-            ? users.find(u => u && u.name === name)
-            : null;
-
-        // جلب طازج من SQLite لو الذاكرة ناقصة، زي مسار الرقم السري بالظبط
-        if (!foundUser || foundUser.pin === undefined) {
-            if (window.BayanSQLite && window.BayanSQLite.isNative && window.BayanSQLite.nativeDb) {
-                try {
-                    const uRow = window.BayanSQLite.nativeDb
-                        .prepare("SELECT * FROM users WHERE name = ? LIMIT 1;").get(name);
-                    if (uRow) {
-                        foundUser = window.BayanSQLite._reconstructRow
-                            ? window.BayanSQLite._reconstructRow(uRow) : uRow;
-                    }
-                } catch (nErr) { }
-            }
-            if (!foundUser || foundUser.pin === undefined) {
-                const targetDb = window.db || window.bayanDB;
-                if (targetDb && targetDb.users && typeof targetDb.users.toArray === 'function') {
-                    try {
-                        const dbUsers = await targetDb.users.toArray();
-                        if (dbUsers && dbUsers.length > 0) {
-                            window.users = dbUsers;
-                            users = dbUsers;
-                            foundUser = dbUsers.find(u => u && u.name === name);
-                        }
-                    } catch (dbErr) { }
-                }
-            }
-        }
-
-        if (!foundUser) return { ok: false, msg: 'اسم المستخدم غير موجود بالنظام!' };
-
-        const isAdminUser = foundUser.role === 'admin' || foundUser.id === 1 ||
-            foundUser.id === '1' || foundUser.isAdmin;
-        if (isAdminUser) {
-            return { ok: false, msg: '🔒 بصمة المدير مقفولة حالياً، ادخل برقم المدير السري.' };
-        }
-        if (foundUser.isFrozen) {
-            return {
-                ok: false,
-                msg: `🚫 تم تجميد حساب الموظف (${foundUser.name}) من قبل مدير النظام. يرجى مراجعته.`
-            };
-        }
-        if (!window.BayanBiometric ||
-            typeof window.BayanBiometric.verifyProofForUser !== 'function') {
-            return { ok: false, msg: 'الدخول بالبصمة مش جاهز، ادخل بالرقم السري.' };
-        }
-        const verdict = await window.BayanBiometric.verifyProofForUser(foundUser, proof);
-        if (!verdict || !verdict.ok) {
-            return { ok: false, msg: (verdict && verdict.msg) || 'التحقق من البصمة فشل، ادخل بالرقم السري.' };
-        }
-
-        _finishSuccessfulLogin(foundUser, {
-            method: 'biometric',
-            toastMsg: `🖐️ أهلاً بك: ${foundUser.name} (تم الدخول بالبصمة ✨)`
-        });
-        if (typeof logAuditAction === 'function') {
-            logAuditAction('تسجيل دخول بالبصمة', `الموظف: ${foundUser.name}`);
-        }
-        return { ok: true };
-    } catch (err) {
-        console.error('Error during biometric login:', err);
-        return { ok: false, msg: 'الدخول بالبصمة ما تمش، ادخل بالرقم السري.' };
-    }
-};
 
 // =========================================================================
 // 💾 النسخ الاحتياطي الطارئ المباشر من شاشة تسجيل الدخول
@@ -1475,6 +1387,11 @@ async function attemptNfcLogin(cardUid, options = {}) {
 
     if (typeof showToast === 'function') showToast(`💳 أهلاً بك: ${currentUser.name} (تم الدخول بكارت NFC ✨)`, 'success');
     if (typeof logAuditAction === 'function') logAuditAction('تسجيل دخول NFC', `الموظف: ${currentUser.name}, UID: ${uid}`);
+    try {
+        window.dispatchEvent(new CustomEvent('bayan:login-success', {
+            detail: { userName: foundUser.name, role: foundUser.role, method: 'nfc' }
+        }));
+    } catch (e) { /* حدث إعلامي فقط */ }
     return true;
 }
 
@@ -1561,10 +1478,23 @@ function logout() {
         return;
     }
 
-    performLogout();
+    // سؤال خروج الحضور قبل إنهاء الجلسة أو تبديل المستخدم.
+    if (window.BayanEmployeeAttendancePrompt &&
+        typeof window.BayanEmployeeAttendancePrompt.beforeLogout === 'function' &&
+        window.BayanEmployeeAttendancePrompt.beforeLogout(() => performLogout(true))) {
+        return;
+    }
+
+    performLogout(true);
 }
 
-async function performLogout() {
+async function performLogout(attendanceChecked) {
+    // حتى لو اتنادى performLogout مباشرة من مسار داخلي، سؤال الحضور ما يتجاوزش.
+    if (!attendanceChecked && window.BayanEmployeeAttendancePrompt &&
+        typeof window.BayanEmployeeAttendancePrompt.beforeLogout === 'function' &&
+        window.BayanEmployeeAttendancePrompt.beforeLogout(() => performLogout(true))) {
+        return;
+    }
     const settings = _safeJsonParse(getStore('pos_settings'), {});
     const isAutoBackupEnabled = (settings.autoBackup === true || settings.autoBackup === 'true');
     if (isAutoBackupEnabled) {

@@ -1,0 +1,495 @@
+// اختبارات نافذة حضور الكاشير وحفظها في SQLite والنسخ الاحتياطي.
+// تشغيل: node --test tests/employee-attendance-prompt.test.js
+// لا يشغّل تطبيق العميل في متصفح؛ SQLite هنا sql.js في الذاكرة فقط.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const initSqlJs = require('../lib/sql-wasm.js');
+
+const root = path.join(__dirname, '..');
+const emp = { id: 7, name: 'أحمد الكاشير', salesperson_name: 'أحمد', is_active: 1 };
+
+function rows(db, sql, params = []) {
+  const stmt = db.prepare(sql);
+  if (params.length) stmt.bind(params);
+  const out = [];
+  while (stmt.step()) out.push(stmt.getAsObject());
+  stmt.free();
+  return out;
+}
+
+async function makeSandbox() {
+  const SQL = await initSqlJs({
+    locateFile: file => path.join(root, 'lib', file)
+  });
+  const db = new SQL.Database();
+  // جدول معاملات فارغ حتى تنشأ فهارس كارت الموظف كما في قاعدة البرنامج الحقيقية.
+  db.run('CREATE TABLE transactions (salesperson TEXT, type TEXT, dateISO TEXT, originalInvoiceId TEXT, invoiceId TEXT, total REAL, partner TEXT, status TEXT);');
+  const storage = new Map();
+  const elements = new Map();
+  class FakeElement {
+    constructor(tag) {
+      this.tagName = tag;
+      this.id = '';
+      this.innerHTML = '';
+      this.textContent = '';
+      this.style = { setProperty(k,v){ this[k]=v; } };
+      this.listeners = {};
+      this.removed = false;
+      this.classList = { add() {}, remove() {}, contains: () => false };
+    }
+    appendChild(child) {
+      if (child.id) elements.set(child.id, child);
+      if (child.innerHTML) {
+        for (const m of child.innerHTML.matchAll(/id="([^"]+)"/g)) {
+          if (!elements.has(m[1])) {
+            const el = new FakeElement('div');
+            el.id = m[1];
+            elements.set(m[1], el);
+          }
+        }
+      }
+      if (child.innerHTML && child.innerHTML.includes('id="empLogoutPassword"')) {
+        const password = new FakeElement('input');
+        password.id = 'empLogoutPassword';
+        password.value = '';
+        elements.set(password.id, password);
+        child._password = password;
+      }
+      return child;
+    }
+    remove() {
+      this.removed = true;
+      if (this.id && elements.get(this.id) === this) elements.delete(this.id);
+    }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    setAttribute(name, value) { this[name] = value; }
+    click() { if (this.listeners.click) this.listeners.click(); }
+    focus() {}
+    scrollIntoView() {}
+    querySelectorAll(selector) {
+      const attr = selector === '[data-att-action]' ? 'data-att-action'
+        : selector === '[data-logout-att-action]' ? 'data-logout-att-action' : null;
+      if (!attr) return [];
+      return [...this.innerHTML.matchAll(new RegExp(attr + '="([^"]+)">([^<]+)', 'g'))].map(m => {
+        const btn = new FakeElement('button');
+        btn.action = m[1];
+        btn.textContent = m[2];
+        btn.getAttribute = name => name === attr ? btn.action : null;
+        // نفس زر الواجهة: نرجع العنصر المحفوظ لو اتطلب تاني عشان مستمع الضغط يفضل عليه.
+        this._buttons = this._buttons || {};
+        if (!this._buttons[btn.action]) this._buttons[btn.action] = btn;
+        return this._buttons[btn.action];
+      });
+    }
+    querySelector(selector) {
+      if (selector === '#empLogoutPassword') return this._password || elements.get('empLogoutPassword') || null;
+      if (selector.includes('data-logout-att-action="checkout"')) {
+        return this.querySelectorAll('[data-logout-att-action]').find(b => b.action === 'checkout') || null;
+      }
+      return this.querySelectorAll(selector)[0] || null;
+    }
+  }
+  const head = new FakeElement('head');
+  const body = new FakeElement('body');
+  let persistCalls = 0;
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
+    localStorage: {
+      getItem: k => storage.has(k) ? storage.get(k) : null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: k => storage.delete(k)
+    },
+    document: {
+      readyState: 'loading',
+      addEventListener() {},
+      getElementById: id => elements.get(id) || null,
+      querySelector: () => null,
+      createElement: tag => new FakeElement(tag),
+      head,
+      body
+    },
+    alert() {},
+    addEventListener() {},
+    getStore: () => null,
+    setStore: (k, v) => storage.set(k, String(v)),
+    showToast() {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.currentUser = { id: 2, name: 'أحمد', role: 'cashier', permissions: { general: {} } };
+  sandbox.users = [sandbox.currentUser];
+  sandbox.BayanSecurity = {
+    verifyPin(entered, stored) {
+      return (entered === 'ahmed-pass' && stored === 'HASH:ahmed') ||
+        (entered === 'other-pass' && stored === 'HASH:other');
+    },
+    decryptPin(stored) { return stored; },
+    encryptPin(value) { return value; }
+  };
+  sandbox.BayanSQLite = {
+    db,
+    _isDirty: false,
+    schedulePersist() { persistCalls++; },
+    _reconstructRow(row) {
+      if (!row) return null;
+      let extra = {};
+      if (row.raw_json) {
+        try { extra = JSON.parse(row.raw_json); } catch (e) { extra = {}; }
+      }
+      const out = { ...extra, ...row };
+      delete out.raw_json;
+      return out;
+    },
+    getTableChunk(table, limit, offset) {
+      try {
+        return rows(sandbox.BayanSQLite.db, `SELECT * FROM ${table} LIMIT ? OFFSET ?;`, [limit, offset])
+          .map(row => sandbox.BayanSQLite._reconstructRow(row));
+      } catch (e) {
+        return [];
+      }
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8'), sandbox);
+  return { SQL, db, sandbox, persistCalls: () => persistCalls };
+}
+
+test('حالات نافذة الحضور: لسه ما دخلش، داخل، خلص، إجازة، ليلي، غير مربوط وموقوف', async () => {
+  const { sandbox } = await makeSandbox();
+  const state = sandbox.window.BayanEmployeeAttendancePrompt.state;
+
+  assert.equal(state(emp, null, null).kind, 'not-in');
+  assert.equal(state(emp, { work_date: '2026-12-28', check_in: '09:05', check_out: null, status: 'present' }, null).kind, 'inside');
+  assert.equal(state(emp, { work_date: '2026-12-28', check_in: '09:05', check_out: '17:00', status: 'present' }, null).kind, 'finished');
+  assert.equal(state(emp, { work_date: '2026-12-28', check_in: null, check_out: null, status: 'leave' }, null).kind, 'leave');
+
+  const overnight = state(emp, null, {
+    work_date: '2026-12-27', check_in: '22:00', check_out: null, status: 'present'
+  });
+  assert.equal(overnight.kind, 'inside');
+  assert.equal(overnight.overnight, true);
+  assert.equal(overnight.attDate, '2026-12-27');
+
+  assert.equal(state(null, null, null).kind, 'unlinked');
+  assert.equal(state({ ...emp, is_active: 0 }, null, null).kind, 'inactive');
+});
+
+test('الحفظ في employee_attendance الأصلية والحفظ الفوري والنسخ الاحتياطي والاستعادة', async () => {
+  const { SQL, db, sandbox, persistCalls } = await makeSandbox();
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+
+  // إنشاء جداول كارت الموظف بنفس مسار القسم، ثم موظف مربوط بحساب الكاشير.
+  assert.equal(prompt._test.context().state.kind, 'unlinked');
+  db.run(
+    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name) VALUES (?,?,?,?,?,?,?,?);',
+    [emp.id, emp.name, 6000, '09:00', 8, 0, 1, emp.salesperson_name]
+  );
+
+  const today = prompt._test.todayStr();
+  assert.equal(prompt._test.context().state.kind, 'not-in');
+
+  const beforePersist = persistCalls();
+  const employeeRow = rows(db, 'SELECT * FROM employees WHERE id = ?;', [emp.id])[0];
+  assert.equal(prompt._test.saveAttendance(employeeRow, today, '09:05', null, 'present', null), true);
+  assert.equal(sandbox.BayanSQLite._isDirty, true);
+  assert.ok(persistCalls() > beforePersist, 'schedulePersist اتنده للحفظ الفوري في المتصفح');
+  assert.equal(prompt._test.context().state.kind, 'inside');
+
+  assert.equal(prompt._test.saveAttendance(employeeRow, today, '09:05', '17:10', 'present', null), true);
+  assert.equal(prompt._test.context().state.kind, 'finished');
+
+  const saved = rows(db, 'SELECT * FROM employee_attendance WHERE employee_id = ? AND work_date = ?;', [emp.id, today]);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].check_in, '09:05');
+  assert.equal(saved[0].check_out, '17:10');
+
+  // نفس محرك النسخ الاحتياطي: الحضور يدخل JSON تحت employeeAttendance.
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8'), sandbox);
+  const payload = await sandbox.window.compileBayanBackupPayload();
+  assert.equal(payload.employees.length, 1);
+  assert.equal(payload.employeeAttendance.length, 1);
+  assert.equal(payload.employeeAttendance[0].employee_id, emp.id);
+  assert.equal(payload.employeeAttendance[0].check_in, '09:05');
+  assert.equal(payload.employeeAttendance[0].check_out, '17:10');
+  assert.equal(payload.backupCounts.employeeAttendance, 1);
+
+  // الاستعادة في قاعدة SQLite جديدة ترجع نفس سجل الحضور.
+  const restoredDb = new SQL.Database();
+  sandbox.BayanSQLite.db = restoredDb;
+  assert.equal(sandbox._restoreEmployeeTables(payload), true);
+  const restored = rows(restoredDb, 'SELECT * FROM employee_attendance WHERE employee_id = ?;', [emp.id]);
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].work_date, today);
+  assert.equal(restored[0].check_in, '09:05');
+  assert.equal(restored[0].check_out, '17:10');
+
+  // نسخة قديمة من غير مفاتيح الموظفين لا تمسح الحضور الحالي.
+  assert.equal(sandbox._restoreEmployeeTables({}), false);
+  assert.equal(rows(restoredDb, 'SELECT * FROM employee_attendance;').length, 1);
+});
+
+test('نافذة ما بعد الدخول: داخل يعني أكمل شغل بس، والخروج من كارت الموظف', async () => {
+  const { db, sandbox } = await makeSandbox();
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+
+  assert.equal(prompt._test.context().state.kind, 'unlinked');
+  db.run(
+    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name) VALUES (?,?,?,?,?,?,?,?);',
+    [emp.id, emp.name, 6000, '09:00', 8, 0, 1, emp.salesperson_name]
+  );
+  const today = prompt._test.todayStr();
+  const employeeRow = rows(db, 'SELECT * FROM employees WHERE id = ?;', [emp.id])[0];
+  assert.equal(prompt._test.saveAttendance(employeeRow, today, '09:05', null, 'present', null), true);
+  assert.equal(prompt._test.context().state.kind, 'inside');
+
+  prompt._test.render(prompt._test.context().state);
+  const overlay = sandbox.document.getElementById('empAttendancePromptOverlay');
+  assert.ok(overlay, 'نافذة الحضور ظهرت');
+  assert.match(overlay.innerHTML, /مسجل دخول من الساعة 09:05/);
+  assert.match(overlay.innerHTML, /عند الخروج من البرنامج هنسألك تسجل خروج الحضور ولا لا/);
+  assert.doesNotMatch(overlay.innerHTML, /data-att-action="out"/);
+  const buttons = overlay.querySelectorAll('[data-att-action]');
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].action, 'continue');
+  assert.equal(buttons[0].textContent, 'أكمل شغل');
+
+  const before = rows(db, 'SELECT * FROM employee_attendance WHERE employee_id = ? AND work_date = ?;', [emp.id, today])[0];
+  buttons[0].click();
+  assert.equal(overlay.removed, true);
+  const afterContinue = rows(db, 'SELECT * FROM employee_attendance WHERE employee_id = ? AND work_date = ?;', [emp.id, today])[0];
+  assert.deepEqual(afterContinue, before, 'أكمل شغل لا يغيّر سجل الحضور');
+  assert.equal(afterContinue.check_out, null);
+
+  // الخروج نفسه لسه شغال من مسار كارت الموظف، مش من نافذة ما بعد الدخول.
+  assert.equal(typeof sandbox.window.empCardCheckOut, 'function');
+  prompt._test.doCheckOut(emp.id);
+  const afterCardCheckout = rows(db, 'SELECT * FROM employee_attendance WHERE employee_id = ? AND work_date = ?;', [emp.id, today])[0];
+  assert.equal(afterCardCheckout.check_in, '09:05');
+  assert.match(afterCardCheckout.check_out, /^\d{2}:\d{2}$/);
+  assert.equal(prompt._test.context().state.kind, 'finished');
+});
+
+async function setupInsideCashier() {
+  const ctx = await makeSandbox();
+  const { db, sandbox } = ctx;
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+  assert.equal(prompt._test.context().state.kind, 'unlinked');
+  db.run('CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, pin TEXT, role TEXT, raw_json TEXT);');
+  db.run('INSERT INTO users (id,name,pin,role,raw_json) VALUES (?,?,?,?,?);',
+    [2, 'أحمد', 'HASH:ahmed', 'cashier', JSON.stringify({ permissions: { general: {} } })]);
+  db.run('INSERT INTO users (id,name,pin,role,raw_json) VALUES (?,?,?,?,?);',
+    [3, 'محمود', 'HASH:other', 'cashier', JSON.stringify({ permissions: { general: {} } })]);
+  db.run(
+    'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name) VALUES (?,?,?,?,?,?,?,?);',
+    [emp.id, emp.name, 6000, '09:00', 8, 0, 1, emp.salesperson_name]
+  );
+  const today = prompt._test.todayStr();
+  const employeeRow = rows(db, 'SELECT * FROM employees WHERE id = ?;', [emp.id])[0];
+  assert.equal(prompt._test.saveAttendance(employeeRow, today, '09:05', null, 'present', null), true);
+  return { ...ctx, prompt, today };
+}
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('صلاحية إظهار كارت موظف: قديم بلا صلاحية وfalse مخفي، true ظاهر، والمدير دائماً', async () => {
+  const { db, sandbox } = await makeSandbox();
+  const prompt = sandbox.window.BayanEmployeeAttendancePrompt;
+  const tile = sandbox.document.createElement('div');
+  tile.id = 'empCardTile';
+  sandbox.document.body.appendChild(tile);
+
+  // مستخدم قديم: لا توجد الصلاحية أصلاً.
+  sandbox.currentUser = { id: 2, name: 'أحمد', role: 'cashier' };
+  sandbox.users = [sandbox.currentUser];
+  assert.equal(prompt.canViewEmployeeCard(), false);
+  assert.equal(sandbox.window.syncEmployeeCardTileVisibility(), false);
+  assert.equal(tile.style.display, 'none');
+  assert.equal(sandbox.window.openEmployeeCard(), false);
+  assert.equal(sandbox.document.getElementById('empCardOverlay'), null);
+
+  // false صريحة.
+  sandbox.currentUser.permissions = { general: { employee_card: false } };
+  sandbox.users = [sandbox.currentUser];
+  assert.equal(prompt.canViewEmployeeCard(), false);
+  assert.equal(sandbox.window.openEmployeeCard(), false);
+
+  // نافذة الحضور تعمل حتى والقسم مخفي.
+  prompt._test.render({ kind: 'inside', emp, att: { check_in: '09:05' }, overnight: false });
+  const attOverlay = sandbox.document.getElementById('empAttendancePromptOverlay');
+  assert.match(attOverlay.innerHTML, /أكمل شغل/);
+  assert.match(attOverlay.innerHTML, /عند الخروج من البرنامج هنسألك/);
+  prompt._test.close();
+
+  // true: المدخل ظاهر ويفتح، لكنه يرى نفسه فقط لا مرتبات الآخرين.
+  assert.equal(prompt._test.context().state.kind, 'unlinked');
+  db.run('INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name) VALUES (?,?,?,?,?,?,?,?);',
+    [emp.id, emp.name, 6000, '09:00', 8, 0, 1, 'أحمد']);
+  db.run('INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,salesperson_name) VALUES (?,?,?,?,?,?,?,?);',
+    [8, 'موظف سري', 99999, '09:00', 8, 0, 1, 'سري']);
+  sandbox.currentUser.permissions = { general: { employee_card: true } };
+  sandbox.users = [sandbox.currentUser];
+  assert.equal(prompt.canViewEmployeeCard(), true);
+  assert.equal(sandbox.window.syncEmployeeCardTileVisibility(), true);
+  assert.equal(tile.style.display, '');
+  sandbox.window.openEmployeeCard();
+  const cardOverlay = sandbox.document.getElementById('empCardOverlay');
+  assert.ok(cardOverlay);
+  const listHtml = sandbox.document.getElementById('empCardList').innerHTML;
+  assert.match(listHtml, /أحمد الكاشير/);
+  assert.doesNotMatch(listHtml, /موظف سري|99,999|99999/);
+
+  // المدير دائماً حتى لو المربع false.
+  sandbox.currentUser = { id: 1, name: 'المدير', role: 'admin', permissions: { general: { employee_card: false } } };
+  sandbox.users = [sandbox.currentUser];
+  assert.equal(prompt.canViewEmployeeCard(), true);
+  assert.equal(sandbox.window.syncEmployeeCardTileVisibility(), true);
+
+  // مربع الصلاحية موجود في الإعدادات ويُحفظ ويُحمّل ويُصفّر افتراضياً.
+  const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const settings = fs.readFileSync(path.join(root, 'js/settings.js'), 'utf8');
+  assert.match(index, /id="perm_gen_employee_card"[\s\S]{0,120}إظهار قسم كارت موظف/);
+  assert.match(settings, /employee_card: \(role === 'admin'\) \? true/);
+  assert.match(settings, /p\.general\.employee_card === true/);
+  assert.match(settings, /perm_gen_employee_card'\)\.checked = false/);
+  assert.match(settings, /hasPermission\('general_employee_card'\)/);
+
+  // performLogout المباشر يعدي على سؤال الحضور، وأيقونتا فيسبوك ويوتيوب بنفسجي بأبيض.
+  const uiAuth = fs.readFileSync(path.join(root, 'js/ui_auth.js'), 'utf8');
+  assert.match(uiAuth, /async function performLogout\(attendanceChecked\) \{[\s\S]{0,400}beforeLogout\(\(\) => performLogout\(true\)\)/);
+  assert.equal((index.match(/linear-gradient\(135deg,#a855f7,#6d28d9\) !important/g) || []).length, 2);
+  assert.equal((index.match(/border:2px solid #e9d5ff !important/g) || []).length, 2);
+
+  // نافذة خروج الحضور منبثقة فعلاً، وأزرارها تتقفل أثناء التحقق.
+  const employeeCard = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(employeeCard, /#empAttendancePromptOverlay,#empLogoutAttendanceOverlay\{position:fixed/);
+  assert.match(employeeCard, /if \(busy \|\| finished\) return;/);
+  assert.match(employeeCard, /b\.disabled = true/);
+
+  // الشاشة الرئيسية: الارتفاع الباقي بعد الهيدر والتبويبات، والشبكة تنكمش والشريط ثابت آخرها.
+  const theme = fs.readFileSync(path.join(root, 'css/theme_base.css'), 'utf8');
+  assert.match(theme, /#dashboard-section \{[\s\S]{0,600}height: calc\(100dvh - 90px\)/);
+  assert.match(theme, /#dashboard-section \.dm-main-grid \{[\s\S]{0,200}grid-auto-rows: minmax\(0, 1fr\)/);
+  assert.match(theme, /#dashboard-section \.dashboard-social-links \{[\s\S]{0,200}margin-top: auto/);
+  assert.match(theme, /@media \(max-height: 680px\)/);
+  assert.match(index, /class="dashboard-social-links"/);
+});
+
+test('الخروج من البرنامج: كلمة مرور نفس المستخدم فقط تقفل الحضور ثم تخرج', async () => {
+  const { db, sandbox, prompt, today } = await setupInsideCashier();
+  let logoutCalls = 0;
+  assert.equal(prompt.beforeLogout(() => { logoutCalls++; }), true);
+  let overlay = sandbox.document.getElementById('empLogoutAttendanceOverlay');
+  assert.ok(overlay);
+  assert.match(overlay.innerHTML, /تسجل خروج الحضور دلوقتي؟/);
+  assert.match(overlay.innerHTML, /كلمة مرور حساب بيان بتاعتك/);
+  const buttons = () => overlay.querySelectorAll('[data-logout-att-action]');
+  assert.deepEqual(buttons().map(b => b.action), ['checkout', 'leave', 'cancel']);
+
+  // كلمة مرور غلط: لا قفل ولا خروج، والخانة تتمسح.
+  let password = sandbox.document.getElementById('empLogoutPassword');
+  password.value = 'wrong-pass';
+  buttons().find(b => b.action === 'checkout').click();
+  await tick();
+  assert.equal(logoutCalls, 0);
+  assert.equal(rows(db, 'SELECT check_out FROM employee_attendance WHERE employee_id=? AND work_date=?;', [emp.id, today])[0].check_out, null);
+  overlay = sandbox.document.getElementById('empLogoutAttendanceOverlay');
+  assert.match(overlay.innerHTML, /كلمة المرور غلط/);
+  assert.doesNotMatch(overlay.innerHTML, /wrong-pass/);
+  assert.equal(sandbox.document.getElementById('empLogoutPassword').value, '');
+
+  // كلمة مرور مستخدم آخر صحيحة لحسابه لا تقفل حضور الحالي.
+  password = sandbox.document.getElementById('empLogoutPassword');
+  password.value = 'other-pass';
+  buttons().find(b => b.action === 'checkout').click();
+  await tick();
+  assert.equal(logoutCalls, 0);
+  assert.equal(rows(db, 'SELECT check_out FROM employee_attendance WHERE employee_id=? AND work_date=?;', [emp.id, today])[0].check_out, null);
+  overlay = sandbox.document.getElementById('empLogoutAttendanceOverlay');
+  assert.doesNotMatch(overlay.innerHTML, /other-pass/);
+
+  // كلمة مرور نفس المستخدم: الحضور يتقفل في SQLite أولاً ثم الخروج.
+  password = sandbox.document.getElementById('empLogoutPassword');
+  password.value = 'ahmed-pass';
+  buttons().find(b => b.action === 'checkout').click();
+  await tick();
+  assert.equal(logoutCalls, 1);
+  const saved = rows(db, 'SELECT * FROM employee_attendance WHERE employee_id=? AND work_date=?;', [emp.id, today])[0];
+  assert.match(saved.check_out, /^\d{2}:\d{2}$/);
+  assert.equal(sandbox.document.getElementById('empLogoutAttendanceOverlay'), null);
+
+  // كلمات المرور المكتوبة ليست في صورة قاعدة البيانات المحفوظة.
+  const dbText = Buffer.from(db.export()).toString('latin1');
+  assert.doesNotMatch(dbText, /ahmed-pass|other-pass|wrong-pass/);
+});
+
+test('الخروج من غير قفل الحضور والإلغاء والمدير وغير المسجل', async () => {
+  const { db, sandbox, prompt, today } = await setupInsideCashier();
+  let logoutCalls = 0;
+
+  // إلغاء: لا خروج ولا تغيير حضور.
+  assert.equal(prompt.beforeLogout(() => { logoutCalls++; }), true);
+  let overlay = sandbox.document.getElementById('empLogoutAttendanceOverlay');
+  overlay.querySelectorAll('[data-logout-att-action]').find(b => b.action === 'cancel').click();
+  assert.equal(logoutCalls, 0);
+  assert.equal(rows(db, 'SELECT check_out FROM employee_attendance WHERE employee_id=? AND work_date=?;', [emp.id, today])[0].check_out, null);
+
+  // خروج من غير تسجيل حضور: الجلسة تنتهي والحضور مفتوح، من غير كلمة مرور.
+  assert.equal(prompt.beforeLogout(() => { logoutCalls++; }), true);
+  overlay = sandbox.document.getElementById('empLogoutAttendanceOverlay');
+  overlay.querySelectorAll('[data-logout-att-action]').find(b => b.action === 'leave').click();
+  assert.equal(logoutCalls, 1);
+  assert.equal(rows(db, 'SELECT check_out FROM employee_attendance WHERE employee_id=? AND work_date=?;', [emp.id, today])[0].check_out, null);
+
+  // المدير لا تظهر له النافذة.
+  sandbox.currentUser = { id: 1, name: 'المدير', role: 'admin' };
+  sandbox.users = [sandbox.currentUser];
+  assert.equal(prompt.beforeLogout(() => { logoutCalls++; }), false);
+  assert.equal(sandbox.document.getElementById('empLogoutAttendanceOverlay'), null);
+
+  // كاشير خلص حضوره: خروج طبيعي من غير نافذة.
+  sandbox.currentUser = { id: 2, name: 'أحمد', role: 'cashier', permissions: { general: {} } };
+  sandbox.users = [sandbox.currentUser];
+  const employeeRow = rows(db, 'SELECT * FROM employees WHERE id=?;', [emp.id])[0];
+  prompt._test.saveAttendance(employeeRow, today, '09:05', '17:00', 'present', null);
+  assert.equal(prompt.beforeLogout(() => { logoutCalls++; }), false);
+  assert.equal(sandbox.document.getElementById('empLogoutAttendanceOverlay'), null);
+});
+
+test('الصلاحية والحضور في SQLite بعد إعادة فتح القاعدة وفي النسخ الاحتياطي والاستعادة', async () => {
+  const { SQL, db, sandbox, prompt, today } = await setupInsideCashier();
+  const permission = { general: { employee_card: true, reports: true } };
+  db.run('UPDATE users SET raw_json=? WHERE id=?;', [JSON.stringify({ permissions: permission }), 2]);
+  const employeeRow = rows(db, 'SELECT * FROM employees WHERE id=?;', [emp.id])[0];
+  assert.equal(prompt._test.saveAttendance(employeeRow, today, '09:05', '17:10', 'present', null), true);
+
+  // تصدير صورة SQLite وإعادة فتحها: الصلاحية والحضور يرجعان من القاعدة لا من الذاكرة.
+  const reopened = new SQL.Database(db.export());
+  const userRow = rows(reopened, 'SELECT * FROM users WHERE id=?;', [2])[0];
+  assert.equal(JSON.parse(userRow.raw_json).permissions.general.employee_card, true);
+  const attRow = rows(reopened, 'SELECT * FROM employee_attendance WHERE employee_id=? AND work_date=?;', [emp.id, today])[0];
+  assert.equal(attRow.check_in, '09:05');
+  assert.equal(attRow.check_out, '17:10');
+
+  // النسخ الاحتياطي بالدوال الحقيقية يحمل صلاحية المستخدم والحضور.
+  sandbox.BayanSQLite.db = reopened;
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8'), sandbox);
+  const payload = await sandbox.window.compileBayanBackupPayload();
+  const backedUser = payload.users.find(u => String(u.id) === '2');
+  assert.equal(backedUser.permissions.general.employee_card, true);
+  assert.equal(payload.employeeAttendance.length, 1);
+  assert.equal(payload.employeeAttendance[0].check_out, '17:10');
+
+  // استعادة جداول الموظفين في قاعدة جديدة ترجع الحضور.
+  const restoredDb = new SQL.Database();
+  sandbox.BayanSQLite.db = restoredDb;
+  assert.equal(sandbox._restoreEmployeeTables(payload), true);
+  const restoredAtt = rows(restoredDb, 'SELECT * FROM employee_attendance WHERE employee_id=?;', [emp.id])[0];
+  assert.equal(restoredAtt.check_in, '09:05');
+  assert.equal(restoredAtt.check_out, '17:10');
+});

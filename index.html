@@ -163,7 +163,7 @@
     <!-- استيراد خط القاهرة محلياً 100% أوفلاين فائق السرعة -->
     <link rel="stylesheet" href="fonts/cairo.css?v=5.2.70">
 
-    <link rel="stylesheet" href="css/theme_base.css?v=5.2.67">
+    <link rel="stylesheet" href="css/theme_base.css?v=5.2.105">
     <link rel="stylesheet" href="css/sales_pos.css?v=5.2.90">
     <link rel="stylesheet" href="css/inventory_products.css?v=5.2.67">
     <link rel="stylesheet" href="css/accounts_reports.css?v=5.2.88">
@@ -185,12 +185,11 @@
     <script src="js/cart_filter.js?v=5.2.104" defer></script>
     <script src="js/app_units_payments.js?v=5.2.67" defer></script>
     <script src="js/app_license.js?v=5.2.67" defer></script>
-    <script src="js/settings.js?v=5.2.67" defer></script>
+    <script src="js/settings.js?v=5.2.105" defer></script>
     <script src="js/ui_theme_custom.js?v=5.2.67" defer></script>
     <script src="js/ui_tabs.js?v=5.2.67" defer></script>
     <script src="js/ui_modals_notifications.js?v=5.2.67" defer></script>
-    <script src="js/ui_auth.js?v=5.2.103" defer></script>
-    <script src="js/biometric_login.js?v=5.2.103" defer></script>
+    <script src="js/ui_auth.js?v=5.2.105" defer></script>
     <script src="js/ui_calculator.js?v=5.2.67" defer></script>
     <script src="js/inv_core.js?v=5.2.67" defer></script>
     <script src="js/inv_products.js?v=5.2.67" defer></script>
@@ -839,8 +838,8 @@
             </div>
 
             <!-- شريط الروابط الاجتماعية بتصميم كبسولة أنيق (أسفل شبكة المربعات بدون أي تداخل) -->
-            <div style="width: 100%; display: flex; justify-content: flex-end; padding: 14px 20px 18px; box-sizing: border-box; position: relative; z-index: 10;">
-                <div
+            <div class="dashboard-social-links" style="width: 100%; display: flex; justify-content: flex-end; padding: 14px 20px 18px; box-sizing: border-box; position: relative; z-index: 10;">
+                <div class="dashboard-social-capsule"
                     style="display: inline-flex; gap: 15px; align-items: center; background: rgba(15, 23, 42, 0.85); padding: 10px 20px; border-radius: 40px; border: 1px solid rgba(255,255,255, 0.1); box-shadow: 0 10px 30px rgba(0,0,0,0.4);">
                     <a onclick="openExternalUrl('https://ehabamr062-ux.github.io/bayan_fashion_website')"
                         style="display:flex; align-items:center; justify-content:center; gap:6px; background:linear-gradient(135deg,#00b4d8,#0077b6); color:white; padding:6px 14px; border-radius:20px; text-decoration:none; font-weight:800; font-size:0.8rem; cursor:pointer; box-shadow:0 2px 8px rgba(0,180,216,0.4); transition:0.2s; white-space:nowrap;"
@@ -854,19 +853,19 @@
                         <span>موقع بيان</span>
                     </a>
                     <a onclick="openExternalUrl('https://www.facebook.com/profile.php?id=61556538642721')"
-                        style="display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg,#38bdf8,#0284c7); color:white; width:32px; height:32px; border-radius:50%; text-decoration:none; cursor:pointer; box-shadow:0 2px 8px rgba(56,189,248,0.4); transition:0.2s;"
+                        style="display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg,#a855f7,#6d28d9) !important; color:#ffffff !important; width:32px; height:32px; box-sizing:border-box; border:2px solid #e9d5ff !important; border-radius:50%; text-decoration:none; cursor:pointer; box-shadow:0 2px 10px rgba(168,85,247,0.65); opacity:1 !important; filter:none !important; transition:0.2s;"
                         title="صفحة الفيسبوك" onmouseover="this.style.transform='scale(1.08)'"
                         onmouseout="this.style.transform='none'">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="#ffffff" style="fill:#ffffff !important; color:#ffffff !important; opacity:1 !important; filter:none !important;">
                             <path
                                 d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
                         </svg>
                     </a>
                     <a onclick="openExternalUrl('https://youtube.com/@bayansoftware-i2w?si=8xNTDLS1u6vB_sTK')"
-                        style="display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg,#f43f5e,#e11d48); color:white; width:32px; height:32px; border-radius:50%; text-decoration:none; cursor:pointer; box-shadow:0 2px 8px rgba(244,63,94,0.4); transition:0.2s;"
+                        style="display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg,#a855f7,#6d28d9) !important; color:#ffffff !important; width:32px; height:32px; box-sizing:border-box; border:2px solid #e9d5ff !important; border-radius:50%; text-decoration:none; cursor:pointer; box-shadow:0 2px 10px rgba(168,85,247,0.65); opacity:1 !important; filter:none !important; transition:0.2s;"
                         title="قناة اليوتيوب" onmouseover="this.style.transform='scale(1.08)'"
                         onmouseout="this.style.transform='none'">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="#ffffff" style="fill:#ffffff !important; color:#ffffff !important; opacity:1 !important; filter:none !important;">
                             <path
                                 d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
                         </svg>
@@ -20555,6 +20554,10 @@
                                 <span>⌨️ قسم اختصارات الكيبورد</span>
                             </label>
                             <label class="usr-sec-check-item">
+                                <input type="checkbox" id="perm_gen_employee_card">
+                                <span>🪪 إظهار قسم كارت موظف</span>
+                            </label>
+                            <label class="usr-sec-check-item">
                                 <input type="checkbox" id="perm_gen_drawer_balance" checked
                                     onchange="if(document.getElementById('perm_ui_hide_drawer_balance')) document.getElementById('perm_ui_hide_drawer_balance').checked = !this.checked;">
                                 <span>💰 عرض رصيد الدرج والرصيد السابق والنهائي باليومية</span>
@@ -20826,7 +20829,7 @@
     <script src="js/product_media_gallery.js?v=5.2.67"></script>
     <script src="js/fraud_radar.js?v=5.2.67"></script>
     <script src="js/layaway_bookings.js?v=5.2.67"></script>
-    <script src="js/employee_card.js?v=5.2.101"></script>
+    <script src="js/employee_card.js?v=5.2.105"></script>
 </body>
 
 </html>
