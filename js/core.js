@@ -281,9 +281,9 @@ window.syncParentProductStock = function(product, activeWH) {
 
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !navigator.userAgent.includes('Electron')) {
     // 🔢 رقم إصدار نسخة المتصفح: ثابت واحد هنا يطابق كاش service-worker.js
-    // (bayan-pos-v5.2.117) ويتحدث معاه في كل رفع، واختبار update-toast بيتحقق من التطابق.
+    // (bayan-pos-v5.2.118) ويتحدث معاه في كل رفع، واختبار update-toast بيتحقق من التطابق.
     // ده رقم نسخة المتصفح بس، مالوش دعوة برقم نسخة Desktop في version.json.
-    const BAYAN_BROWSER_VERSION = '5.2.117';
+    const BAYAN_BROWSER_VERSION = '5.2.118';
     window.BAYAN_BROWSER_VERSION = BAYAN_BROWSER_VERSION;
     const browserVersionText = 'إصدار نسخة المتصفح: v' + BAYAN_BROWSER_VERSION;
     const mountBrowserVersionBadges = () => {
