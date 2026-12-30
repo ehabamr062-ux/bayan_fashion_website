@@ -280,28 +280,108 @@ window.syncParentProductStock = function(product, activeWH) {
 };
 
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !navigator.userAgent.includes('Electron')) {
+    // 🔔 تنبيه تحديث صغير لنسخة المتصفح: «في تحديث جديد» + زرار «تحديث دلوقتي»،
+    // وبعد إعادة التحميل «تم التحديث» ويختفي لوحده. يتبني من JS من غير أكواد في index.html،
+    // ومكانه تحت على الشمال بعيد عن أزرار البيع، وشكله فاتح وداكن.
+    const hasOpenCart = () => ['cart', 'purchaseCart', 'salesReturnCart', 'returnCart', 'purReturnCart', 'adjCart']
+        .some(name => Array.isArray(window[name]) && window[name].length > 0);
+    let updateToastEl = null;
+    let waitingWorker = null;
+    let refreshing = false;
+    const ensureUpdateToastStyle = () => {
+        if (document.getElementById('bayan-update-toast-style')) return;
+        const st = document.createElement('style');
+        st.id = 'bayan-update-toast-style';
+        st.textContent = [
+            '#bayan-update-toast{position:fixed;bottom:16px;inset-inline-start:16px;z-index:99999;display:flex;align-items:center;gap:10px;',
+            'background:#ffffff;color:#14532d;border:1px solid #bbf7d0;border-radius:14px;padding:10px 14px;',
+            'box-shadow:0 10px 30px rgba(0,0,0,.18);font-family:inherit;font-size:.95rem;font-weight:700;max-width:min(92vw,380px)}',
+            '#bayan-update-toast button{background:#16a34a;color:#fff;border:0;border-radius:10px;padding:8px 14px;',
+            'font-family:inherit;font-size:.92rem;font-weight:800;cursor:pointer;white-space:nowrap}',
+            '#bayan-update-toast button:disabled{background:#9ca3af;cursor:default}',
+            'body.dark-mode #bayan-update-toast{background:#1f2937;color:#bbf7d0;border-color:#166534}',
+            '@media (prefers-color-scheme:dark){#bayan-update-toast{background:#1f2937;color:#bbf7d0;border-color:#166534}}'
+        ].join('');
+        document.head.appendChild(st);
+    };
+    const showUpdateToast = (text, buttonText, onClick, autoHideMs) => {
+        ensureUpdateToastStyle();
+        if (!updateToastEl) {
+            updateToastEl = document.createElement('div');
+            updateToastEl.id = 'bayan-update-toast';
+            updateToastEl.setAttribute('role', 'status');
+            document.body.appendChild(updateToastEl);
+        }
+        updateToastEl.innerHTML = '';
+        const span = document.createElement('span');
+        span.textContent = text;
+        updateToastEl.appendChild(span);
+        if (buttonText) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = buttonText;
+            btn.addEventListener('click', () => { btn.disabled = true; if (onClick) onClick(); });
+            updateToastEl.appendChild(btn);
+        }
+        updateToastEl.style.display = 'flex';
+        if (autoHideMs) setTimeout(() => { if (updateToastEl) updateToastEl.style.display = 'none'; }, autoHideMs);
+        return updateToastEl;
+    };
+    const reloadForUpdate = () => {
+        if (refreshing) return;
+        refreshing = true;
+        try { sessionStorage.setItem('bayan_just_updated', '1'); } catch (e) { }
+        window.location.reload();
+    };
+    const applyUpdateNow = () => {
+        if (hasOpenCart()) {
+            showUpdateToast('في تحديث جديد، هيتطبق بعد ما تخلص العملية الحالية', null, null, 0);
+            const waitCart = setInterval(() => {
+                if (!hasOpenCart()) { clearInterval(waitCart); applyUpdateNow(); }
+            }, 1000 * 3);
+            return;
+        }
+        showUpdateToast('جاري التحديث…', null, null, 0);
+        if (waitingWorker) waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+        // لو النسخة الجديدة نشطت أصلاً (skipWaiting في التثبيت) إعادة التحميل تكفي،
+        // وcontrollerchange هيعيد التحميل كمان؛ refreshing يمنع التكرار.
+        setTimeout(reloadForUpdate, 600);
+    };
+    // بعد إعادة التحميل بسبب تحديث: «تم التحديث» ويختفي لوحده
+    try {
+        if (sessionStorage.getItem('bayan_just_updated') === '1') {
+            sessionStorage.removeItem('bayan_just_updated');
+            window.addEventListener('load', () => showUpdateToast('تم التحديث ✅', null, null, 4000));
+        }
+    } catch (e) { }
+
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
             .then(reg => {
                 console.log('Service Worker: Registered ✅');
-                // ⚡ فحص تحديث فوري: عند الفتح، وعند العودة للتطبيق، وكل 5 ثوانٍ والتطبيق ظاهر
+                // ⚡ فحص تحديث فوري: عند الفتح، وعند العودة للتطبيق، وكل 3 ثوانٍ والتطبيق ظاهر
                 // (الفحص طلب صغير لملف الـSW فقط؛ والتطبيق مخفي لا فحص حتى لا نغرق الشبكة)
                 const checkForUpdate = () => { reg.update().catch(() => { }); };
                 checkForUpdate();
                 setInterval(() => {
                     if (document.visibilityState === 'visible') checkForUpdate();
-                }, 1000 * 5);
+                }, 1000 * 3);
                 document.addEventListener('visibilitychange', () => {
                     if (document.visibilityState === 'visible') checkForUpdate();
                 });
                 window.addEventListener('focus', checkForUpdate);
                 window.addEventListener('online', checkForUpdate);
-                // تنشيط أي نسخة منتظرة فوراً
+                if (reg.waiting && navigator.serviceWorker.controller) {
+                    waitingWorker = reg.waiting;
+                    showUpdateToast('في تحديث جديد', 'تحديث دلوقتي', applyUpdateNow, 0);
+                }
                 reg.addEventListener('updatefound', () => {
                     const installing = reg.installing;
                     if (!installing) return;
                     installing.addEventListener('statechange', () => {
                         if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                            waitingWorker = installing;
+                            showUpdateToast('في تحديث جديد', 'تحديث دلوقتي', applyUpdateNow, 0);
                             installing.postMessage({ type: 'SKIP_WAITING' });
                         }
                     });
@@ -312,17 +392,13 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
 
     // إعادة تحميل مرة واحدة عند تنشيط SW الجديد، مع تأجيلها لو فيه عملية بيع/شراء/مرتجع جارية
     // (سلة فيها أصناف) حتى لا تنقطع العملية فجأة؛ تتم تلقائياً أول ما السلة تفضى
-    let refreshing = false;
-    const hasOpenCart = () => ['cart', 'purchaseCart', 'salesReturnCart', 'returnCart', 'purReturnCart', 'adjCart']
-        .some(name => Array.isArray(window[name]) && window[name].length > 0);
     navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (refreshing) return;
-        refreshing = true;
-        const reloadWhenSafe = () => {
-            if (!hasOpenCart()) { window.location.reload(); return; }
-            setTimeout(reloadWhenSafe, 1000 * 5);
-        };
-        reloadWhenSafe();
+        if (!hasOpenCart()) { reloadForUpdate(); return; }
+        showUpdateToast('في تحديث جديد، هيتطبق بعد ما تخلص العملية الحالية', null, null, 0);
+        const waitCart = setInterval(() => {
+            if (!hasOpenCart()) { clearInterval(waitCart); reloadForUpdate(); }
+        }, 1000 * 3);
     });
 }
 

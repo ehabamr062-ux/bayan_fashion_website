@@ -591,7 +591,7 @@ test('ربط صريح بحساب الدخول: أسماء مختلفة، منع 
   assert.match(index, /js\/app_backup\.js\?v=5\.2\.115/);
   assert.match(index, /js\/settings\.js\?v=5\.2\.106/);
   const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
-  assert.match(sw, /bayan-pos-v5\.2\.115/);
+  assert.match(sw, /bayan-pos-v5.2.116/);
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
   assert.match(workflow, /concurrency:\s*\n\s*group: hot-patch-manifest-main\s*\n\s*cancel-in-progress: false/);
 });
