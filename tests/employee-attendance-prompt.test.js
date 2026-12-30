@@ -587,11 +587,11 @@ test('ربط صريح بحساب الدخول: أسماء مختلفة، منع 
   const settings = fs.readFileSync(path.join(root, 'js/settings.js'), 'utf8');
   assert.match(settings, /BayanEmployeeCardLink\.clearUserLink\(deletedId\)/);
   const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(index, /js\/employee_card\.js\?v=5\.2\.112/);
-  assert.match(index, /js\/app_backup\.js\?v=5\.2\.111/);
+  assert.match(index, /js\/employee_card\.js\?v=5\.2\.115/);
+  assert.match(index, /js\/app_backup\.js\?v=5\.2\.115/);
   assert.match(index, /js\/settings\.js\?v=5\.2\.106/);
   const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
-  assert.match(sw, /bayan-pos-v5\.2\.112/);
+  assert.match(sw, /bayan-pos-v5\.2\.115/);
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
   assert.match(workflow, /concurrency:\s*\n\s*group: hot-patch-manifest-main\s*\n\s*cancel-in-progress: false/);
 });

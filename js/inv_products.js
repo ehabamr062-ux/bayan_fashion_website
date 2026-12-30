@@ -515,6 +515,14 @@ async function saveNewItem(mode = 'save') {
         window.FashionStockEngine.syncProductTotals(newItem, activeWH);
     }
 
+    // 🔮 تظبيط الرصيد من كارت الصنف زيادة رصيد زي الشراء: أي خصم معلق
+    // لحجز مستقبلي على نفس المقاس واللون يتخصم مرة واحدة قبل الحفظ،
+    // والكلي والمقاسات التانية يفضلوا مظبوطين بمزامنة المحرك.
+    if (existingProduct && typeof window.FashionStockEngine !== 'undefined' &&
+        typeof window.FashionStockEngine.settlePendingFutureBookingDeductions === 'function') {
+        window.FashionStockEngine.settlePendingFutureBookingDeductions(newItem, activeWH);
+    }
+
     if (typeof currentEditingProductId !== 'undefined' && currentEditingProductId) {
         const idx = productsDB.findIndex(p => p.id === currentEditingProductId);
         if (idx !== -1) productsDB[idx] = newItem;

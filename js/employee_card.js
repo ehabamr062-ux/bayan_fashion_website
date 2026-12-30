@@ -131,6 +131,61 @@
         const v = emp && emp.linked_user_id;
         return (v == null || String(v).trim() === '') ? null : String(v).trim();
     }
+    // ربط المشتريات: حساب العميل في قسم الحسابات (accounts.name هو مفتاح
+    // الحركات partner)، منفصل تماماً عن ربط حساب الدخول للحضور.
+    function linkedAccountNameOf(emp) {
+        const v = emp && emp.linked_account_name;
+        return (v == null || String(v).trim() === '') ? null : String(v).trim();
+    }
+    function linkableAccounts() {
+        if (!ensureTables()) return [];
+        try {
+            return query('SELECT id, name, code, type FROM accounts ORDER BY name ASC;')
+                .filter(a => a && String(a.name || '').trim());
+        } catch (e) { return []; }
+    }
+    // حركات حساب المشتريات في فترة: البيع الآجل مرة واحدة على الحساب،
+    // والقبض/المرتجع يقللوا الرصيد. الرصيد الحالي من محرك الحسابات نفسه.
+    function accountPeriod(emp, periodInput) {
+        const period = normalizePeriod(periodInput, emp);
+        const name = linkedAccountNameOf(emp);
+        const empty = { linked: false, name: null, exists: false, balance: 0, purchases: 0, returns: 0, payments: 0, list: [] };
+        if (!name || !ensureTables()) return empty;
+        const acc = query('SELECT id, name, code, type FROM accounts WHERE name = ? LIMIT 1;', [name])[0] || null;
+        let balance = 0;
+        try {
+            if (window.BayanSQLite && typeof window.BayanSQLite.getAccountBalanceDirect === 'function') {
+                balance = Number(window.BayanSQLite.getAccountBalanceDirect(name)) || 0;
+            } else if (typeof window.getAccountBalance === 'function') {
+                balance = Number(window.getAccountBalance(name)) || 0;
+            }
+        } catch (e) { balance = 0; }
+        const partners = [name];
+        if (acc && acc.code && String(acc.code).trim() && String(acc.code).trim() !== name) partners.push(String(acc.code).trim());
+        const ph = partners.map(() => '?').join(',');
+        const afterTo = addDaysStr(period.to, 1);
+        const rows = query(
+            'SELECT invoiceId, type, method, MIN(dateISO) AS dateISO, SUM(total) AS total, MAX(paidAmount) AS paid, MAX(remaining) AS remaining ' +
+            'FROM transactions WHERE partner IN (' + ph + ') AND dateISO >= ? AND dateISO < ? ' +
+            "AND (status IS NULL OR LOWER(status) != 'void') " +
+            'GROUP BY invoiceId, type, method ORDER BY dateISO ASC, invoiceId ASC;',
+            [...partners, period.from, afterTo]);
+        let purchases = 0, returns = 0, payments = 0;
+        const list = rows.map(r => {
+            const total = Math.abs(Number(r.total) || 0);
+            const paid = Math.abs(Number(r.paid) || 0);
+            const method = String(r.method || '');
+            const credit = /آجل|اجل|ذمم|تقسيط|حساب/.test(method) || (Number(r.remaining) || 0) > 0;
+            let effect = 0, kind = r.type || '';
+            if (/مرتجع بيع/.test(kind)) { effect = credit ? -Math.max(0, total - paid) : 0; returns += Math.abs(effect); }
+            else if (/بيع/.test(kind)) { effect = credit ? Math.max(0, total - paid) : 0; purchases += effect; }
+            else if (/قبض|توريد/.test(kind)) { effect = -total; payments += total; }
+            else if (/صرف|دفع/.test(kind)) { effect = total; }
+            return { invoiceId: r.invoiceId, date: String(r.dateISO || '').slice(0, 10), type: kind, method, total, paid, effect };
+        }).filter(r => r.effect !== 0 || /بيع|قبض/.test(r.type));
+        return { linked: true, name, exists: !!acc, balance, purchases, returns, payments, list };
+    }
+    window.BayanEmployeeAccountLink = { linkedAccountNameOf, accountPeriod };
     // الكاشير لا يرى قائمة الموظفين أبداً: إما كرته وحده لو مربوط بموظف واحد،
     // أو شاشة رقم سري عامة من غير أي اسم لو الربط غير مؤكد.
     // الربط الصريح linked_user_id هو الحكم الأول، حتى لو الأسماء مختلفة تماماً.
@@ -230,6 +285,8 @@
         // ربط صريح بحساب دخول البرنامج: المدير يختاره من قائمة في نموذج الموظف،
         // ويتحفظ في SQLite نفسها. نص لأن أرقام الحسابات قد تأتي رقماً أو نصاً.
         if (!empCols.includes('linked_user_id')) d.run('ALTER TABLE employees ADD COLUMN linked_user_id TEXT;');
+        // ربط حساب المشتريات في قسم الحسابات (اسم الحساب، فريد لموظف واحد)
+        if (!empCols.includes('linked_account_name')) d.run('ALTER TABLE employees ADD COLUMN linked_account_name TEXT;');
         // السلف والمكافآت: سجلات حقيقية في قاعدة البيانات تدخل النسخ الاحتياطي والاستعادة
         d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -303,6 +360,11 @@
             d.run("CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_linked_user ON employees(linked_user_id) WHERE linked_user_id IS NOT NULL AND linked_user_id <> '';");
         } catch (e) {
             try { d.run('CREATE INDEX IF NOT EXISTS idx_employees_linked_user_lookup ON employees(linked_user_id);'); } catch (e2) { }
+        }
+        try {
+            d.run("CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_linked_account ON employees(linked_account_name) WHERE linked_account_name IS NOT NULL AND linked_account_name <> '';");
+        } catch (e) {
+            try { d.run('CREATE INDEX IF NOT EXISTS idx_employees_linked_account_lookup ON employees(linked_account_name);'); } catch (e2) { }
         }
         tablesReady = true;
         markDirty();
@@ -2281,6 +2343,21 @@
             const disabled = u.isFrozen && !selected;
             linkOptions.push(`<option value="${esc(uid)}" ${selected ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${esc(label)}</option>`);
         });
+        const currentAccountName = linkedAccountNameOf(emp);
+        const accountOptions = ['<option value="">مش مربوط بحساب مشتريات</option>'];
+        let currentAccountShown = !currentAccountName;
+        linkableAccounts().forEach(a => {
+            const an = String(a.name).trim();
+            const owner = allEmployees.find(e => linkedAccountNameOf(e) === an && String(e.id) !== String(id || ''));
+            let label = an + (a.type ? ' — ' + a.type : '');
+            if (owner) label += ' — مربوط بـ«' + owner.name + '»';
+            const selected = currentAccountName === an;
+            if (selected) currentAccountShown = true;
+            accountOptions.push(`<option value="${esc(an)}" ${selected ? 'selected' : ''}>${esc(label)}</option>`);
+        });
+        if (!currentAccountShown) {
+            accountOptions.push(`<option value="${esc(currentAccountName)}" selected>⚠️ حساب مشتريات مرتبط غير موجود دلوقتي — اختر حساباً أو «مش مربوط»</option>`);
+        }
         if (!currentLinkShown) {
             // الحساب المرتبط اتحذف أو بقى مديراً: نعرضه كتحذير والحفظ يطلب اختياراً صحيحاً.
             linkOptions.push(`<option value="${esc(currentLinkedId)}" selected>⚠️ حساب مرتبط غير موجود دلوقتي — اختر حساباً أو «مش مربوط بحساب»</option>`);
@@ -2322,6 +2399,8 @@
             <div class="emp-form-section">اختياري</div>
             <label>حساب الدخول المرتبط (اختياري)<select id="empFLinkedUser" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem">${linkOptions.join('')}</select>
             <span class="emp-hint">لو بيدخل البرنامج بحساب كاشير، اربطه هنا عشان حضوره يتسجل لوحده. من غير ربط عادي.</span></label>
+            <label>حساب المشتريات في قسم الحسابات (اختياري)<select id="empFLinkedAccount" style="padding:10px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:1rem">${accountOptions.join('')}</select>
+            <span class="emp-hint">لو بياخد حاجة من المحل، تتباع له آجل على الحساب ده مرة واحدة، وكارته وورقته يبينوا رصيده ومشترياته.</span></label>
             <label>نسبة العمولة % (اختياري)<span class="emp-hint">سيبها صفر لو مفيش عمولة.</span><input id="empFComm" type="number" min="0" max="100" step="any" value="${esc(emp.commission_pct)}"></label>
             <label>اسم السيلز على الفاتورة (اختياري للعمولة)<span class="emp-hint">فاضي يعني اسم الموظف.</span><input id="empFSalesName" list="empSalesNames" value="${esc(emp.salesperson_name || '')}" placeholder="نفس الاسم في شاشة البيع">
             <datalist id="empSalesNames">${(typeof window.getAllSalespeople === 'function' ? window.getAllSalespeople() : []).map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
@@ -2407,6 +2486,24 @@
                 return false;
             }
         }
+        const linkedAccountEl = document.getElementById('empFLinkedAccount');
+        const linkedAccountName = linkedAccountEl
+            ? (linkedAccountEl.value ? String(linkedAccountEl.value).trim() : null)
+            : linkedAccountNameOf(oldEmpForLink);
+        if (linkedAccountName) {
+            const account = linkableAccounts().find(a => String(a.name).trim() === linkedAccountName);
+            if (!account) {
+                alert('حساب المشتريات المختار مش موجود في قسم الحسابات دلوقتي. اختر حساباً من القائمة أو «مش مربوط بحساب مشتريات» واحفظ تاني.');
+                return false;
+            }
+            const accountOwner = query(
+                'SELECT id, name FROM employees WHERE id IS NOT ? AND linked_account_name = ?;', [id || -1, linkedAccountName]);
+            if (accountOwner.length) {
+                alert('حساب «' + linkedAccountName + '» مربوط أصلاً بالموظف «' + accountOwner[0].name +
+                    '». حساب واحد ما ينفعش يرتبط بموظفين. فك الربط من كارت «' + accountOwner[0].name + '» الأول لو عايز تنقله.');
+                return false;
+            }
+        }
         const now = new Date().toISOString();
         const d = db();
         try {
@@ -2416,15 +2513,15 @@
                 const finalPhoto = pendingEmployeePhoto === undefined
                     ? (oldEmp && validEmployeePhoto(oldEmp.photo_data) ? oldEmp.photo_data : null)
                     : pendingEmployeePhoto;
-                d.run('UPDATE employees SET name=?, monthly_salary=?, shift_start=?, work_hours=?, commission_pct=?, is_active=?, late_grace_minutes=?, weekly_off_day=?, hourly_rate=?, pay_mode=?, salesperson_name=?, attendance_pin_hash=?, photo_data=?, linked_user_id=?, updated_at=? WHERE id=?;',
-                    [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, finalPinHash, finalPhoto, linkedUserId, now, id]);
+                d.run('UPDATE employees SET name=?, monthly_salary=?, shift_start=?, work_hours=?, commission_pct=?, is_active=?, late_grace_minutes=?, weekly_off_day=?, hourly_rate=?, pay_mode=?, salesperson_name=?, attendance_pin_hash=?, photo_data=?, linked_user_id=?, linked_account_name=?, updated_at=? WHERE id=?;',
+                    [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, finalPinHash, finalPhoto, linkedUserId, linkedAccountName, now, id]);
             } else {
-                d.run('INSERT INTO employees (name, monthly_salary, shift_start, work_hours, commission_pct, is_active, late_grace_minutes, weekly_off_day, hourly_rate, pay_mode, salesperson_name, attendance_pin_hash, photo_data, linked_user_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
-                    [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, newPinHash, validEmployeePhoto(pendingEmployeePhoto) ? pendingEmployeePhoto : null, linkedUserId, now, now]);
+                d.run('INSERT INTO employees (name, monthly_salary, shift_start, work_hours, commission_pct, is_active, late_grace_minutes, weekly_off_day, hourly_rate, pay_mode, salesperson_name, attendance_pin_hash, photo_data, linked_user_id, linked_account_name, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+                    [name, salary, shift, hours, comm, active, grace, offDay, hourlyRate, payMode, salesName, newPinHash, validEmployeePhoto(pendingEmployeePhoto) ? pendingEmployeePhoto : null, linkedUserId, linkedAccountName, now, now]);
             }
         } catch (e) {
             console.error('[EmployeeCard save]', e);
-            alert('ما قدرناش نحفظ الموظف. لو اخترت حساب دخول، اتأكد إنه مش مربوط بموظف تاني وجرّب تاني.');
+            alert('ما قدرناش نحفظ الموظف. لو اخترت حساب دخول أو حساب مشتريات، اتأكد إنه مش مربوط بموظف تاني وجرّب تاني.');
             return false;
         }
         markDirty();
@@ -2536,6 +2633,22 @@
                 ${pay.amountOwed > 0 ? `<div class="emp-meta" style="margin-top:8px">الصافي المستحق صفر ومش بالسالب، والزيادة ${money(pay.amountOwed)} جنيه عليه للترحيل عشان الخصومات/السلف/عمولة المرتجع أكبر من مستحقه في الفترة دي.</div>` : ''}
                 ${Number(sales.pct) > 0 ? `<div class="emp-meta" style="margin-top:8px">مبيعات الفترة ${money(sales.salesTotal)} • مرتجع ${money(sales.returnsTotal)} • ${sales.netSales >= 0 ? 'صافي ' + money(sales.netSales) : 'مرتجع زيادة عن مبيعات الفترة ' + money(sales.returnsExcess) + ' وعمولتها الزيادة ' + money(sales.commissionExcess) + ' تتخصم من مستحقه'} (${esc(sales.name)})</div>` : ''}
             </div>
+
+            ${(() => { const acct = accountPeriod(emp, period); return acct.linked ? `<div class="emp-section">
+                <div class="emp-section-title">🛍️ مشترياته من المحل — حساب «${esc(acct.name)}»</div>
+                ${acct.exists ? `<div class="emp-totals">
+                    <div class="emp-total"><div class="v">${money(Math.max(0, acct.balance))}</div><div class="k">رصيده الحالي عليه في الحسابات</div></div>
+                    <div class="emp-total"><div class="v">${money(acct.purchases)}</div><div class="k">مشتريات آجل في الفترة</div></div>
+                    <div class="emp-total"><div class="v">${money(acct.payments)}</div><div class="k">دفعات/قبض في الفترة</div></div>
+                    <div class="emp-total"><div class="v">${money(acct.returns)}</div><div class="k">مرتجع في الفترة</div></div>
+                </div>
+                ${acct.list.length ? `<div class="emp-table-wrap"><table class="emp-table">
+                    <tr><th>التاريخ</th><th>الحركة</th><th>رقمها</th><th>الإجمالي</th><th>المدفوع</th><th>على الحساب</th></tr>
+                    ${acct.list.map(m => `<tr><td>${esc(m.date)}</td><td>${esc(m.type)}</td><td>#${esc(m.invoiceId)}</td><td>${money(m.total)}</td><td>${money(m.paid)}</td><td>${m.effect > 0 ? '+ ' + money(m.effect) : (m.effect < 0 ? '− ' + money(Math.abs(m.effect)) : '—')}</td></tr>`).join('')}
+                </table></div>` : '<div class="emp-meta">مفيش حركات على الحساب في الفترة دي.</div>'}
+                <div class="emp-meta" style="margin-top:8px">الحاجة بتتباع آجل مرة واحدة على الحساب ده من شاشة البيع. خصم المرتب كدفعة على الحساب لسه قرار معلّق عند عمرو عشان ما يزوّدش الخزينة بفلوس ما دخلتش.</div>`
+                : '<div class="emp-meta">⚠️ الحساب المرتبط مش موجود في قسم الحسابات دلوقتي. عدّل الموظف واختر حساباً موجوداً.</div>'}
+            </div>` : ''; })()}
 
             <div class="emp-section">
                 <div class="emp-section-head"><div class="emp-section-title">السلف والمكافآت</div>
@@ -2827,6 +2940,11 @@
                 ${pay.amountOwed > 0 ? `<tr><th>عليه للترحيل (خصومات/سلف زيادة)</th><th>${money(pay.amountOwed)}</th></tr>` : ''}
             </table>
             ${pay.amountOwed > 0 ? '<div class="sum">الصافي المستحق صفر ومش بالسالب، والزيادة عليه للترحيل.</div>' : ''}
+            ${(() => { const acct = accountPeriod(emp, period); return acct.linked && acct.exists ? `<h3>مشترياته من المحل — حساب «${esc(acct.name)}»</h3>
+            <table><tr><th>رصيده الحالي عليه</th><th>مشتريات آجل في الفترة</th><th>دفعات في الفترة</th><th>مرتجع في الفترة</th></tr>
+            <tr><td>${money(Math.max(0, acct.balance))} جنيه</td><td>${money(acct.purchases)} جنيه</td><td>${money(acct.payments)} جنيه</td><td>${money(acct.returns)} جنيه</td></tr></table>
+            ${acct.list.length ? `<table><tr><th>التاريخ</th><th>الحركة</th><th>رقمها</th><th>الإجمالي</th><th>المدفوع</th><th>على الحساب</th></tr>
+            ${acct.list.map(m => `<tr><td>${esc(m.date)}</td><td>${esc(m.type)}</td><td>#${esc(m.invoiceId)}</td><td>${money(m.total)}</td><td>${money(m.paid)}</td><td>${m.effect > 0 ? '+ ' + money(m.effect) : (m.effect < 0 ? '− ' + money(Math.abs(m.effect)) : '—')}</td></tr>`).join('')}</table>` : ''}` : ''; })()}
             <h3>تفاصيل السلف والمكافآت</h3>
             <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>سند الصرف</th><th>ملاحظة</th></tr>${adjRows}</table>
             ${opts.extraHtml || ''}

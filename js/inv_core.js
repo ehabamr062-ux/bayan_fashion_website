@@ -278,6 +278,135 @@ const FashionStockEngine = {
     },
 
     /**
+     * 🔮 تسوية خصم معلق لحجز مستقبلي اتكمل قبل دخول الشراء (ضد النسيان):
+     * أي زيادة رصيد لنفس الصنف والمقاس واللون والمخزن — شراء أو تسوية أو
+     * تظبيط من كارت الصنف — تخصم المعلق مرة واحدة بس، من غير ما تلمس
+     * مقاس تاني ومن غير ما الرصيد يبقى بالسالب. الخصم المعلق محفوظ جوه
+     * سجل الحجز نفسه (نفس مفتاح settings اللي النسخ الاحتياطي بياخده).
+     */
+    settlePendingFutureBookingDeductions(product, warehouseName = null) {
+        const settled = [];
+        try {
+            if (!product || product.id == null) return settled;
+            if (typeof localStorage === 'undefined') return settled;
+            const raw = localStorage.getItem('bayan_layaway_bookings_v1');
+            if (!raw || !raw.includes('pendingStockDeductions')) return settled;
+            const bookings = JSON.parse(raw);
+            if (!Array.isArray(bookings)) return settled;
+            const targetWH = this.resolveWarehouse(warehouseName);
+            const clean = (v) => {
+                let t = this.cleanText(v);
+                if (t === 'قياسي' || t === 'موحد' || t === 'عام' || t === '-') t = '';
+                return t;
+            };
+            let bookingsChanged = false;
+
+            for (const booking of bookings) {
+                if (!booking || !Array.isArray(booking.pendingStockDeductions)) continue;
+                for (const pending of booking.pendingStockDeductions) {
+                    if (!pending || pending.status === 'settled') continue;
+                    const remaining = parseFloat(pending.qtyRemaining != null ? pending.qtyRemaining : pending.qty) || 0;
+                    if (remaining <= 0) continue;
+                    if (String(pending.productId) !== String(product.id)) continue;
+                    if (this.resolveWarehouse(pending.warehouse) !== targetWH) continue;
+
+                    const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+                    let variant = null;
+                    if (hasVariants) {
+                        const size = clean(pending.size);
+                        const color = clean(pending.color);
+                        const vBarcode = String(pending.variantBarcode || '').trim();
+                        if (vBarcode) {
+                            variant = product.variants.find(v => v &&
+                                String(v.barcode || v.code || '').trim() === vBarcode) || null;
+                            if (variant && ((size && clean(variant.size) !== size) ||
+                                (color && clean(variant.color) !== color))) variant = null;
+                        } else if (size && color) {
+                            variant = product.variants.find(v => v &&
+                                clean(v.size) === size && clean(v.color) === color) || null;
+                        } else if (size || color) {
+                            const matches = product.variants.filter(v => v &&
+                                (!size || clean(v.size) === size) &&
+                                (!color || clean(v.color) === color));
+                            variant = matches.length === 1 ? matches[0] : null;
+                        } else if (product.variants.length === 1) {
+                            variant = product.variants[0];
+                        }
+                        if (!variant) continue;
+                    }
+
+                    const available = variant
+                        ? this.getVariantStock(variant, targetWH)
+                        : this.getProductStock(product, targetWH);
+                    const amount = Math.min(available, remaining);
+                    if (amount <= 0) continue;
+
+                    if (variant) {
+                        if (!variant.warehouseStocks || typeof variant.warehouseStocks !== 'object') variant.warehouseStocks = {};
+                        variant.warehouseStocks[targetWH] = available - amount;
+                        variant.stock = (parseFloat(variant.stock) || 0) - amount;
+                    } else {
+                        if (!product.warehouseStocks || typeof product.warehouseStocks !== 'object') product.warehouseStocks = {};
+                        product.warehouseStocks[targetWH] = available - amount;
+                    }
+                    this.syncProductTotals(product, targetWH);
+
+                    pending.qtyRemaining = Math.round((remaining - amount) * 1000) / 1000;
+                    pending.qtySettled = Math.round(((parseFloat(pending.qtySettled) || 0) + amount) * 1000) / 1000;
+                    if (pending.qtyRemaining <= 0) {
+                        pending.qtyRemaining = 0;
+                        pending.status = 'settled';
+                        pending.settledAt = new Date().toLocaleString('ar-EG');
+                    }
+                    bookingsChanged = true;
+                    settled.push({
+                        bookingId: booking.id, amount,
+                        size: pending.size || '', color: pending.color || '',
+                        qtyRemaining: pending.qtyRemaining
+                    });
+                }
+                if (bookingsChanged) {
+                    const stillPending = booking.pendingStockDeductions
+                        .reduce((sum, p) => sum + (parseFloat(p && p.qtyRemaining) || 0), 0);
+                    booking.pendingStockDeductionQty = stillPending;
+                    booking.stockDeductedAtCompletion = stillPending <= 0;
+                }
+            }
+
+            if (bookingsChanged) {
+                try { localStorage.setItem('bayan_layaway_bookings_v1', JSON.stringify(bookings)); } catch (_) { }
+                try {
+                    if (typeof window !== 'undefined' && window.BayanSQLite &&
+                        typeof window.BayanSQLite.put === 'function') {
+                        window.BayanSQLite.put('settings', { id: 'bayan_layaway_bookings_v1', value: bookings });
+                        if (typeof window.BayanSQLite.schedulePersist === 'function') window.BayanSQLite.schedulePersist(50);
+                    }
+                } catch (_) { }
+                try {
+                    if (typeof db !== 'undefined' && db && db.settings && typeof db.settings.put === 'function') {
+                        db.settings.put({ id: 'bayan_layaway_bookings_v1', value: bookings }).catch(() => { });
+                    }
+                } catch (_) { }
+                // مزامنة كاش الحجوزات في الذاكرة عشان حفظ جاي ما يرجعش المعلق
+                try {
+                    if (typeof window !== 'undefined' && window.BayanLayaway &&
+                        typeof window.BayanLayaway.refreshBookingsFromStorage === 'function') {
+                        window.BayanLayaway.refreshBookingsFromStorage();
+                    }
+                } catch (_) { }
+                try {
+                    if (typeof showToast === 'function') {
+                        settled.forEach(s => showToast(
+                            `🔮 اتخصمت ${s.amount} من حجز مستقبلي كان مستني دخول شراء${s.size || s.color ? ` (${[s.size, s.color].filter(Boolean).join('/')})` : ''} تلقائياً${s.qtyRemaining > 0 ? ` — لسه باقي ${s.qtyRemaining} مستنية رصيد` : ''}.`,
+                            'info'));
+                    }
+                } catch (_) { }
+            }
+        } catch (_) { }
+        return settled;
+    },
+
+    /**
      * ⚡ التطبيق المركزي الموحد للحركة المخزنية (بيع، شراء، مرتجع، تسوية)
      * مع التحديث الذكي لمصفوفة المقاسات والألوان وتجنب أي فقدان للكميات
      */
@@ -362,7 +491,9 @@ const FashionStockEngine = {
                 }
 
                 this.syncProductTotals(product, targetWH);
-                return { success: true, matchedVar, newStock: product.stock };
+                const pendingSettled = qtyDelta > 0
+                    ? this.settlePendingFutureBookingDeductions(product, targetWH) : [];
+                return { success: true, matchedVar, newStock: product.stock, pendingDeductionsSettled: pendingSettled };
             }
         }
 
@@ -386,7 +517,9 @@ const FashionStockEngine = {
             product.price = parseFloat(salePrice);
         }
 
-        return { success: true, matchedVar: null, newStock: product.stock };
+        const pendingSettled = qtyDelta > 0
+            ? this.settlePendingFutureBookingDeductions(product, targetWH) : [];
+        return { success: true, matchedVar: null, newStock: product.stock, pendingDeductionsSettled: pendingSettled };
     }
 };
 

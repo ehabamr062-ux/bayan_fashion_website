@@ -6,9 +6,11 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'js', 'layaway_bookings.js'), 'utf8');
+const ENGINE_SRC = fs.readFileSync(path.join(__dirname, '..', 'js', 'inv_core.js'), 'utf8')
+  .split('// تهيئة قائمة المعرفات المختارة')[0];
 const STORAGE_KEY = 'bayan_layaway_bookings_v1';
 
-function loadApp({ user, users, seedBookings = [], cart = [], products = [] } = {}) {
+function loadApp({ user, users, seedBookings = [], cart = [], products = [], withEngine = false } = {}) {
   const store = new Map();
   if (seedBookings.length) store.set(STORAGE_KEY, JSON.stringify(seedBookings));
   const elements = new Map();
@@ -57,6 +59,7 @@ function loadApp({ user, users, seedBookings = [], cart = [], products = [] } = 
   sandbox.open = () => ({ document: { write() {}, close() {} } });
 
   vm.createContext(sandbox);
+  if (withEngine) vm.runInContext(ENGINE_SRC, sandbox);
   vm.runInContext(SRC, sandbox);
   return { sandbox, store, elements, ensureEl, insertedHtml, toasts, lay: sandbox.BayanLayaway };
 }
@@ -205,12 +208,12 @@ test('القائمة تعرض نوع الحجز بوضوح', async () => {
   app.ensureEl('layKpiStrip');
   const content = app.ensureEl('layListContent');
   app.lay.renderModal();
-  assert.ok(content.innerHTML.includes('حجز مستقبلي — من غير خصم مخزون'));
+  assert.ok(content.innerHTML.includes('حجز مستقبلي — الخصم عند الاستكمال'));
   assert.ok(content.innerHTML.includes('جاكيت جلد بني'));
   assert.ok(content.innerHTML.includes('XL/بني'));
 });
 
-test('إلغاء واستكمال الحجز المستقبلي ما يلمسوش المخزون', async () => {
+test('إلغاء الحجز المستقبلي ما يلمسش المخزون، واستكمال بيانات يدوية من غير ربط يقف والحجز يفضل نشط', async () => {
   const products = [{ id: 5, name: 'جاكيت جلد بني', stock: 3, warehouseStocks: { 'المخزن الرئيسي': 3 } }];
 
   const app1 = loadApp({ user: MANAGER, products });
@@ -221,16 +224,16 @@ test('إلغاء واستكمال الحجز المستقبلي ما يلمسو�
   assert.equal(app1.lay.getBookings()[0].status, 'cancelled');
   assert.equal(products[0].stock, 3, 'الإلغاء ما رجعش مخزون وهمي');
 
+  // بيانات يدوية من غير productId: الاسم صادف صنفاً موجوداً، بس ممنوع
+  // الخصم بالمطابقة بالاسم، فالاستكمال يقف والحجز يفضل زي ما هو.
   const app2 = loadApp({ user: MANAGER, products });
   const b2 = await app2.lay.createFutureBooking(futureInput);
   app2.ensureEl('layCompleteMethod').value = 'كاش (نقدي)';
   await app2.lay.confirmCompleteBooking(b2.id);
-  assert.equal(app2.lay.getBookings()[0].status, 'completed');
-  assert.equal(products[0].stock, 3, 'الاستكمال ما خصمش مخزون');
-  const sale = app2.sandbox.transactions.find(t => t.isLayawayCompletion);
-  assert.ok(sale);
-  assert.equal(sale.bookingType, 'future');
-  assert.equal(sale.paidAmount, 1500, 'المتبقي بس دخل خزينة يوم الاستكمال');
+  assert.equal(app2.lay.getBookings()[0].status, 'active', 'الحجز فضل نشط');
+  assert.equal(products[0].stock, 3, 'ما اتخصمش من صنف بالاسم');
+  assert.equal(app2.sandbox.transactions.some(t => t.isLayawayCompletion), false, 'ما اتعملتش فاتورة');
+  assert.ok(app2.toasts.some(t => t.msg.includes('مش مربوطة بصنف متسجل')));
 });
 
 test('بيانات ناقصة تترفض: من غير اسم أو سعر أو عميل', async () => {
@@ -263,6 +266,19 @@ test('بحث أول حرف يظهر صنفاً متسجلاً كميته صفر�
     assert.ok(html.includes(`id="${id}"`), `المربع ${id} ظاهر`);
   }
   assert.ok(html.includes('>قطاعي<') && html.includes('>جملة<') && html.includes('>شراء<'));
+  // ترتيب الخانات وفهرس ظهور قائمة البحث فوق باقي النافذة
+  const fieldOrder = ['layFutureName', 'layFutureSize', 'layFutureColor', 'layFuturePriceType',
+    'layFuturePrice', 'layFutureQty', 'layCustName', 'layCustPhone', 'layFutureDeposit',
+    'layDepositMethod', 'layExpireDate', 'layNotes'];
+  const positions = fieldOrder.map(id => html.indexOf(`id="${id}"`));
+  assert.ok(positions.every((pos, i) => pos >= 0 && (i === 0 || pos > positions[i - 1])), 'الخانات بترتيب منطقي');
+  assert.ok(html.includes('lay-future-grid'));
+  assert.ok(html.includes('lay-future-search-field'));
+  assert.ok(html.includes('#layFutureProductDropdown'));
+  assert.ok(html.includes('z-index:1000!important'));
+  assert.ok(html.includes('@media (max-width:720px)'));
+  assert.ok(html.includes('@media (max-width:520px)'));
+  assert.ok(html.includes('body.dark-mode #layawayFutureModal'));
 
   // أول حرف بس: الصنف اللي كميته صفر يظهر، واللي مش مطابق ما يظهرش
   const results = app.lay.onFutureProductSearchInput('ج', true);
@@ -411,7 +427,7 @@ test('تعديل المقاس يدوياً بعد اختيار variant يسيب 
   assert.equal(products[0].stock, 0);
 });
 
-test('إلغاء واستكمال حجز صنف متسجل كميته صفر ما يلمسوش المخزون أبداً', async () => {
+test('إلغاء حجز صنف متسجل كميته صفر ما يلمسش المخزون، واستكماله قبل الشراء يسجل خصماً معلقاً', async () => {
   const makeProducts = () => [{
     id: 41, name: 'شنطة يد', barcode: 'BAG-41', stock: 0,
     warehouseStocks: { 'المخزن الرئيسي': 0 }, price: 700, wholesale: 520, cost: 360,
@@ -438,13 +454,14 @@ test('إلغاء واستكمال حجز صنف متسجل كميته صفر م�
   const b2 = await app2.lay.createFutureBooking(input);
   app2.ensureEl('layCompleteMethod').value = 'كاش (نقدي)';
   await app2.lay.confirmCompleteBooking(b2.id);
-  assert.equal(products2[0].stock, 0);
+  assert.equal(app2.lay.getBookings()[0].status, 'completed', 'الاستكمال تم رغم النسيان');
+  assert.equal(app2.lay.getBookings()[0].pendingStockDeductionQty, 2, 'القطعتين معلقتين');
+  assert.equal(products2[0].stock, 0, 'الرصيد ما بقاش بالسالب');
   assert.equal(products2[0].variants[0].stock, 0);
-  const sale = app2.sandbox.transactions.find(t => t.isLayawayCompletion);
-  assert.equal(sale.productId, 41);
-  assert.equal(sale.barcode, 'BAG-M-BLK');
-  assert.equal(sale.priceType, 'retail');
-  assert.equal(sale.cost, 375);
+  const sale2 = app2.sandbox.transactions.find(t => t.isLayawayCompletion);
+  assert.ok(sale2);
+  assert.equal(sale2.pendingStockDeductionQty, 2);
+  assert.ok(app2.toasts.some(t => t.msg.includes('مستنية دخول شراء')));
 });
 
 test('productId مش متسجل يترفض بدل ما يتحفظ ربط وهمي', async () => {
@@ -473,4 +490,236 @@ test('كتابة الاسم من غير دوس على نتيجة البحث ما
   // المربعات ما اختفتش ولا اتمسحت
   assert.equal(app.elements.get('layFutureName').value, 'عباية سوداء');
   assert.ok(app.elements.has('layFutureSize') && app.elements.has('layFutureColor'));
+});
+
+test('حالة عمرو: مقاس صفر وكلي 20، إكمال قطعة قبل الشراء، ثم شراء 5 من نفس المقاس فيبقى المقاس 4 والكلي 24', async () => {
+  const products = [{
+    id: 61, name: 'موديل تجربة', barcode: 'MDL-61', stock: 20,
+    warehouseStocks: { 'المخزن الرئيسي': 20 }, price: 1000, wholesale: 800, cost: 600,
+    variants: [
+      { size: 'XL', color: 'أسود', barcode: 'MDL-XL-BLK', stock: 0, warehouseStocks: { 'المخزن الرئيسي': 0 }, price: 1000, wholesale: 800, cost: 600 },
+      { size: 'L', color: 'أسود', barcode: 'MDL-L-BLK', stock: 20, warehouseStocks: { 'المخزن الرئيسي': 20 }, price: 1000, wholesale: 800, cost: 600 }
+    ]
+  }];
+  const app = loadApp({ user: MANAGER, products, withEngine: true });
+  const booking = await app.lay.createFutureBooking({
+    productId: 61, variantIndex: 0, priceType: 'retail', qty: 1,
+    customerName: 'عميل التجربة', customerPhone: '01000000000', depositPaid: 200
+  });
+  assert.ok(booking);
+  assert.equal(products[0].variants[0].stock, 0, 'الإنشاء ما خصمش');
+  assert.equal(products[0].stock, 20);
+
+  // العميل نسي وكمل قبل دخول الشراء: الاستكمال يتم والخصم يبقى معلقاً
+  app.ensureEl('layCompleteMethod').value = 'كاش (نقدي)';
+  await app.lay.confirmCompleteBooking(booking.id);
+  const completed = app.lay.getBookings()[0];
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.pendingStockDeductionQty, 1);
+  assert.equal(completed.pendingStockDeductions[0].status, 'pending');
+  assert.equal(completed.pendingStockDeductions[0].size, 'XL');
+  assert.equal(products[0].variants[0].stock, 0, 'ما بقاش بالسالب');
+  assert.equal(products[0].variants[1].stock, 20, 'ما اتخصمش من مقاس تاني');
+  assert.equal(products[0].stock, 20);
+  assert.ok(app.toasts.some(t => t.msg.includes('مستنية دخول شراء')));
+  const sale = app.sandbox.transactions.find(t => t.isLayawayCompletion);
+  assert.ok(sale);
+  assert.equal(sale.pendingStockDeductionQty, 1);
+  assert.equal(sale.paidAmount, 800, 'المتبقي بس');
+
+  // شراء 5 من نفس المقاس عبر محرك المخزون: المعلق يتخصم تلقائياً
+  app.sandbox.FashionStockEngine.applyMovement({
+    product: products[0], variantRef: products[0].variants[0],
+    qtyDelta: 5, warehouseName: 'المخزن الرئيسي', allowCreateVariant: false
+  });
+  assert.equal(products[0].variants[0].stock, 4, 'المقاس 5 ناقص قطعة الحجز');
+  assert.equal(products[0].variants[0].warehouseStocks['المخزن الرئيسي'], 4);
+  assert.equal(products[0].variants[1].stock, 20, 'المقاس التاني ما اتلمسش');
+  assert.equal(products[0].stock, 24, 'الكلي 25 ناقص قطعة الحجز');
+  assert.equal(products[0].warehouseStocks['المخزن الرئيسي'], 24);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 0, 'المعلق اتسوّى');
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductions[0].status, 'settled');
+  assert.ok(app.toasts.some(t => t.msg.includes('اتخصمت 1 من حجز مستقبلي')));
+
+  // زيادة رصيد تانية ما تخصمش المعلق مرتين
+  app.sandbox.FashionStockEngine.applyMovement({
+    product: products[0], variantRef: products[0].variants[0],
+    qtyDelta: 3, warehouseName: 'المخزن الرئيسي', allowCreateVariant: false
+  });
+  assert.equal(products[0].variants[0].stock, 7);
+  assert.equal(products[0].stock, 27);
+});
+
+test('تظبيط رصيد المقاس +5 من كارت الصنف يخصم المعلق مرة واحدة: المقاس 4 والكلي 24', async () => {
+  const products = [{
+    id: 65, name: 'موديل كارت', barcode: 'MDL-65', stock: 20,
+    warehouseStocks: { 'المخزن الرئيسي': 20 }, price: 1000, wholesale: 800, cost: 600,
+    variants: [
+      { size: 'XL', color: 'أسود', barcode: 'MDL65-XL-BLK', stock: 0, warehouseStocks: { 'المخزن الرئيسي': 0 }, price: 1000 },
+      { size: 'L', color: 'أسود', barcode: 'MDL65-L-BLK', stock: 20, warehouseStocks: { 'المخزن الرئيسي': 20 }, price: 1000 }
+    ]
+  }];
+  const app = loadApp({ user: MANAGER, products, withEngine: true });
+  const booking = await app.lay.createFutureBooking({
+    productId: 65, variantIndex: 0, qty: 1,
+    customerName: 'عميل', customerPhone: '01000000000', depositPaid: 0
+  });
+  app.ensureEl('layCompleteMethod').value = 'كاش (نقدي)';
+  await app.lay.confirmCompleteBooking(booking.id);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 1);
+
+  // كارت الصنف بيظبط الرصيد مباشرة (قيمة مطلقة) ثم ينادي تسوية المعلق
+  // قبل الحفظ — نفس اللي بيعمله inv_products.js
+  const invProductsSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'inv_products.js'), 'utf8');
+  assert.ok(invProductsSrc.includes('settlePendingFutureBookingDeductions(newItem, activeWH)'),
+    'حفظ كارت الصنف مربوط بتسوية المعلق');
+  products[0].variants[0].stock = 5;
+  products[0].variants[0].warehouseStocks['المخزن الرئيسي'] = 5;
+  app.sandbox.FashionStockEngine.syncProductTotals(products[0], 'المخزن الرئيسي');
+  assert.equal(products[0].stock, 25, 'قبل التسوية الكلي 25');
+  app.sandbox.FashionStockEngine.settlePendingFutureBookingDeductions(products[0], 'المخزن الرئيسي');
+  assert.equal(products[0].variants[0].stock, 4);
+  assert.equal(products[0].variants[1].stock, 20, 'المقاس التاني ما اتبوظش');
+  assert.equal(products[0].stock, 24, 'الكلي ما اتبوظش');
+  assert.equal(products[0].warehouseStocks['المخزن الرئيسي'], 24);
+
+  // حفظ الكارت تاني من غير زيادة ما يخصمش مرتين
+  app.sandbox.FashionStockEngine.settlePendingFutureBookingDeductions(products[0], 'المخزن الرئيسي');
+  assert.equal(products[0].variants[0].stock, 4);
+  assert.equal(products[0].stock, 24);
+});
+
+test('تسوية مخزن بزيادة رصيد نفس المقاس تسوّي المعلق، وزيادة مقاس تاني ما تسوّيهوش', async () => {
+  const products = [{
+    id: 66, name: 'قميص تسوية', barcode: 'SH-66', stock: 20,
+    warehouseStocks: { 'المخزن الرئيسي': 20 }, price: 500, wholesale: 400, cost: 300,
+    variants: [
+      { size: 'XL', color: 'أسود', barcode: 'SH66-XL-BLK', stock: 0, warehouseStocks: { 'المخزن الرئيسي': 0 }, price: 500 },
+      { size: 'L', color: 'أسود', barcode: 'SH66-L-BLK', stock: 20, warehouseStocks: { 'المخزن الرئيسي': 20 }, price: 500 }
+    ]
+  }];
+  const app = loadApp({ user: MANAGER, products, withEngine: true });
+  const booking = await app.lay.createFutureBooking({
+    productId: 66, variantIndex: 0, qty: 1,
+    customerName: 'عميل', customerPhone: '01000000000', depositPaid: 0
+  });
+  app.ensureEl('layCompleteMethod').value = 'كاش (نقدي)';
+  await app.lay.confirmCompleteBooking(booking.id);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 1);
+
+  // تسوية بزيادة مقاس L: المعلق بتاع XL يفضل زي ما هو
+  app.sandbox.FashionStockEngine.applyMovement({
+    product: products[0], variantRef: products[0].variants[1],
+    qtyDelta: 5, warehouseName: 'المخزن الرئيسي', allowCreateVariant: false
+  });
+  assert.equal(products[0].variants[1].stock, 25);
+  assert.equal(products[0].variants[0].stock, 0);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 1, 'لسه معلق');
+
+  // تسوية بزيادة نفس مقاس XL: يتخصم المعلق
+  app.sandbox.FashionStockEngine.applyMovement({
+    product: products[0], variantRef: products[0].variants[0],
+    qtyDelta: 5, warehouseName: 'المخزن الرئيسي', allowCreateVariant: false
+  });
+  assert.equal(products[0].variants[0].stock, 4);
+  assert.equal(products[0].stock, 29);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 0);
+});
+
+test('رصيد جزئي: المتاح يتخصم عند الاستكمال والباقي معلق، من غير خصم من لون تاني', async () => {
+  const products = [{
+    id: 62, name: 'قميص', barcode: 'SH-62', stock: 6,
+    warehouseStocks: { 'المخزن الرئيسي': 6 }, price: 500, wholesale: 400, cost: 300,
+    variants: [
+      { size: 'XL', color: 'أسود', barcode: 'SH-XL-BLK', stock: 1, warehouseStocks: { 'المخزن الرئيسي': 1 }, price: 500 },
+      { size: 'XL', color: 'أبيض', barcode: 'SH-XL-WHT', stock: 5, warehouseStocks: { 'المخزن الرئيسي': 5 }, price: 500 }
+    ]
+  }];
+  const app = loadApp({ user: MANAGER, products, withEngine: true });
+  const booking = await app.lay.createFutureBooking({
+    productId: 62, variantIndex: 0, qty: 2,
+    customerName: 'عميل', customerPhone: '01000000000', depositPaid: 0
+  });
+  app.ensureEl('layCompleteMethod').value = 'كاش (نقدي)';
+  await app.lay.confirmCompleteBooking(booking.id);
+  assert.equal(app.lay.getBookings()[0].status, 'completed');
+  assert.equal(products[0].variants[0].stock, 0, 'المتاح اتخصم وما بقاش بالسالب');
+  assert.equal(products[0].variants[1].stock, 5, 'ما اتخصمش من لون تاني');
+  assert.equal(products[0].stock, 5);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 1, 'قطعة واحدة معلقة');
+
+  app.sandbox.FashionStockEngine.applyMovement({
+    product: products[0], variantRef: products[0].variants[0],
+    qtyDelta: 5, warehouseName: 'المخزن الرئيسي', allowCreateVariant: false
+  });
+  assert.equal(products[0].variants[0].stock, 4);
+  assert.equal(products[0].stock, 9);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 0);
+});
+
+test('شراء الأول ثم إكمال: يخصم عادي من غير معلق', async () => {
+  const products = [{
+    id: 67, name: 'جاكيت', barcode: 'JK-67', stock: 25,
+    warehouseStocks: { 'المخزن الرئيسي': 25 }, price: 1000, wholesale: 800, cost: 600,
+    variants: [
+      { size: 'XL', color: 'أسود', barcode: 'JK-XL-BLK', stock: 5, warehouseStocks: { 'المخزن الرئيسي': 5 }, price: 1000 },
+      { size: 'L', color: 'أسود', barcode: 'JK-L-BLK', stock: 20, warehouseStocks: { 'المخزن الرئيسي': 20 }, price: 1000 }
+    ]
+  }];
+  const app = loadApp({ user: MANAGER, products, withEngine: true });
+  const booking = await app.lay.createFutureBooking({
+    productId: 67, variantIndex: 0, qty: 1,
+    customerName: 'عميل', customerPhone: '01000000000', depositPaid: 0
+  });
+  app.ensureEl('layCompleteMethod').value = 'كاش (نقدي)';
+  await app.lay.confirmCompleteBooking(booking.id);
+  assert.equal(products[0].variants[0].stock, 4);
+  assert.equal(products[0].stock, 24);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 0);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductions.length, 0);
+  // دوس تاني ما يخصمش مرتين
+  await app.lay.confirmCompleteBooking(booking.id);
+  assert.equal(products[0].variants[0].stock, 4);
+  assert.equal(products[0].stock, 24);
+});
+
+test('صنف من غير مقاسات: إكمال قبل الشراء يعلّق، والشراء بعدها يخصم', async () => {
+  const products = [{
+    id: 63, name: 'شنطة', barcode: 'BAG-63', stock: 0,
+    warehouseStocks: { 'المخزن الرئيسي': 0 }, price: 700, wholesale: 550, cost: 400
+  }];
+  const app = loadApp({ user: MANAGER, products, withEngine: true });
+  const booking = await app.lay.createFutureBooking({
+    productId: 63, qty: 2, customerName: 'عميلة', customerPhone: '01000000000', depositPaid: 0
+  });
+  app.ensureEl('layCompleteMethod').value = 'كاش (نقدي)';
+  await app.lay.confirmCompleteBooking(booking.id);
+  assert.equal(app.lay.getBookings()[0].status, 'completed');
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 2);
+  assert.equal(products[0].stock, 0);
+
+  app.sandbox.FashionStockEngine.applyMovement({
+    product: products[0], variantRef: null,
+    qtyDelta: 3, warehouseName: 'المخزن الرئيسي', allowCreateVariant: false
+  });
+  assert.equal(products[0].stock, 1);
+  assert.equal(products[0].warehouseStocks['المخزن الرئيسي'], 1);
+  assert.equal(app.lay.getBookings()[0].pendingStockDeductionQty, 0);
+});
+
+test('نافذة الاستكمال مكتوب فيها الخصم المعلق ضد النسيان', async () => {
+  const products = [{
+    id: 64, name: 'حذاء', barcode: 'SHOE-64', stock: 0, price: 900, wholesale: 700, cost: 500,
+    variants: [{ size: '42', color: 'أبيض', barcode: 'SHOE-42-W', stock: 0, price: 900 }]
+  }];
+  const app = loadApp({ user: MANAGER, products });
+  const booking = await app.lay.createFutureBooking({
+    productId: 64, variantIndex: 0, qty: 1,
+    customerName: 'عميل', customerPhone: '01000000000', depositPaid: 0
+  });
+  app.lay.openCompleteModal(booking.id);
+  const html = app.insertedHtml.join('');
+  assert.ok(html.includes('هيتخصم نفس المقاس واللون من المخزون'));
+  assert.ok(html.includes('خصم معلق يتخصم تلقائياً'));
+  assert.equal(html.includes('الاستكمال هيقف'), false);
 });
