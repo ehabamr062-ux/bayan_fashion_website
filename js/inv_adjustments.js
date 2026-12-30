@@ -3353,3 +3353,58 @@ if (document.readyState === 'loading') {
     applyAdjColumnsVisibility();
 }
 
+
+// شريط التمرير الأفقي لقسم التسوية بس: آخر عنصر تحت مربعات الأزرار
+// (حفظ/جديد/طباعة/مشاركة/رجوع)، ومتزامن مع جدول التسوية رايح جاي.
+(function initAdjBottomHScroll() {
+    function setup() {
+        const section = document.getElementById('adjustment-section');
+        if (!section || section.querySelector('.adj-hscroll')) return;
+        const container = section.querySelector('.adjustment-container');
+        const tableBox = section.querySelector('.products-panel .table-container');
+        if (!container || !tableBox) return;
+        const bar = document.createElement('div');
+        bar.className = 'adj-hscroll';
+        bar.setAttribute('aria-label', 'تمرير جدول التسوية أفقياً');
+        const inner = document.createElement('div');
+        inner.className = 'adj-hscroll-inner';
+        bar.appendChild(inner);
+        container.appendChild(bar);
+        let syncing = false;
+        const syncWidth = () => {
+            inner.style.width = Math.max(tableBox.scrollWidth, tableBox.clientWidth) + 'px';
+            if (!syncing) bar.scrollLeft = tableBox.scrollLeft;
+        };
+        bar.addEventListener('scroll', () => {
+            if (syncing) return;
+            syncing = true;
+            tableBox.scrollLeft = bar.scrollLeft;
+            syncing = false;
+        }, { passive: true });
+        tableBox.addEventListener('scroll', () => {
+            if (syncing) return;
+            syncing = true;
+            bar.scrollLeft = tableBox.scrollLeft;
+            syncing = false;
+        }, { passive: true });
+        // عجلة الماوس مع Shift أو تمرير أفقي على الجدول نفسه يفضل شغال
+        tableBox.addEventListener('wheel', (e) => {
+            const dx = e.shiftKey ? e.deltaY : e.deltaX;
+            if (dx) { tableBox.scrollLeft += dx; e.preventDefault(); }
+        }, { passive: false });
+        syncWidth();
+        if (typeof ResizeObserver === 'function') {
+            const ro = new ResizeObserver(syncWidth);
+            ro.observe(tableBox);
+            const table = tableBox.querySelector('table');
+            if (table) ro.observe(table);
+        }
+        window.addEventListener('resize', syncWidth);
+        const tbody = document.getElementById('adjTableBody');
+        if (tbody && typeof MutationObserver === 'function') {
+            new MutationObserver(syncWidth).observe(tbody, { childList: true, subtree: true });
+        }
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);
+    else setup();
+})();

@@ -1,0 +1,272 @@
+// صرف المرتب وخصم المشتريات من كارت الموظف.
+// تشغيل: node --test tests/employee-salary-payout.test.js
+// لا متصفح: sql.js في الذاكرة فقط.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const initSqlJs = require('../lib/sql-wasm.js');
+const root = path.join(__dirname, '..');
+
+function rows(db, sql, params = []) {
+  const stmt = db.prepare(sql);
+  if (params.length) stmt.bind(params);
+  const out = [];
+  while (stmt.step()) out.push(stmt.getAsObject());
+  stmt.free();
+  return out;
+}
+
+async function makeSandbox() {
+  const SQL = await initSqlJs({ locateFile: f => path.join(root, 'lib', f) });
+  const db = new SQL.Database();
+  db.run(`CREATE TABLE transactions (id TEXT PRIMARY KEY, invoiceId TEXT, originalInvoiceId TEXT,
+    dateISO TEXT, time TEXT, type TEXT, partner TEXT, partnerId INTEGER, total REAL DEFAULT 0,
+    paidAmount REAL DEFAULT 0, remaining REAL DEFAULT 0, method TEXT, cashier TEXT, salesperson TEXT,
+    warehouse TEXT, status TEXT, terminal TEXT, isInvoiceHead INTEGER, raw_json TEXT);`);
+  db.run(`CREATE TABLE accounts (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, code TEXT,
+    type TEXT, mobile TEXT, debit REAL DEFAULT 0, credit REAL DEFAULT 0, balance REAL DEFAULT 0,
+    address TEXT, raw_json TEXT);`);
+  const elements = new Map();
+  class FakeElement {
+    constructor() {
+      this.innerHTML = ''; this.textContent = ''; this.value = ''; this.checked = false;
+      this.style = { setProperty() {} };
+      this.classList = { add() {}, remove() {}, contains: () => false };
+    }
+    appendChild(c) { if (c.id) elements.set(c.id, c); return c; }
+    addEventListener() {} setAttribute() {} focus() {} scrollIntoView() {}
+    querySelectorAll() { return []; } querySelector() { return null; }
+  }
+  const storage = new Map();
+  const sandbox = {
+    console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
+    localStorage: { getItem: k => storage.get(k) || null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k) },
+    document: {
+      readyState: 'loading', addEventListener() {},
+      getElementById: id => elements.get(id) || null,
+      querySelector: () => null, createElement: () => new FakeElement(),
+      head: new FakeElement(), body: new FakeElement()
+    },
+    alert() {}, addEventListener() {}, getStore: () => null,
+    setStore: (k, v) => storage.set(k, String(v)), showToast() {}
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  sandbox.currentUser = { id: 1, name: 'المدير', role: 'admin' };
+  sandbox.users = [sandbox.currentUser];
+  sandbox.transactions = [];
+  sandbox.BayanSQLite = {
+    db, _isDirty: false, schedulePersist() {},
+    // نفس معادلة محرك الحسابات على الشريك: بيع آجل (الإجمالي-المدفوع) - قبض + صرف
+    getAccountBalanceDirect(name) {
+      const r = rows(sandbox.BayanSQLite.db,
+        `SELECT COALESCE(SUM(CASE
+           WHEN type LIKE '%مرتجع بيع%' THEN -(total - COALESCE(paidAmount,0))
+           WHEN type LIKE '%بيع%' THEN (total - COALESCE(paidAmount,0))
+           WHEN type LIKE '%قبض%' THEN -total
+           WHEN type LIKE '%صرف%' THEN total ELSE 0 END),0) AS bal
+         FROM transactions WHERE partner = ? AND (status IS NULL OR status != 'void');`, [name]);
+      return Math.round((Number(r[0].bal) || 0) * 100) / 100;
+    },
+    _reconstructRow(row) {
+      let extra = {};
+      if (row.raw_json) { try { extra = JSON.parse(row.raw_json); } catch (e) {} }
+      const out = { ...extra, ...row }; delete out.raw_json; return out;
+    },
+    getTableChunk(table, limit, offset) {
+      try {
+        return rows(sandbox.BayanSQLite.db, `SELECT * FROM ${table} LIMIT ? OFFSET ?;`, [limit, offset])
+          .map(r => sandbox.BayanSQLite._reconstructRow(r));
+      } catch (e) { return []; }
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8'), sandbox);
+  sandbox.window.BayanEmployeeAttendancePrompt._test.context();
+  return { SQL, db, sandbox, api: sandbox.window.BayanEmployeeAttendancePrompt._test };
+}
+
+function addEmployee(db, id, name, salary, extra = {}) {
+  db.run(`INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,late_grace_minutes,
+    weekly_off_day,commission_pct,is_active,created_at,linked_account_name)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?);`,
+    [id, name, salary, extra.shift || '09:00', 8, extra.grace ?? 10,
+     extra.weeklyOff ?? 5, extra.commission || 0, 1, extra.created || '2026-11-01T08:00:00.000Z',
+     extra.account || null]);
+  return rows(db, 'SELECT * FROM employees WHERE id=?;', [id])[0];
+}
+function leaveAllDecember(db, empId) {
+  for (let d = 1; d <= 31; d++) {
+    db.run("INSERT INTO employee_attendance (employee_id,work_date,status) VALUES (?,?, 'leave');",
+      [empId, '2026-12-' + String(d).padStart(2, '0')]);
+  }
+}
+
+test('اشترت 500 دفعت 100: خصم جزئي وكامل وتعديل وحذف من غير ازدواج', async () => {
+  const { db, sandbox, api } = await makeSandbox();
+  db.run("INSERT INTO accounts (id,name,type) VALUES (1,'ولاء','عميل');");
+  const emp = addEmployee(db, 1, 'ولاء', 4000, { account: 'ولاء' });
+  leaveAllDecember(db, 1);
+  // بيعة آجل واحدة 500 دفعت 100 عند البيع، الباقي 400 على الحساب
+  db.run(`INSERT INTO transactions (id,invoiceId,dateISO,type,partner,total,paidAmount,remaining,method,status)
+    VALUES ('S1','101','2026-12-05','بيع 📤','ولاء',500,100,400,'آجل','');`);
+  assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('ولاء'), 400);
+
+  // سلفة 500 ومكافأة 200، وكل واحدة سند صرف وقتها
+  api.saveAdjustmentRecord(1, null, { type: 'advance', date: '2026-12-10', amount: 500, note: 'سلفة' });
+  api.saveAdjustmentRecord(1, null, { type: 'bonus', date: '2026-12-12', amount: 200, note: 'مكافأة' });
+
+  // الصافي المستحق 4000+200-500=3700، والمكافأة اتصرفت فالكاش قبل الخصم 3500
+  let calc = api.salaryPayoutCalc(emp, '2026-12');
+  assert.equal(calc.pay.totalDue, 3700);
+  assert.equal(calc.paidBonuses, 200);
+  assert.equal(calc.cashEntitlement, 3500);
+  assert.equal(calc.debt, 400);
+  assert.equal(calc.deduction, 400, 'الافتراضي الأقل من الدين والمستحق');
+  assert.equal(calc.cashPaid, 3100);
+
+  // خصم جزئي 150: الكاش 3350 والباقي عليها 250
+  let payout = api.saveSalaryPayoutRecord(1, '2026-12', { payDate: '2026-12-31', deduction: 150 });
+  assert.equal(payout.cash_paid, 3350);
+  assert.equal(payout.purchases_deduction, 150);
+  assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('ولاء'), 250);
+  let txs = rows(db, "SELECT * FROM transactions WHERE json_extract(raw_json,'$.employeePayoutKey') IS NOT NULL ORDER BY type;");
+  assert.equal(txs.length, 2);
+  const receipt = txs.find(t => t.type.includes('قبض'));
+  const cash = txs.find(t => t.type.includes('صرف'));
+  assert.equal(receipt.total, 150);
+  assert.equal(receipt.paidAmount, 0, 'تسوية حساب بمدفوع نقدي صفر، ما تزوّدش الدرج');
+  assert.match(receipt.method, /خصم من المرتب/);
+  assert.equal(cash.total, 3350);
+  assert.equal(cash.partner, 'موظف: ولاء');
+
+  // نفس الفترة ما تتصرفش مرتين
+  assert.throws(() => api.saveSalaryPayoutRecord(1, '2026-12', { payDate: '2026-12-31' }),
+    /اتسجل صرفه قبل كده/);
+
+  // تعديل الخصم لكامل الدين 400: نفس السندين، الكاش 3100 والحساب صفر
+  const cashInv = payout.cash_voucher_invoice_id, recInv = payout.receipt_voucher_invoice_id;
+  payout = api.updateSalaryPayoutRecord(1, payout.id, { payDate: '2026-12-31', deduction: 9999 });
+  assert.equal(payout.purchases_deduction, 400, 'الخصم يقف عند الدين');
+  assert.equal(payout.cash_paid, 3100);
+  assert.equal(payout.cash_voucher_invoice_id, cashInv);
+  assert.equal(payout.receipt_voucher_invoice_id, recInv);
+  assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('ولاء'), 0);
+  txs = rows(db, "SELECT * FROM transactions WHERE json_extract(raw_json,'$.employeePayoutKey') IS NOT NULL;");
+  assert.equal(txs.length, 2, 'التعديل حدّث نفس السندين من غير تكرار');
+
+  // من غير ازدواج: كل صرف الخزنة = سلفة 500 + مكافأة 200 + كاش مرتب 3100 = 3800
+  // = مرتب 4000 + مكافأة 200 - خصم مشتريات 400
+  const disbursed = rows(db,
+    "SELECT COALESCE(SUM(total),0) AS s FROM transactions WHERE type LIKE 'صرف%';")[0].s;
+  assert.equal(disbursed, 3800);
+
+  // الورقة المطبوعة فيها كل البنود وصافي الكاش
+  const pay = api.payrollPeriod(emp, '2026-12', false);
+  const slip = api.buildEmployeeSlipHtml(emp, pay.period, pay);
+  assert.match(slip, /مشتريات آجل في الفترة/);
+  assert.match(slip, /خصم المشتريات من المرتب/);
+  assert.match(slip, /صافي الكاش اللي اتقبض/);
+  assert.match(slip, /٣٬١٠٠|3,100|3100/);
+
+  // حذف تسجيل الصرف يرجّع الحساب والخزنة زي ما كانوا
+  assert.equal(api.deleteSalaryPayoutRecord(1, payout.id), true);
+  assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('ولاء'), 400);
+  assert.equal(rows(db,
+    "SELECT COUNT(*) AS c FROM transactions WHERE json_extract(raw_json,'$.employeePayoutKey') IS NOT NULL;")[0].c, 0);
+  assert.equal(api.getSalaryPayout(1, pay.period), null);
+
+  // وبعد الحذف يقدر يصرف من جديد بالافتراضي الكامل
+  payout = api.saveSalaryPayoutRecord(1, '2026-12', { payDate: '2026-12-31' });
+  assert.equal(payout.purchases_deduction, 400);
+  assert.equal(payout.cash_paid, 3100);
+  assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('ولاء'), 0);
+
+  // النسخ الاحتياطي يحمل تسجيل الصرف والاستعادة ترجّعه بمفاتيحه
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8'), sandbox);
+  const payload = await sandbox.window.compileBayanBackupPayload();
+  assert.equal(payload.employeeSalaryPayouts.length, 1);
+  assert.equal(payload.employeeSalaryPayouts[0].purchases_deduction, 400);
+  const restored = new (await initSqlJs({ locateFile: f => path.join(root, 'lib', f) })).Database();
+  sandbox.BayanSQLite.db = restored;
+  assert.equal(sandbox._restoreEmployeeTables(payload), true);
+  const restoredPayout = rows(restored, 'SELECT * FROM employee_salary_payouts;')[0];
+  assert.equal(restoredPayout.cash_paid, 3100);
+  assert.equal(restoredPayout.receipt_voucher_key, payout.receipt_voucher_key);
+});
+
+test('إجازة وغياب وتأخير وإجمالي ساعات ودقائق بالظبط', async () => {
+  const { db, api } = await makeSandbox();
+  const emp = addEmployee(db, 1, 'سارة', 3000,
+    { weeklyOff: -1, created: '2026-12-01T08:00:00.000Z' });
+  // 1/12 فترتين: 09:40-13:10 و14:00-17:25 = 415 دقيقة، تأخير 30 بعد السماح
+  db.run(`INSERT INTO employee_attendance (employee_id,work_date,check_in,check_out,status)
+    VALUES (1,'2026-12-01','09:40','13:10','present'),
+           (1,'2026-12-01','14:00','17:25','present'),
+           (1,'2026-12-02',NULL,NULL,'leave'),
+           (1,'2026-12-03',NULL,NULL,'absent'),
+           (1,'2026-12-04','09:00','17:00','present');`);
+  const period = { preset: 'custom', from: '2026-12-01', to: '2026-12-04', label: 'أربع أيام' };
+  const pay = api.payrollPeriod(emp, period, false);
+  assert.equal(pay.rep.leaveDays, 1);
+  assert.equal(pay.rep.absentDays, 1);
+  assert.equal(pay.rep.lateTotal, 30);
+  assert.equal(pay.rep.workedMinutes, 895, '14 ساعة و55 دقيقة');
+  assert.equal(pay.rep.absentDeduction, 100);
+  assert.equal(Math.round(pay.rep.lateDeduction * 100) / 100, 6.25);
+  assert.equal(Math.round(pay.rep.approvedTotal * 100) / 100, 293.75);
+  const slip = api.buildEmployeeSlipHtml(emp, pay.period, pay);
+  assert.match(slip, /14 ساعة و55 دقيقة/);
+  assert.match(slip, /30 دقيقة/);
+});
+
+test('خصومات أكبر من المستحق: كاش صفر وعليه للترحيل والدين يفضل', async () => {
+  const { db, sandbox, api } = await makeSandbox();
+  db.run("INSERT INTO accounts (id,name,type) VALUES (1,'منى','عميل');");
+  const emp = addEmployee(db, 1, 'منى', 1000, { account: 'منى' });
+  leaveAllDecember(db, 1);
+  db.run(`INSERT INTO transactions (id,invoiceId,dateISO,type,partner,total,paidAmount,remaining,method,status)
+    VALUES ('S1','101','2026-12-05','بيع 📤','منى',300,0,300,'آجل','');`);
+  api.saveAdjustmentRecord(1, null, { type: 'advance', date: '2026-12-10', amount: 1500, note: 'سلفة كبيرة' });
+  const calc = api.salaryPayoutCalc(emp, '2026-12');
+  assert.equal(calc.pay.totalDue, 0);
+  assert.equal(calc.pay.amountOwed, 500);
+  assert.equal(calc.cap, 0, 'مفيش مستحق يتخصم منه');
+  assert.equal(calc.cashPaid, 0);
+  const payout = api.saveSalaryPayoutRecord(1, '2026-12', { payDate: '2026-12-31', deduction: 300 });
+  assert.equal(payout.purchases_deduction, 0);
+  assert.equal(payout.cash_paid, 0);
+  assert.equal(payout.amount_owed, 500);
+  assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('منى'), 300, 'الدين يفضل عليها');
+  assert.equal(rows(db,
+    "SELECT COUNT(*) AS c FROM transactions WHERE json_extract(raw_json,'$.employeePayoutKey') IS NOT NULL;")[0].c, 0,
+    'مفيش سندات بمبلغ صفر');
+});
+
+test('تصميم كارت الموظف: فورم شبكي منتظم وكلام قليل', () => {
+  const card = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(card, /emp-fields emp-fields-4/);
+  assert.match(card, /emp-fields emp-fields-3/);
+  assert.match(card, /\.emp-form input,\.emp-form select\{width:100%;height:48px/);
+  assert.match(card, /\.emp-totals\{grid-template-columns:repeat\(4/);
+  assert.match(card, /سماح تأخير \(دقيقة\)<\/span><input id="empFGrace"/);
+  assert.ok(!card.includes('الموظف الجديد 10 دقائق من غير خصم'), 'التلميح الطويل المزاحم اتشال');
+});
+
+test('قسم التسوية: الأزرار فوق وشريط التمرير الأفقي آخر حاجة تحتها', () => {
+  const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const adj = fs.readFileSync(path.join(root, 'js/inv_adjustments.js'), 'utf8');
+  assert.match(index, /#adjustment-section \.adj-hscroll \{[^}]*order: 3/);
+  assert.match(index, /#adjustment-section \.table-container \{[^}]*overflow-x: hidden/);
+  assert.match(adj, /initAdjBottomHScroll/);
+  assert.match(adj, /bar\.scrollLeft = tableBox\.scrollLeft/);
+  assert.match(adj, /tableBox\.scrollLeft = bar\.scrollLeft/);
+});
+
+test('طريقة خصم المرتب غير نقدية في اليومية فلا تزوّد الدرج', () => {
+  const utils = fs.readFileSync(path.join(root, 'js/utils_helpers.js'), 'utf8');
+  const reports = fs.readFileSync(path.join(root, 'js/acc_reports.js'), 'utf8');
+  assert.match(utils, /isNonCashPaymentMethod[\s\S]{0,400}خصم من المرتب/);
+  assert.match(reports, /خصم من المرتب/);
+});

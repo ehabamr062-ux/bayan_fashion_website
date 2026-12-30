@@ -37,3 +37,18 @@ test('cache and core version bumped together', () => {
   const cache = sw.match(/bayan-pos-v([\d.]+)/)[1];
   assert.ok(index.includes(`js/core.js?v=${cache}`), `core.js version matches cache ${cache}`);
 });
+
+test('browser version badge matches cache and shows on login and settings', () => {
+  const cache = sw.match(/bayan-pos-v([\d.]+)/)[1];
+  const shown = core.match(/BAYAN_BROWSER_VERSION = '([\d.]+)'/)[1];
+  assert.strictEqual(shown, cache, 'displayed browser version matches service-worker cache');
+  assert.match(core, /إصدار نسخة المتصفح: v/);
+  assert.match(core, /bayanBrowserVersionLogin/);
+  assert.match(core, /login-glass-card/);
+  assert.match(core, /bayanBrowserVersionSettings/);
+  assert.match(core, /aboutAppVersionBadge/);
+  assert.match(core, /body\.dark-mode \.bayan-browser-version-badge/);
+  // الشارة من JS بس، من غير عناصر زيادة في index.html
+  assert.ok(!index.includes('bayanBrowserVersionLogin'));
+  assert.ok(!index.includes('bayanBrowserVersionSettings'));
+});

@@ -280,6 +280,52 @@ window.syncParentProductStock = function(product, activeWH) {
 };
 
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !navigator.userAgent.includes('Electron')) {
+    // 🔢 رقم إصدار نسخة المتصفح: ثابت واحد هنا يطابق كاش service-worker.js
+    // (bayan-pos-v5.2.117) ويتحدث معاه في كل رفع، واختبار update-toast بيتحقق من التطابق.
+    // ده رقم نسخة المتصفح بس، مالوش دعوة برقم نسخة Desktop في version.json.
+    const BAYAN_BROWSER_VERSION = '5.2.117';
+    window.BAYAN_BROWSER_VERSION = BAYAN_BROWSER_VERSION;
+    const browserVersionText = 'إصدار نسخة المتصفح: v' + BAYAN_BROWSER_VERSION;
+    const mountBrowserVersionBadges = () => {
+        if (!document.getElementById('bayan-browser-version-style')) {
+            const st = document.createElement('style');
+            st.id = 'bayan-browser-version-style';
+            st.textContent = [
+                '.bayan-browser-version-badge{display:inline-block;background:#ecfdf5;color:#14532d;',
+                'border:1.5px solid #6ee7b7;border-radius:999px;padding:5px 14px;font-family:inherit;',
+                'font-size:.88rem;font-weight:900;letter-spacing:.2px;white-space:nowrap}',
+                'body.dark-mode .bayan-browser-version-badge{background:#1f2937;color:#bbf7d0;border-color:#166534}',
+                '@media (prefers-color-scheme:dark){.bayan-browser-version-badge{background:#1f2937;color:#bbf7d0;border-color:#166534}}',
+                '#bayanBrowserVersionLogin{display:block;width:fit-content;margin:14px auto 0;text-align:center}',
+                '#bayanBrowserVersionSettings{display:block;width:fit-content;margin-top:8px}'
+            ].join('');
+            document.head.appendChild(st);
+        }
+        const makeBadge = (id) => {
+            const el = document.createElement('span');
+            el.id = id;
+            el.className = 'bayan-browser-version-badge';
+            el.textContent = browserVersionText;
+            el.title = browserVersionText;
+            return el;
+        };
+        // 1) شاشة الدخول: تحت كارت الدخول على طول، أول حاجة يشوفها قبل ما يدخل
+        const loginCard = document.querySelector('.login-glass-card');
+        if (loginCard && !document.getElementById('bayanBrowserVersionLogin')) {
+            loginCard.appendChild(makeBadge('bayanBrowserVersionLogin'));
+        }
+        // 2) الإعدادات > حول النظام: تحت شارة «الإصدار الرسمي» على طول
+        const aboutBadge = document.getElementById('aboutAppVersionBadge');
+        if (aboutBadge && !document.getElementById('bayanBrowserVersionSettings')) {
+            aboutBadge.insertAdjacentElement('afterend', makeBadge('bayanBrowserVersionSettings'));
+        }
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', mountBrowserVersionBadges);
+    } else {
+        mountBrowserVersionBadges();
+    }
+
     // 🔔 تنبيه تحديث صغير لنسخة المتصفح: «في تحديث جديد» + زرار «تحديث دلوقتي»،
     // وبعد إعادة التحميل «تم التحديث» ويختفي لوحده. يتبني من JS من غير أكواد في index.html،
     // ومكانه تحت على الشمال بعيد عن أزرار البيع، وشكله فاتح وداكن.
@@ -351,7 +397,7 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
     try {
         if (sessionStorage.getItem('bayan_just_updated') === '1') {
             sessionStorage.removeItem('bayan_just_updated');
-            window.addEventListener('load', () => showUpdateToast('تم التحديث ✅', null, null, 4000));
+            window.addEventListener('load', () => showUpdateToast('تم التحديث ✅ ' + browserVersionText, null, null, 4000));
         }
     } catch (e) { }
 

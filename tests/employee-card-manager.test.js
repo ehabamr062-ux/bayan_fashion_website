@@ -465,7 +465,7 @@ test('موظف جديد منتصف الشهر: اللي قبل بدايته مش
 
   sandbox.window.empCardDetail(emp.id, '2025-01');
   const html = elements.get('empCardDetail').innerHTML;
-  assert.match(html, /بداية الحساب من 2025-01-16/);
+  assert.match(html, /الحساب من 2025-01-16/);
   assert.match(html, /قبل بداية الموظف/);
   assert.match(html, /اليوم .*الساعة .*الدقيقة/);
 

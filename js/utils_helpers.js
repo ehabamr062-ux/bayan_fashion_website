@@ -3280,7 +3280,8 @@ window.isNonCashPaymentMethod = function (m) {
     if (!m) return false;
     let str = String(m).toLowerCase().trim();
     str = str.replace(/^[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\s]+/u, '').trim() || str;
-    return str.includes('بنك') || str.includes('تحويل') || str.includes('فيزا') ||
+    // خصم مشتريات الموظف من مرتبه تسوية حساب، مش كاش دخل الدرج.
+    return str.includes('خصم من المرتب') || str.includes('بنك') || str.includes('تحويل') || str.includes('فيزا') ||
         str.includes('شيك') || str.includes('شبكة') || str.includes('فودافون') ||
         str.includes('فودافن') || str.includes('vodafone') || str.includes('voda') ||
         str.includes('اورنج') || str.includes('أورانج') || str.includes('orange') ||
