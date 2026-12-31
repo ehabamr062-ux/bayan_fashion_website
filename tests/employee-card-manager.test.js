@@ -452,6 +452,18 @@ test('الطباعة: غياب وإجازة وتأخير وسلف وخصومات
   assert.match(all, /السلفة<\/td><td>− ٥٠٠|السلفة<\/td><td>− 500/);
   assert.match(all, /الصافي النهائي اللي هيقبضه/);
   assert.doesNotMatch(all, /صافي المبيعات|إجمالي مبيعات|مرتجع|7%/);
+  // فاتورة المرتبات بتطبع PDF عرض تلقائياً عشان الأعمدة الكتير والكلام ما يتكسّرش
+  assert.match(all, /@page\{size:A4 landscape/);
+  assert.match(all, /<body class="landscape">/);
+  assert.match(all, /overflow-wrap:normal;word-break:normal/);
+  // عرض كل عمود مضبوط وخط الطباعة أصغر في العرض عشان الكلام يبان بالكامل من غير تكسير
+  assert.match(all, /table\.invoice-main\{table-layout:fixed;font-size:13\.5px\}/);
+  assert.match(all, /<table class="invoice-main">\s*<colgroup>/);
+  assert.equal((all.match(/<col style="width:/g) || []).length, 16);
+  // الطباعة العادية اختيار صريح من المدير
+  sandbox.window.empCardPrintAll('portrait');
+  assert.match(sandbox._printHtml, /@page\{size:A4;/);
+  assert.match(sandbox._printHtml, /<body class="portrait">/);
   // إلغاء مربعات الصح يخفي الأعمدة الاختيارية والاختيار محفوظ
   sandbox.localStorage.setItem('bayan_emp_all_report_cols', JSON.stringify({ worked: false, inOut: false, owed: false }));
   sandbox.window.empCardPrintAll();

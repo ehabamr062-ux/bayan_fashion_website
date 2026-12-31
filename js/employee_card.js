@@ -3221,7 +3221,8 @@
                 <label style="display:flex;gap:6px;align-items:center;font-weight:800"><input type="checkbox" id="empAllShowInOut" onchange="window.empCardAllColsChange()" ${empAllReportCols().inOut ? 'checked' : ''}> إظهار دخول/خروج</label>
                 <label style="display:flex;gap:6px;align-items:center;font-weight:800"><input type="checkbox" id="empAllShowOwed" onchange="window.empCardAllColsChange()" ${empAllReportCols().owed ? 'checked' : ''}> إظهار عليه للترحيل</label>
             </div>
-            <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardPrintAll()">🖨️ تقرير كل الموظفين</button>
+            <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardPrintAll('landscape')">🖨️ طباعة PDF عرض — تقرير كل الموظفين</button>
+            <button type="button" class="emp-btn" onclick="window.empCardPrintAll('portrait')">طباعة عادية</button>
             <button type="button" class="emp-btn emp-back-btn" onclick="window.empCardClose()">↩️ رجوع</button>`;
     }
 
@@ -4499,13 +4500,16 @@
         window.empCardDetail(empId);
     };
 
-    function openPrintWindow(title, bodyHtml) {
+    function openPrintWindow(title, bodyHtml, options) {
+        // فاتورة مرتبات الموظفين أعمدتها كتير فبتطبع PDF عرض (landscape) تلقائياً
+        // عشان الكلام ما يتكسّرش، والمدير يقدر يختار الطباعة العادية لو عايز.
+        const landscape = !!(options && options.orientation === 'landscape');
         const w = window.open('', '_blank');
         if (!w) { alert('المتصفح منع نافذة الطباعة، اسمح بالنوافذ المنبثقة وجرّب تاني.'); return false; }
         w.document.write(`<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
             <title>${esc(title)}</title>
             <style>*{box-sizing:border-box}body{font-family:Cairo,Tahoma,sans-serif;padding:14px;color:#0f172a;line-height:1.6;font-size:16px}
-            table{width:100%;border-collapse:collapse;font-size:15.5px;margin:6px 0 14px;font-variant-numeric:tabular-nums}th,td{border:1.5px solid #64748b;padding:8px 7px;text-align:center;line-height:1.55;overflow-wrap:anywhere}th{font-size:15.5px}h3{margin:16px 0 6px;font-size:17px}
+            table{width:100%;border-collapse:collapse;font-size:15.5px;margin:6px 0 14px;font-variant-numeric:tabular-nums}th,td{border:1.5px solid #64748b;padding:8px 7px;text-align:center;line-height:1.55;overflow-wrap:normal;word-break:normal}th{font-size:15.5px}h3{margin:16px 0 6px;font-size:17px}
             th{background:#e0f2fe}h2{margin:0 0 4px}.sum{font-weight:900;margin:8px 0}
             tr.emp-day-present td{background:#ffffff;color:#0f172a}
             tr.emp-day-absent td{background:#166534;color:#ffffff;font-weight:800}
@@ -4542,7 +4546,15 @@
             .invoice-note{border-top:1.5px dashed #64748b;margin-top:12px;padding-top:8px;font-weight:800;text-align:center}
             @media(max-width:600px){body{padding:10px}.slip{padding:14px}.slip-meta{grid-template-columns:1fr 1fr}
             .slip-period{grid-column:1/-1}.slip-stats{grid-template-columns:1fr 1fr}.slip-money{grid-template-columns:1fr}}
-            @page{size:A4;margin:10mm}@media print{body{padding:0}.slip{border-color:#000;max-width:none}.slip-info,.sign,.slip-meta,.slip-stats{break-inside:avoid}tr{break-inside:avoid}thead{display:table-header-group}.slip-info{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${bodyHtml}</body></html>`);
+            body.landscape .invoice{max-width:none;padding:12px}
+            body.landscape .invoice table.invoice-main{table-layout:fixed;font-size:13.5px}
+            body.landscape .invoice table.invoice-main th,body.landscape .invoice table.invoice-main td{padding:6px 4px;line-height:1.45;overflow-wrap:normal;word-break:normal;hyphens:none}
+            body.landscape .invoice table.invoice-main td{white-space:nowrap}
+            body.landscape .invoice table.invoice-main td:first-child{white-space:normal}
+            body.landscape .invoice tfoot th{font-size:14px}
+            body.portrait .invoice table.invoice-main{font-size:12px}
+            body.portrait .invoice table.invoice-main th,body.portrait .invoice table.invoice-main td{padding:5px 3px}
+            @page{size:${landscape ? 'A4 landscape' : 'A4'};margin:${landscape ? '8mm' : '10mm'}}@media print{body{padding:0}.slip{border-color:#000;max-width:none}.invoice{max-width:none}.slip-info,.sign,.slip-meta,.slip-stats{break-inside:avoid}tr{break-inside:avoid}thead{display:table-header-group}.slip-info{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body class="${landscape ? 'landscape' : 'portrait'}">${bodyHtml}</body></html>`);
         w.document.close();
         w.focus();
         setTimeout(() => w.print(), 300);
@@ -4685,7 +4697,9 @@
         const pay = payrollPeriod(emp, period, true);
         openPrintWindow('كشف مرتب ' + emp.name + ' ' + period.label, buildEmployeeSlipHtml(emp, period, pay));
     };
-    window.empCardPrintAll = function () {
+    window.empCardPrintAll = function (orientation) {
+        // الافتراضي PDF عرض، والطباعة العادية اختيار صريح من المدير.
+        const printOrientation = orientation === 'portrait' ? 'portrait' : 'landscape';
         if (!requireEmployeeCardAccess() || !requireManager()) return;
         const list = listEmployees();
         if (!list || !list.length) { alert('لسه مفيش موظفين لطباعة تقريرهم.'); return; }
@@ -4768,7 +4782,11 @@
             <div>تقرير كل الموظفين — ${esc(period.label)}</div></div>
             <div class="invoice-meta"><span>من ${esc(period.from)} إلى ${esc(period.to)}</span>
             <span>عدد الموظفين: ${list.length}</span></div>
-            <table>
+            <table class="invoice-main">
+                <colgroup><col style="width:9%"><col style="width:4.5%"><col style="width:4.5%"><col style="width:4.5%"><col style="width:8%">
+                ${cols.worked ? '<col style="width:7.5%">' : ''}${cols.inOut ? '<col style="width:6.5%">' : ''}
+                <col style="width:8%"><col style="width:6.5%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:7.2%"><col style="width:8.5%">
+                ${cols.owed ? '<col style="width:7.2%">' : ''}</colgroup>
                 <thead><tr><th>الموظف</th><th>حاضر</th><th>غياب</th><th>إجازة</th><th>إجمالي تأخير الفترة (دقيقة)</th>
                 ${cols.worked ? '<th>اشتغلت</th>' : ''}${cols.inOut ? '<th>دخول / خروج</th>' : ''}
                 <th>إجمالي المرتب</th><th>خصومات</th><th>صافي بعد الخصم</th>
@@ -4784,7 +4802,7 @@
             ${breakdowns.join('')}
             <div class="invoice-total"><span>الصافي المستحق للكل</span><span>${money(totals.due)} جنيه</span></div>
             <div class="invoice-note">إجمالي المرتب هو اللي المدير حدده في كارت الموظف، وصافي بعد الخصم بعد خصومات التأخير والغياب، وبعده العمولة والمكافآت والسلفة والمشتريات والمتبقي بعد كل بند لحد الصافي النهائي.</div>
-            </div>`);
+            </div>`, { orientation: printOrientation });
     };
 
     window.empCardPrint = function (id) {

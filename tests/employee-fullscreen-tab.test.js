@@ -24,7 +24,7 @@ test('كارت الموظفين قسم كامل بتبويب فوق زي الب�
   assert.match(emp, /#employee-card-section\{position:relative/);
   assert.match(emp, /\.emp-wrap\{max-width:none;width:100%/);
   assert.doesNotMatch(emp, /#employee-card-section\{position:fixed[^}]*\}\s*#employee-card-section\.open/);
-  assert.match(index, /js\/employee_card\.js\?v=5.2.135/);
+  assert.match(index, /js\/employee_card\.js\?v=5.2.136/);
   assert.match(index, /js\/ui_tabs\.js\?v=5\.2\.131/);
-  assert.match(sw, /bayan-pos-v5.2.135/);
+  assert.match(sw, /bayan-pos-v5.2.136/);
 });

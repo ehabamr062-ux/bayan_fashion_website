@@ -215,7 +215,7 @@ test('الورقة المطبوعة: كل البنود وخانة توقيع ب�
   assert.match(card, /table\{width:100%;border-collapse:collapse;font-size:15\.5px/);
   assert.match(card, /\.slip-info \.v\{display:block;font-size:18px;font-weight:950/);
   assert.match(card, /\.slip-head h2\{font-size:29px/);
-  assert.match(card, /@page\{size:A4;margin:10mm\}/);
+  assert.match(card, /@page\{size:\$\{landscape \? 'A4 landscape' : 'A4'\};margin:\$\{landscape \? '8mm' : '10mm'\}\}/);
   assert.match(card, /\.sign-line\{display:block;border-bottom:2px solid #334155;min-height:46px/);
 });
 
