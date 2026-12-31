@@ -66,6 +66,7 @@ window._createPreRestoreSafetyBackup = _createPreRestoreSafetyBackup;
 function _ensureEmployeeTablesForRestore(d) {
     d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT, attendance_pin_hash TEXT, photo_data TEXT, linked_user_id TEXT, linked_account_name TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, work_date TEXT NOT NULL, check_in TEXT, check_out TEXT, late_minutes INTEGER DEFAULT 0, deduction REAL DEFAULT 0, note TEXT, status TEXT DEFAULT 'present');`);
+    d.run(`CREATE TABLE IF NOT EXISTS employee_manual_purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_at TEXT, updated_at TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS salespeople (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, adj_date TEXT NOT NULL, adj_type TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT, voucher_key TEXT, voucher_invoice_id TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_salary_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, period_label TEXT, pay_date TEXT NOT NULL, base_salary REAL DEFAULT 0, absence_deduction REAL DEFAULT 0, late_deduction REAL DEFAULT 0, approved_total REAL DEFAULT 0, commission REAL DEFAULT 0, bonuses REAL DEFAULT 0, advances REAL DEFAULT 0, paid_bonuses REAL DEFAULT 0, total_due REAL DEFAULT 0, amount_owed REAL DEFAULT 0, present_days INTEGER DEFAULT 0, absent_days INTEGER DEFAULT 0, leave_days INTEGER DEFAULT 0, late_minutes INTEGER DEFAULT 0, worked_minutes INTEGER DEFAULT 0, purchases_deduction REAL DEFAULT 0, manual_purchase_items TEXT, manual_purchase_total REAL DEFAULT 0, cash_paid REAL DEFAULT 0, account_name TEXT, account_balance_before REAL DEFAULT 0, account_balance_after REAL DEFAULT 0, cash_voucher_key TEXT, cash_voucher_invoice_id TEXT, receipt_voucher_key TEXT, receipt_voucher_invoice_id TEXT, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
@@ -109,6 +110,7 @@ function _ensureEmployeeTablesForRestore(d) {
      "CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_linked_account ON employees(linked_account_name) WHERE linked_account_name IS NOT NULL AND linked_account_name <> '';",
      'CREATE UNIQUE INDEX IF NOT EXISTS idx_payout_emp_period ON employee_salary_payouts(employee_id, period_from, period_to);',
      'CREATE INDEX IF NOT EXISTS idx_payout_emp_date ON employee_salary_payouts(employee_id, pay_date);',
+     'CREATE INDEX IF NOT EXISTS idx_manual_emp_period ON employee_manual_purchases(employee_id, period_from, period_to, id);',
      'CREATE INDEX IF NOT EXISTS idx_tx_salesperson_period_cover ON transactions(salesperson, dateISO, type, status, invoiceId, total, partner);',
      'CREATE INDEX IF NOT EXISTS idx_tx_return_period_cover ON transactions(originalInvoiceId, dateISO, type, status, invoiceId, total);'
     ].forEach(sql => { try { d.run(sql); } catch (e) {} });
@@ -119,7 +121,7 @@ function _cleanEmployeePhoto(value) {
 }
 function _restoreEmployeeTables(data) {
     // نسخة قديمة من غير الجداول: لا نمس الحالي. جدول حاضر (حتى فاضي) يستبدل بنسخته بأرقامه وروابطه.
-    const present = ['employees','employeeAttendance','employeeAdjustments','employeeSalaryPayouts','salespeople'].filter(k => Array.isArray(data[k]));
+    const present = ['employees','employeeAttendance','employeeAdjustments','employeeSalaryPayouts','employeeManualPurchases','salespeople'].filter(k => Array.isArray(data[k]));
     window._lastEmployeeRestoreReport = { duplicateLinkedUsers: [], duplicateEmployeeIds: [], duplicateAttendanceIds: [], duplicateAdjustmentIds: [], duplicateAdjustmentVoucherKeys: [], duplicatePayoutIds: [], duplicatePayoutPeriods: [] };
     if (!present.length) return false;
     const d = window.BayanSQLite && window.BayanSQLite.db;
@@ -238,6 +240,18 @@ function _restoreEmployeeTables(data) {
              p.cash_voucher_key||null, p.cash_voucher_invoice_id||null,
              p.receipt_voucher_key||null, p.receipt_voucher_invoice_id||null,
              p.note||null, p.created_by||null, p.created_at||null, p.updated_at||null]);
+        });
+    }
+    if (Array.isArray(data.employeeManualPurchases)) {
+        d.run('DELETE FROM employee_manual_purchases;');
+        const seenManualIds = new Set();
+        data.employeeManualPurchases.filter(m => m && m.id != null && m.employee_id != null && m.period_from && m.period_to && Math.abs(Number(m.amount) || 0) > 0).forEach(m => {
+            if (seenManualIds.has(String(m.id))) return;
+            seenManualIds.add(String(m.id));
+            d.run('INSERT INTO employee_manual_purchases (id,employee_id,period_from,period_to,amount,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?);',
+                [m.id, m.employee_id, String(m.period_from), String(m.period_to),
+                 Math.round(Math.abs(Number(m.amount) || 0) * 100) / 100,
+                 String(m.note || '').trim().slice(0, 120) || 'بند شراء', m.created_at || null, m.updated_at || null]);
         });
     }
     if (Array.isArray(data.salespeople)) {
@@ -1838,6 +1852,8 @@ window.compileBayanBackupPayload = async function() {
     employeeAdjustmentsData = (employeeAdjustmentsData || []).filter(a => a && typeof a === 'object' && a.id != null && a.employee_id != null && a.adj_date && (a.adj_type === 'advance' || a.adj_type === 'bonus'));
     let employeeSalaryPayoutsData = await _readTableChunked('employee_salary_payouts', null, []);
     employeeSalaryPayoutsData = (employeeSalaryPayoutsData || []).filter(p => p && typeof p === 'object' && p.id != null && p.employee_id != null && p.period_from && p.period_to && p.pay_date);
+    let employeeManualPurchasesData = await _readTableChunked('employee_manual_purchases', null, []);
+    employeeManualPurchasesData = (employeeManualPurchasesData || []).filter(m => m && typeof m === 'object' && m.id != null && m.employee_id != null && m.period_from && m.period_to);
     let salespeopleData = await _readTableChunked('salespeople', null, []);
     salespeopleData = (salespeopleData || []).filter(x => x && typeof x === 'object' && x.name);
     // لو الجدول لسه ما اتعملش والأسماء في نسخة العرض فقط، صدّرها حتى لا تضيع
@@ -1888,6 +1904,7 @@ window.compileBayanBackupPayload = async function() {
             employeeAttendance: employeeAttendanceData.length,
             employeeAdjustments: employeeAdjustmentsData.length,
             employeeSalaryPayouts: employeeSalaryPayoutsData.length,
+            employeeManualPurchases: employeeManualPurchasesData.length,
             salespeople: salespeopleData.length
         },
         hwid: activeHwid,
@@ -1906,6 +1923,7 @@ window.compileBayanBackupPayload = async function() {
         employeeAttendance: employeeAttendanceData,
         employeeAdjustments: employeeAdjustmentsData,
         employeeSalaryPayouts: employeeSalaryPayoutsData,
+        employeeManualPurchases: employeeManualPurchasesData,
         salespeople: salespeopleData,
         sectionSettings: _collectSectionSettings(),
         salespeopleCommPct: getStore('bayan_salespeople_comm_pct') || localStorage.getItem('bayan_salespeople_comm_pct') || '',

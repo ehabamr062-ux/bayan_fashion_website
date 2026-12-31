@@ -392,6 +392,8 @@ test('حذف الموظف يحذف سندات سلفه من اليومية مع�
   prompt._test.saveAdjustmentRecord(emp.id, null, { type: 'advance', date: today, amount: 100, note: '' });
   assert.equal(rows(db, "SELECT * FROM transactions WHERE type LIKE 'صرف%';").length, 1);
   sandbox.window.empCardDelete(emp.id);
+  assert.equal(rows(db, 'SELECT * FROM employees WHERE id=?;', [emp.id]).length, 1, 'الحذف ما يتمش قبل التأكيد');
+  sandbox.window.empCardDeleteConfirm(emp.id);
   assert.equal(rows(db, 'SELECT * FROM employees WHERE id=?;', [emp.id]).length, 0);
   assert.equal(rows(db, "SELECT * FROM transactions WHERE type LIKE 'صرف%';").length, 0);
   assert.equal(sandbox.transactions.length, 0);

@@ -365,6 +365,19 @@
             try { d.run('CREATE INDEX IF NOT EXISTS idx_payout_emp_period_lookup ON employee_salary_payouts(employee_id, period_from, period_to);'); } catch (e2) { }
         }
         try { d.run('CREATE INDEX IF NOT EXISTS idx_payout_emp_date ON employee_salary_payouts(employee_id, pay_date);'); } catch (e) { }
+        // بنود شراء محفوظة قبل صرف المرتب: جدول حقيقي في قاعدة البيانات،
+        // فالحفظ والتعديل والحذف يفضلوا بعد قفل وفتح البرنامج ويدخلوا النسخة الاحتياطية.
+        d.run(`CREATE TABLE IF NOT EXISTS employee_manual_purchases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL,
+            period_from TEXT NOT NULL,
+            period_to TEXT NOT NULL,
+            amount REAL NOT NULL DEFAULT 0,
+            note TEXT,
+            created_at TEXT,
+            updated_at TEXT
+        );`);
+        try { d.run('CREATE INDEX IF NOT EXISTS idx_manual_emp_period ON employee_manual_purchases(employee_id, period_from, period_to, id);'); } catch (e) { }
         const payoutCols = query('PRAGMA table_info(employee_salary_payouts);').map(c => c.name);
         if (!payoutCols.includes('manual_purchase_items')) d.run('ALTER TABLE employee_salary_payouts ADD COLUMN manual_purchase_items TEXT;');
         if (!payoutCols.includes('manual_purchase_total')) d.run('ALTER TABLE employee_salary_payouts ADD COLUMN manual_purchase_total REAL DEFAULT 0;');
@@ -535,6 +548,16 @@
         const v = (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
         return isNaN(v) ? null : v;
     }
+    // عرض المواعيد 12 ساعة زي ما الناس عارفاها (9:00 صباحاً ← 5:00 مساءً)،
+    // والحفظ في قاعدة البيانات يفضل HH:MM زي ما هو، ده عرض بس.
+    function fmtTime12(t) {
+        const m = /^\s*(\d{1,2}):(\d{2})/.exec(String(t || ''));
+        if (!m) return t ? String(t) : '—';
+        const h = parseInt(m[1], 10) % 24, min = m[2];
+        if (h === 0) return '12:' + min + ' منتصف الليل';
+        if (h === 12) return '12:' + min + ' ظهراً';
+        return (h % 12) + ':' + min + (h < 12 ? ' صباحاً' : ' مساءً');
+    }
     // خصم التأخير: دقائق بعد ميعاد الحضور + السماح × قيمة الدقيقة.
     // سقف خصم اليوم قيمة اليوم نفسه: الحاضر متأخر جداً لا يتخصم منه أكتر من الغايب
     // (مثال مرتب 4000: اليوم 133.33، وتأخير 577 دقيقة خصمه الخام 160.28 فيقف عند 133.33).
@@ -571,8 +594,8 @@
     function openShiftText(att) {
         if (!att) return '';
         const when = att.work_date === todayStr()
-            ? 'من الساعة ' + att.check_in
-            : 'من يوم ' + att.work_date + ' الساعة ' + att.check_in;
+            ? 'من الساعة ' + fmtTime12(att.check_in)
+            : 'من يوم ' + att.work_date + ' الساعة ' + fmtTime12(att.check_in);
         const extra = Number(att.open_count) > 1
             ? ' وفيه ' + att.open_count + ' ورديات مفتوحة، الأقدم منها محتاجة تصحيح المدير من كارت الموظف.'
             : '';
@@ -583,7 +606,7 @@
     }
     function attendancePeriodsText(rows) {
         return (rows || []).filter(r => r && r.status === 'present' && r.check_in)
-            .map(r => r.check_in + ' ← ' + (r.check_out || 'لسه شغال')).join('، ');
+            .map(r => fmtTime12(r.check_in) + ' ← ' + (r.check_out ? fmtTime12(r.check_out) : 'لسه شغال')).join('، ');
     }
     // تأخير اليوم على أول دخول حاضر بس، ويتعاد حسابه بعد أي تعديل أو حذف فترة
     // عشان لو أول فترة اتعدلت أو اتحذفت يتنقل التأخير للفترة اللي بقت الأولى.
@@ -704,10 +727,10 @@
         if (openAny && openAny.work_date !== today) {
             return { kind: 'open-old', label: 'وردية مفتوحة من ' + openAny.work_date, att: openAny, rows };
         }
-        if (openToday) return { kind: 'inside', label: 'حاضر الآن من ' + openToday.check_in, att: openToday, rows };
+        if (openToday) return { kind: 'inside', label: 'حاضر الآن من ' + fmtTime12(openToday.check_in), att: openToday, rows };
         if (present.length) {
             const last = present[present.length - 1];
-            return { kind: 'finished', label: 'خلّص اليوم ✓ خروج ' + (last.check_out || ''), att: last, rows };
+            return { kind: 'finished', label: 'خلّص اليوم ✓ خروج ' + fmtTime12(last.check_out), att: last, rows };
         }
         if (rows.some(r => r.status === 'leave')) return { kind: 'leave', label: 'إجازة النهاردة', rows };
         if (rows.some(r => r.status === 'absent')) return { kind: 'absent', label: 'غايب النهاردة', rows };
@@ -846,7 +869,7 @@
         let att = openAtt || getAttendance(id, today);
         let attDate = att ? att.work_date : today;
         if (!att || !att.check_in) { alert(emp.name + ' لسه ما سجلش دخول.'); return; }
-        if (att.check_out) { alert(emp.name + ' مسجل خروج النهاردة الساعة ' + att.check_out + ' بالفعل.'); return; }
+        if (att.check_out) { alert(emp.name + ' مسجل خروج النهاردة الساعة ' + fmtTime12(att.check_out) + ' بالفعل.'); return; }
         saveAttendance(emp, attDate, att.check_in, nowTime(), 'present', att.note, att.id);
         renderList();
         if (isManager() && document.getElementById('empCardDetail').innerHTML) window.empCardDetail(id);
@@ -1002,7 +1025,7 @@
             '<div class="emp-attendance-icon" aria-hidden="true">' + (action === 'in' ? '🟢' : '🟠') + '</div>' +
             '<h3 class="emp-attendance-title">تأكيد ' + actionLabel + '</h3>' +
             '<p class="emp-attendance-text">' + esc(state.emp.name) + '<br>' + actionLabel +
-            ' الساعة ' + esc(shownTime) + '<br>متأكد؟</p>' +
+            ' الساعة ' + esc(fmtTime12(shownTime)) + '<br>متأكد؟</p>' +
             '<div class="emp-attendance-actions">' +
             '<button type="button" class="emp-btn ' + (action === 'in' ? 'emp-btn-in' : 'emp-btn-out') +
             '" data-att-confirm="1">تأكيد</button>' +
@@ -1046,8 +1069,8 @@
         }
         closeAttendancePrompt();
         attendanceToast(action === 'in'
-            ? 'اتسجل دخولك الساعة ' + time + ' ✅'
-            : 'اتسجل خروجك الساعة ' + time + ' ✅', 'success');
+            ? 'اتسجل دخولك الساعة ' + fmtTime12(time) + ' ✅'
+            : 'اتسجل خروجك الساعة ' + fmtTime12(time) + ' ✅', 'success');
         const cardOverlay = document.getElementById('empCardOverlay');
         if (cardOverlay && cardOverlay.classList.contains('open')) renderList();
     }
@@ -1231,7 +1254,7 @@
                         'ما قدرناش نحفظ تسجيل خروج الحضور، فلسه ما خرجتش من البرنامج. جرّب تاني.');
                     return;
                 }
-                attendanceToast('اتسجل خروج حضورك الساعة ' + time + ' ✅', 'success');
+                attendanceToast('اتسجل خروج حضورك الساعة ' + fmtTime12(time) + ' ✅', 'success');
                 finishLogout();
                 } catch (checkoutErr) {
                     // خطأ غير متوقع في التحقق أو الحفظ: ما نقفلش حضور ولا نخرج،
@@ -1327,6 +1350,8 @@
             getAttendance,
             latestOpenAttendance,
             attendanceRows,
+            fmtTime12,
+            attendancePeriodsText,
             periodReport,
             payrollPeriod,
             salesPeriod,
@@ -1341,6 +1366,8 @@
             normalizeManualPurchaseItems,
             manualPurchaseTotal,
             payoutManualItems,
+            listManualPurchaseDrafts,
+            saveManualPurchaseDrafts,
             salaryPayoutEditCalc,
             saveSalaryPayoutRecord,
             updateSalaryPayoutRecord,
@@ -2022,6 +2049,29 @@
     function payoutManualItems(payout) {
         return normalizeManualPurchaseItems(payout && payout.manual_purchase_items);
     }
+    function listManualPurchaseDrafts(empId, period) {
+        if (!ensureTables()) return [];
+        return normalizeManualPurchaseItems(query(
+            'SELECT amount, note FROM employee_manual_purchases WHERE employee_id = ? AND period_from = ? AND period_to = ? ORDER BY id;',
+            [empId, period.from, period.to]));
+    }
+    function saveManualPurchaseDrafts(empId, period, items) {
+        if (!ensureTables()) throw new Error('قاعدة البيانات مش جاهزة');
+        const clean = normalizeManualPurchaseItems(items);
+        const d = db();
+        const now = new Date().toISOString();
+        d.run('BEGIN TRANSACTION;');
+        try {
+            d.run('DELETE FROM employee_manual_purchases WHERE employee_id = ? AND period_from = ? AND period_to = ?;',
+                [empId, period.from, period.to]);
+            clean.forEach(item => d.run(
+                'INSERT INTO employee_manual_purchases (employee_id,period_from,period_to,amount,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?);',
+                [empId, period.from, period.to, item.amount, item.note, now, now]));
+            d.run('COMMIT;');
+        } catch (e) { try { d.run('ROLLBACK;'); } catch (e2) { } throw e; }
+        markDirty();
+        return clean;
+    }
     function getSalaryPayout(empId, period) {
         if (!ensureTables()) return null;
         const rows = query(
@@ -2528,7 +2578,7 @@
         .emp-detail{margin-top:14px;border:1.5px solid #38bdf8;border-radius:14px;padding:16px}
         .emp-btn-in{background:#16a34a;color:#fff}
         .emp-btn-out{background:#d97706;color:#fff}
-        #empAttendancePromptOverlay,#empLogoutAttendanceOverlay{position:fixed;inset:0;z-index:200000;background:rgba(2,20,14,.62);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;font-family:inherit}
+        #empAttendancePromptOverlay,#empLogoutAttendanceOverlay,#empBulkHelpOverlay,#empDeleteConfirmOverlay{position:fixed;inset:0;z-index:200000;background:rgba(2,20,14,.62);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;font-family:inherit}
         .emp-attendance-card{background:#ffffff;color:#0f172a;border-radius:20px;max-width:430px;width:100%;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.4);text-align:center;direction:rtl;box-sizing:border-box}
         body.dark-mode .emp-attendance-card{background:#0f172a;color:#f1f5f9;border:1.5px solid #334155}
         .emp-attendance-icon{font-size:2.3rem;line-height:1.2}
@@ -2675,6 +2725,9 @@
         .emp-check-box{display:flex;align-items:center;gap:9px;height:48px;padding:0 12px;border:1.5px solid #cbd5e1;border-radius:10px;background:#fff;cursor:pointer;font-weight:950}
         body.dark-mode .emp-check-box{background:#0f172a;border-color:#475569}
         .emp-check-box input{width:22px;height:22px;flex:0 0 22px;accent-color:#0284c7}
+        .emp-check-box .emp-check-txt{flex:1}
+        .emp-help-btn{flex:0 0 30px;width:30px;height:30px;border-radius:50%;border:1.5px solid #0284c7;background:#e0f2fe;color:#075985;font-weight:950;font-size:1rem;line-height:1;cursor:pointer;font-family:inherit;padding:0}
+        body.dark-mode .emp-help-btn{background:#082f49;color:#7dd3fc;border-color:#38bdf8}
         .emp-form-actions{display:flex;gap:8px;justify-content:flex-start;padding-top:12px;border-top:1.5px solid #e2e8f0}
         body.dark-mode .emp-form-actions{border-color:#334155}
         .emp-form-actions .emp-btn{min-width:130px}
@@ -2687,14 +2740,26 @@
         .emp-total{min-height:78px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 8px}
         .emp-total .v{font-size:1.18rem;line-height:1.35;overflow-wrap:anywhere}
         .emp-total .k{line-height:1.5}
-        .emp-manual-wrap{grid-column:1/-1;border-top:1.5px solid #e2e8f0;padding-top:12px}
-        body.dark-mode .emp-manual-wrap{border-color:#334155}
+        /* بنود الشراء مربع مستقل بسهم فتح وقفل، منفصل عن مربع صرف المرتب */
+        .emp-manual-toggle{display:flex;align-items:center;gap:10px;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;text-align:right}
+        .emp-manual-title{font-weight:950;font-size:1.02rem}
+        .emp-manual-header-total{margin-inline-start:auto;font-weight:950;color:#b45309;background:#fef3c7;border:1.5px solid #fcd34d;border-radius:99px;padding:3px 12px;white-space:nowrap}
+        body.dark-mode .emp-manual-header-total{background:#451a03;border-color:#b45309;color:#fcd34d}
+        .emp-manual-arrow{flex:0 0 auto;font-size:1.05rem;transition:transform .25s ease}
+        .emp-manual-section.open .emp-manual-arrow{transform:rotate(180deg)}
+        .emp-manual-body{max-height:0;overflow:hidden;opacity:0;transition:max-height .3s ease,opacity .25s ease,margin .3s ease}
+        .emp-manual-section.open .emp-manual-body{max-height:1200px;opacity:1;margin-top:12px}
         .emp-manual-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-        .emp-manual-title{font-weight:950}
         .emp-manual-row{display:grid;grid-template-columns:minmax(120px,1fr) minmax(160px,2fr) auto;gap:10px;align-items:end;margin-bottom:10px}
         .emp-manual-row label{display:flex;flex-direction:column;gap:6px;font-weight:900;font-size:.9rem;min-width:0}
+        .emp-manual-row input{width:100%;height:48px;padding:10px 12px;box-sizing:border-box}
         .emp-manual-row .emp-btn{height:48px}
-        @media(max-width:640px){.emp-manual-row{grid-template-columns:1fr 1fr}.emp-manual-row .emp-btn{grid-column:1/-1}}
+        .emp-manual-actions{display:flex;gap:8px;align-items:end}
+        .emp-manual-row input[readonly]{opacity:.75;background:#f1f5f9}
+        body.dark-mode .emp-manual-row input[readonly]{background:#0f172a}
+        .emp-manual-saved{color:#15803d;font-weight:950}
+        body.dark-mode .emp-manual-saved{color:#4ade80}
+        @media(max-width:640px){.emp-manual-row{grid-template-columns:1fr 1fr}.emp-manual-actions{grid-column:1/-1}.emp-manual-actions .emp-btn{flex:1}}
         /* أدوات الفترة والحضور */
         .emp-report-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:end}
         .emp-report-tools label{min-width:0}
@@ -2921,7 +2986,7 @@
                 <div>${nowStatusChip(emp.id)}</div>
                 <div style="margin-top:8px">
                     <div class="emp-row"><span>الحساب</span><b>${esc(payTxt)}</b></div>
-                    <div class="emp-row"><span>الحضور</span><b>${esc(emp.shift_start || '—')} • سماح ${esc(emp.late_grace_minutes == null ? 0 : emp.late_grace_minutes)} دقيقة</b></div>
+                    <div class="emp-row"><span>الحضور</span><b>${esc(fmtTime12(emp.shift_start))} • سماح ${esc(emp.late_grace_minutes == null ? 0 : emp.late_grace_minutes)} دقيقة</b></div>
                     <div class="emp-row"><span>الربط</span><b>${esc(linked)}${Number(emp.commission_pct) > 0 ? ' • عمولة ' + esc(emp.commission_pct) + '%' : ''}</b></div>
                     ${periodsTxt ? `<div class="emp-row"><span>النهاردة</span><b>${esc(periodsTxt)}</b></div>` : ''}
                 </div>
@@ -3315,19 +3380,44 @@
 
     window.empCardDelete = function (id) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
-        if (!confirm('حذف الموظف ده نهائياً مع سجل حضوره وسلفه ومكافآته وسندات صرفها من اليومية؟ المبيعات على الفواتير هتفضل زي ما هي.')) return;
+        const emp = getEmp(id);
+        if (!emp) return;
+        const old = document.getElementById('empDeleteConfirmOverlay');
+        if (old) old.remove();
+        const ov = document.createElement('div');
+        ov.id = 'empDeleteConfirmOverlay';
+        ov.innerHTML = '<div class="emp-attendance-card" role="dialog" aria-modal="true" aria-label="تأكيد حذف الموظف">' +
+            '<div class="emp-attendance-icon" aria-hidden="true">⚠️</div>' +
+            '<h3 class="emp-attendance-title">حذف الموظف «' + esc(emp.name) + '»؟</h3>' +
+            '<p class="emp-attendance-text">الحذف هيشيل كارت «' + esc(emp.name) + '» وحضوره وسجل مرتبه وسلفه ومكافآته وبنود شرائه نهائياً، ومش هيرجع.<br>المبيعات على الفواتير هتفضل زي ما هي.</p>' +
+            '<div class="emp-attendance-actions">' +
+            '<button type="button" class="emp-btn emp-btn-danger" data-emp-delete-yes="1">أيوه احذف</button>' +
+            '<button type="button" class="emp-btn emp-btn-primary" data-emp-delete-no="1">لا ارجع</button></div></div>';
+        document.body.appendChild(ov);
+        const close = () => ov.remove();
+        ov.addEventListener('click', e => { if (e.target === ov) close(); });
+        const noBtn = ov.querySelector('[data-emp-delete-no]');
+        if (noBtn) { noBtn.addEventListener('click', close); noBtn.focus(); }
+        const yesBtn = ov.querySelector('[data-emp-delete-yes]');
+        if (yesBtn) yesBtn.addEventListener('click', () => { close(); window.empCardDeleteConfirm(id); });
+    };
+    window.empCardDeleteConfirm = function (id) {
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
         if (!ensureTables()) return;
         const adjustments = query('SELECT * FROM employee_adjustments WHERE employee_id = ?;', [id]);
         runAtomic(() => {
             adjustments.forEach(adj => deleteAdjustmentVoucherDb(adj));
             db().run('DELETE FROM employee_adjustments WHERE employee_id = ?;', [id]);
             db().run('DELETE FROM employee_attendance WHERE employee_id = ?;', [id]);
+            db().run('DELETE FROM employee_salary_payouts WHERE employee_id = ?;', [id]);
+            db().run('DELETE FROM employee_manual_purchases WHERE employee_id = ?;', [id]);
             db().run('DELETE FROM employees WHERE id = ?;', [id]);
         });
         adjustments.forEach(adj => removeVoucherFromMemory(adj));
         invalidateEmployeeSearchIndex();
         markDirty();
-        document.getElementById('empCardDetail').innerHTML = '';
+        const detail = document.getElementById('empCardDetail');
+        if (detail) detail.innerHTML = '';
         renderList();
     };
 
@@ -3367,7 +3457,7 @@
                 <div><div class="emp-name">🪪 ${esc(emp.name)} ${emp.is_active ? '' : '(موقوف)'}</div>
                 <div style="margin-top:5px">${nowStatusChip(emp.id)}</div></div>
             </div>
-            <div class="emp-meta">${esc(payTxt)}<br>حضور ${esc(emp.shift_start || '—')} • ${esc(emp.work_hours)} ساعة • سماح ${esc(emp.late_grace_minutes == null ? 0 : emp.late_grace_minutes)} دقيقة • إجازة أسبوعية ${esc(offName)}${Number(emp.commission_pct) > 0 ? ' • عمولة ' + esc(emp.commission_pct) + '%' : ''}<br>${esc(linkedTxt)}</div>
+            <div class="emp-meta">${esc(payTxt)}<br>حضور ${esc(fmtTime12(emp.shift_start))} • ${esc(emp.work_hours)} ساعة • سماح ${esc(emp.late_grace_minutes == null ? 0 : emp.late_grace_minutes)} دقيقة • إجازة أسبوعية ${esc(offName)}${Number(emp.commission_pct) > 0 ? ' • عمولة ' + esc(emp.commission_pct) + '%' : ''}<br>${esc(linkedTxt)}</div>
 
             <div class="emp-section">
                 <div class="emp-section-head"><div class="emp-section-title">تسجيل يوم واحد</div>${quickBtn}</div>
@@ -3436,9 +3526,30 @@
                 const calc = payout ? salaryPayoutEditCalc(emp, payout) : salaryPayoutCalc(emp, period);
                 const deductionVal = payout ? Number(payout.purchases_deduction) || 0 : calc.deduction;
                 const cashVal = payout ? Number(payout.cash_paid) || 0 : calc.cashPaid;
-                const manualItems = payout ? payoutManualItems(payout) : [];
+                const manualItems = payout ? payoutManualItems(payout) : listManualPurchaseDrafts(emp.id, period);
                 const manualTotal = manualPurchaseTotal(manualItems);
-                return `<div class="emp-section">
+                return `<div class="emp-section emp-manual-section${manualItems.length ? ' open' : ''}" id="empManualSection">
+                <button type="button" class="emp-manual-toggle" aria-expanded="${manualItems.length ? 'true' : 'false'}" onclick="window.empCardManualPurchaseToggle()">
+                    <span class="emp-manual-title">🛒 بنود الشراء</span>
+                    <span class="emp-manual-header-total" id="empManualHeaderTotal">${manualTotal > 0 ? 'المجموع ' + money(manualTotal) + ' جنيه' : 'مفيش بنود'}</span>
+                    <span class="emp-manual-arrow">▼</span>
+                </button>
+                <div class="emp-manual-body" id="empManualPurchaseBody">
+                    <div class="emp-manual-head"><span class="emp-hint">خصم من المرتب بس، منفصل عن مديونية حساب المشتريات.</span>
+                    <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardManualPurchaseAdd(${emp.id}, ${payout ? payout.id : 'null'})">➕ بند شراء</button></div>
+                    <div id="empManualPurchaseRows">${manualItems.map(item => `<div class="emp-manual-row" data-saved="1">
+                        <label>المبلغ (جنيه)<input class="emp-manual-amount" type="number" min="0" step="any" value="${item.amount}" readonly oninput="window.empCardPayoutPreview()"></label>
+                        <label>البيان<input class="emp-manual-note" value="${esc(item.note)}" placeholder="اشترت إيه؟" readonly></label>
+                        <div class="emp-manual-actions">
+                            <button type="button" class="emp-btn emp-btn-ghost emp-manual-edit" onclick="window.empCardManualPurchaseEdit(this)">✏️ تعديل</button>
+                            <button type="button" class="emp-btn emp-btn-primary emp-manual-save" style="display:none" onclick="window.empCardManualPurchaseSave(this, ${emp.id}, ${payout ? payout.id : 'null'})">💾 حفظ</button>
+                            <button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardManualPurchaseRemove(this, ${emp.id}, ${payout ? payout.id : 'null'})">حذف</button>
+                        </div>
+                    </div>`).join('')}</div>
+                    <div class="emp-hint emp-manual-saved" id="empManualSaveStatus"></div>
+                </div>
+            </div>
+            <div class="emp-section">
                 <div class="emp-section-title">💵 صرف المرتب وخصم المشتريات — ${esc(period.label)}</div>
                 <div class="emp-totals">
                     <div class="emp-total"><div class="v">${money(payout ? payout.total_due : totalDue)}</div><div class="k">الصافي المستحق قبل خصم المشتريات</div></div>
@@ -3456,16 +3567,6 @@
                     <label>تاريخ الصرف<input id="empPayoutDate" type="date" required value="${esc(payout ? payout.pay_date : todayStr())}"></label>
                     <label>خصم المشتريات (جنيه)<input id="empPayoutDeduction" type="number" min="0" max="${calc.cap}" step="any" value="${deductionVal}" oninput="window.empCardPayoutPreview()" ${calc.cap > 0 ? '' : 'disabled'}></label>
                     <label>ملاحظة<input id="empPayoutNote" value="${esc(payout ? payout.note || '' : '')}" placeholder="اختياري"></label>
-                    <div class="emp-manual-wrap">
-                        <div class="emp-manual-head"><span class="emp-manual-title">🛒 بنود شراء يدوية</span>
-                        <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardManualPurchaseAdd()">➕ بند شراء</button></div>
-                        <div id="empManualPurchaseRows">${manualItems.map(item => `<div class="emp-manual-row">
-                            <label>المبلغ (جنيه)<input class="emp-manual-amount" type="number" min="0" step="any" value="${item.amount}" oninput="window.empCardPayoutPreview()"></label>
-                            <label>البيان<input class="emp-manual-note" value="${esc(item.note)}" placeholder="اشترت إيه؟"></label>
-                            <button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardManualPurchaseRemove(this)">حذف البند</button>
-                        </div>`).join('')}</div>
-                        <div class="emp-hint">خصم من المرتب بس، منفصل عن مديونية حساب المشتريات.</div>
-                    </div>
                     <div class="emp-hint" style="align-self:end">أقصى خصم من الحساب <b id="empPayoutCapPreview">${money(calc.cap)}</b> جنيه. صافي الكاش: <b id="empPayoutCashPreview" data-entitlement="${calc.cashEntitlement}" data-debt="${calc.debt}">${money(cashVal)}</b> جنيه.</div>
                     <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
                         <button type="submit" class="emp-btn emp-btn-primary">${payout ? '💾 حفظ تعديل الصرف' : '💵 تسجيل صرف المرتب'}</button>
@@ -3585,7 +3686,7 @@
             <div class="emp-att-grid">
                 <label>التاريخ<input id="empMDate" type="date" required value="${esc(date)}" onchange="window.empCardManual(${id}, this.value)"></label>
                 <label>الفترة<select id="empMRecord" onchange="window.empCardManual(${id}, document.getElementById('empMDate').value, this.value)" ${dayStatus !== 'present' ? 'disabled' : ''}>
-                    ${presentRows.map((r, i) => `<option value="${r.id}" ${String(r.id) === selected ? 'selected' : ''}>فترة ${i + 1}: ${esc(r.check_in || '—')} ← ${esc(r.check_out || 'لسه شغال')}</option>`).join('')}
+                    ${presentRows.map((r, i) => `<option value="${r.id}" ${String(r.id) === selected ? 'selected' : ''}>فترة ${i + 1}: ${esc(fmtTime12(r.check_in))} ← ${esc(r.check_out ? fmtTime12(r.check_out) : 'لسه شغال')}</option>`).join('')}
                     <option value="new" ${selected === 'new' ? 'selected' : ''}>➕ فترة جديدة</option>
                 </select></label>
                 <label>وقت الدخول<input id="empMIn" type="time" value="${esc(selectedRow ? selectedRow.check_in || '' : '')}" ${dayStatus !== 'present' ? 'disabled' : ''}></label>
@@ -3655,8 +3756,8 @@
                 <label>إلى تاريخ<input id="empBulkTo" type="date" required value="${esc(to)}" onchange="window.empCardBulkPreview(${id})"></label>
                 <label>وقت الدخول<input id="empBulkIn" type="time" required value="${esc(emp.shift_start || '09:00')}" onchange="window.empCardBulkPreview(${id})"></label>
                 <label>وقت الخروج<input id="empBulkOut" type="time" required value="${esc(bulkDefaultOut(emp))}" onchange="window.empCardBulkPreview(${id})"></label>
-                <label class="emp-check emp-check-box"><input id="empBulkIncludeOff" type="checkbox" onchange="window.empCardBulkPreview(${id})"> سجّل الإجازة الأسبوعية (${esc(offName)}) برضه</label>
-                <label class="emp-check emp-check-box"><input id="empBulkReplace" type="checkbox" onchange="window.empCardBulkPreview(${id})"> استبدال الأيام المسجلة</label>
+                <label class="emp-check emp-check-box"><input id="empBulkIncludeOff" type="checkbox" onchange="window.empCardBulkPreview(${id})"><span class="emp-check-txt">سجّل الإجازة الأسبوعية (${esc(offName)}) برضه</span><button type="button" class="emp-help-btn" aria-label="شرح الإجازة الأسبوعية" onclick="return window.empCardBulkHelp('off','${esc(offName)}',event)">؟</button></label>
+                <label class="emp-check emp-check-box"><input id="empBulkReplace" type="checkbox" onchange="window.empCardBulkPreview(${id})"><span class="emp-check-txt">استبدال الأيام المسجلة</span><button type="button" class="emp-help-btn" aria-label="شرح استبدال الأيام المسجلة" onclick="return window.empCardBulkHelp('replace','',event)">؟</button></label>
             </div>
             <div class="emp-meta" id="empBulkPreview" style="margin-top:10px"></div>
             <div class="emp-actions">
@@ -3664,6 +3765,29 @@
             </div>
         </form>`;
         window.empCardBulkPreview(id);
+    };
+    // شرح مبسط للمربعين من نافذة التطبيق نفسه، والدوس على ؟ ما يعلّمش على المربع.
+    window.empCardBulkHelp = function (kind, offName, ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        const old = document.getElementById('empBulkHelpOverlay');
+        if (old) old.remove();
+        const isOff = kind === 'off';
+        const title = isOff ? 'سجّل الإجازة الأسبوعية برضه' : 'استبدال الأيام المسجلة';
+        const text = isOff
+            ? 'لو علّمت صح: يوم الإجازة الأسبوعية (' + esc(offName || 'الجمعة') + ') هيتسجل حاضر برضه زي باقي الأيام.<br>لو ما علّمتش: يوم الإجازة هيتخطى ومش هيتسجل.<br><b>مثال:</b> الفترة فيها جمعة والموظفة اشتغلتها فعلاً، علّم صح عشان تتسجل.'
+            : 'لو علّمت صح: الأيام المسجلة قبل كده في الفترة دي هتتكتب فوقها بالمواعيد الجديدة اللي اخترتها.<br>لو ما علّمتش: الأيام المسجلة هتتخطى وتفضل زي ما هي.<br><b>مثال:</b> يوم مسجل دخوله ' + fmtTime12('10:00') + ' وانت مسجل الفترة دخول ' + fmtTime12('09:00') + '، بالاستبدال هيبقى ' + fmtTime12('09:00') + '، ومن غيره يفضل ' + fmtTime12('10:00') + '.';
+        const ov = document.createElement('div');
+        ov.id = 'empBulkHelpOverlay';
+        ov.innerHTML = '<div class="emp-attendance-card" role="dialog" aria-modal="true" aria-label="' + title + '">' +
+            '<div class="emp-attendance-icon" aria-hidden="true">؟</div>' +
+            '<h3 class="emp-attendance-title">' + title + '</h3>' +
+            '<p class="emp-attendance-text">' + text + '</p>' +
+            '<div class="emp-attendance-actions"><button type="button" class="emp-btn emp-btn-primary" data-emp-help-close="1">فهمت</button></div></div>';
+        document.body.appendChild(ov);
+        ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+        const closeBtn = ov.querySelector('[data-emp-help-close]');
+        if (closeBtn) { closeBtn.addEventListener('click', () => ov.remove()); closeBtn.focus(); }
+        return false;
     };
     window.empCardBulkPreview = function (id) {
         const emp = getEmp(id);
@@ -3784,22 +3908,94 @@
             note: row.querySelector('.emp-manual-note').value.trim()
         })).filter(item => item.amount > 0 || item.note);
     }
-    window.empCardManualPurchaseAdd = function () {
+    window.empCardManualPurchaseToggle = function (forceOpen) {
+        const section = document.getElementById('empManualSection');
+        if (!section || !section.classList) return;
+        const open = typeof forceOpen === 'boolean' ? forceOpen : !section.classList.contains('open');
+        if (open) section.classList.add('open'); else section.classList.remove('open');
+        const toggle = section.querySelector ? section.querySelector('.emp-manual-toggle') : null;
+        if (toggle && toggle.setAttribute) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    function setManualRowEditing(row, editing) {
+        if (!row) return;
+        row.setAttribute('data-saved', editing ? '0' : '1');
+        row.querySelectorAll('input').forEach(input => { input.readOnly = !editing; });
+        const editBtn = row.querySelector('.emp-manual-edit');
+        const saveBtn = row.querySelector('.emp-manual-save');
+        if (editBtn) editBtn.style.display = editing ? 'none' : '';
+        if (saveBtn) saveBtn.style.display = editing ? '' : 'none';
+    }
+    function persistManualPurchaseItems(empId, payoutId) {
+        const emp = getEmp(empId); if (!emp) throw new Error('الموظف مش موجود');
+        const period = currentDetailId === empId && currentDetailPeriod
+            ? currentDetailPeriod : normalizePeriod(null, emp);
+        const raw = collectManualPurchaseItems();
+        if (raw.some(item => !(item.amount > 0))) throw new Error('اكتب مبلغ كل بند شراء أو احذف البند الفاضي.');
+        const items = normalizeManualPurchaseItems(raw);
+        if (payoutId) {
+            const deductionEl = document.getElementById('empPayoutDeduction');
+            const dateEl = document.getElementById('empPayoutDate');
+            const noteEl = document.getElementById('empPayoutNote');
+            const payout = getSalaryPayout(empId, period);
+            updateSalaryPayoutRecord(empId, payoutId, {
+                payDate: dateEl && dateEl.value ? dateEl.value : (payout && payout.pay_date),
+                deduction: deductionEl && !deductionEl.disabled ? parseFloat(deductionEl.value) || 0 : 0,
+                manualItems: items,
+                note: noteEl ? noteEl.value.trim() || null : (payout && payout.note)
+            });
+        } else {
+            saveManualPurchaseDrafts(empId, period, items);
+        }
+        const status = document.getElementById('empManualSaveStatus');
+        if (status) status.textContent = '✅ اتحفظ في قاعدة البيانات';
+        window.empCardPayoutPreview();
+        return items;
+    }
+    window.empCardManualPurchaseAdd = function (empId, payoutId) {
         const wrap = document.getElementById('empManualPurchaseRows');
         if (!wrap) return;
+        window.empCardManualPurchaseToggle(true);
         const row = document.createElement('div');
         row.className = 'emp-manual-row';
+        row.setAttribute('data-saved', '0');
         row.innerHTML = '<label>المبلغ (جنيه)<input class="emp-manual-amount" type="number" min="0" step="any" placeholder="0" oninput="window.empCardPayoutPreview()"></label>' +
             '<label>البيان<input class="emp-manual-note" placeholder="اشترت إيه؟"></label>' +
-            '<button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardManualPurchaseRemove(this)">حذف البند</button>';
+            '<div class="emp-manual-actions">' +
+            '<button type="button" class="emp-btn emp-btn-ghost emp-manual-edit" style="display:none" onclick="window.empCardManualPurchaseEdit(this)">✏️ تعديل</button>' +
+            '<button type="button" class="emp-btn emp-btn-primary emp-manual-save" onclick="window.empCardManualPurchaseSave(this, ' + (empId || 'null') + ', ' + (payoutId || 'null') + ')">💾 حفظ</button>' +
+            '<button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardManualPurchaseRemove(this, ' + (empId || 'null') + ', ' + (payoutId || 'null') + ')">حذف</button></div>';
         wrap.appendChild(row);
         const amount = row.querySelector('.emp-manual-amount');
         if (amount && amount.focus) amount.focus();
     };
-    window.empCardManualPurchaseRemove = function (btn) {
+    window.empCardManualPurchaseEdit = function (btn) {
         const row = btn && btn.closest ? btn.closest('.emp-manual-row') : null;
-        if (row) row.remove();
-        window.empCardPayoutPreview();
+        setManualRowEditing(row, true);
+        const amount = row && row.querySelector('.emp-manual-amount');
+        if (amount && amount.focus) amount.focus();
+    };
+    window.empCardManualPurchaseSave = function (btn, empId, payoutId) {
+        const row = btn && btn.closest ? btn.closest('.emp-manual-row') : null;
+        try {
+            persistManualPurchaseItems(empId, payoutId);
+        } catch (e) {
+            alert(e && e.message ? e.message : 'ما قدرناش نحفظ بند الشراء في قاعدة البيانات، جرّب تاني.');
+            return;
+        }
+        document.querySelectorAll('.emp-manual-row').forEach(r => setManualRowEditing(r, false));
+        if (row) setManualRowEditing(row, false);
+    };
+    window.empCardManualPurchaseRemove = function (btn, empId, payoutId) {
+        const row = btn && btn.closest ? btn.closest('.emp-manual-row') : null;
+        if (!row) return;
+        const wasSaved = row.getAttribute('data-saved') === '1';
+        row.remove();
+        if (wasSaved && empId) {
+            try { persistManualPurchaseItems(empId, payoutId); }
+            catch (e) { alert(e && e.message ? e.message : 'ما قدرناش نحذف بند الشراء من قاعدة البيانات، جرّب تاني.'); }
+        } else {
+            window.empCardPayoutPreview();
+        }
     };
     window.empCardPayoutPreview = function () {
         const input = document.getElementById('empPayoutDeduction');
@@ -3820,6 +4016,8 @@
         if (capPreview) capPreview.textContent = money(cap);
         const manualPreview = document.getElementById('empManualTotalPreview');
         if (manualPreview) manualPreview.textContent = money(manualTotal);
+        const manualHeader = document.getElementById('empManualHeaderTotal');
+        if (manualHeader) manualHeader.textContent = manualTotal > 0 ? 'المجموع ' + money(manualTotal) + ' جنيه' : 'مفيش بنود';
         preview.textContent = money(Math.max(0, entitlement - deduction - manualTotal));
     };
     window.empCardPayoutSave = function (ev, empId, payoutId) {
@@ -3855,6 +4053,7 @@
         try {
             if (payoutId) updateSalaryPayoutRecord(empId, payoutId, data);
             else saveSalaryPayoutRecord(empId, period, data);
+            saveManualPurchaseDrafts(empId, period, []);
         } catch (e) {
             console.error('[EmployeeCard payout save]', e);
             alert(e && e.message ? e.message : 'ما قدرناش نسجل صرف المرتب وسنداته مع بعض، فما اتحفظش حاجة. جرّب تاني.');
@@ -3877,8 +4076,14 @@
     window.empCardPayoutDelete = function (empId, payoutId) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
         if (!confirm('حذف تسجيل صرف المرتب ده وسند صرف الكاش وسند تسوية خصم المشتريات؟ الحساب والخزنة هيرجعوا زي ما كانوا قبل الصرف.')) return;
+        const empForDraft = getEmp(empId);
+        const periodForDraft = currentDetailId === empId && currentDetailPeriod
+            ? currentDetailPeriod : (empForDraft ? normalizePeriod(null, empForDraft) : null);
+        const payoutForDraft = periodForDraft ? getSalaryPayout(empId, periodForDraft) : null;
+        const manualForDraft = payoutForDraft ? payoutManualItems(payoutForDraft) : [];
         try {
             deleteSalaryPayoutRecord(empId, payoutId);
+            if (periodForDraft) saveManualPurchaseDrafts(empId, periodForDraft, manualForDraft);
         } catch (e) {
             console.error('[EmployeeCard payout delete]', e);
             alert('ما قدرناش نحذف تسجيل الصرف وسنداته مع بعض، فما اتحذفش حاجة. جرّب تاني.');
@@ -4088,14 +4293,14 @@
                     <td><b>${money(m.pay.totalDue)}</b>${m.pay.amountOwed > 0 ? '<br><small>عليه ' + money(m.pay.amountOwed) + ' للترحيل</small>' : ''}</td></tr>`).join('')}
             </table>` : `<table><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>ساعات فعلية</th><th>تأخير اليوم</th><th>خصم</th></tr>
             ${rep.days.map(d => `<tr><td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.status)}</td>
-                <td colspan="2">${esc(d.periodsText || ((d.check_in || '—') + ' ← ' + (d.check_out || '—')))}</td>
+                <td colspan="2">${esc(d.periodsText || (fmtTime12(d.check_in) + ' ← ' + fmtTime12(d.check_out)))}</td>
                 <td>${d.workedMinutes ? fmtHours(d.workedMinutes) : '—'}</td>
                 <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${d.deduction ? money(d.deduction) : '—'}</td></tr>`).join('')}
             </table>`;
         const extraHtml = `<div class="slip-report">
             <div class="slip-group">تفاصيل التقرير</div>
             <div class="slip-stats">
-                <div class="slip-info"><span class="k">ميعاد الحضور</span><span class="v">${esc(emp.shift_start)}</span></div>
+                <div class="slip-info"><span class="k">ميعاد الحضور</span><span class="v">${esc(fmtTime12(emp.shift_start))}</span></div>
                 ${rep.payMode === 'hourly'
                     ? `<div class="slip-info"><span class="k">الحساب بالساعة</span><span class="v">${rep.workedHours.toFixed(2)} ساعة</span><span class="sub">× ${money(rep.hourlyRate)} = ${money(rep.hourlyTotal)} جنيه</span></div>`
                     : `<div class="slip-info"><span class="k">باقي مرتب الفترة</span><span class="v">${money(rep.remaining)} جنيه</span></div>`}

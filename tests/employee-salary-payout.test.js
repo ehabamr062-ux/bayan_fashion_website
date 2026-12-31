@@ -421,3 +421,78 @@ test('مثال عمرو: مرتب 10000 وبند شراء 2000 وتأخير 1000
   assert.equal(rows(db, `SELECT COUNT(*) AS c FROM transactions WHERE type LIKE 'صرف%';`)[0].c, 0);
   assert.equal(api.getSalaryPayout(1, calc.period), null);
 });
+
+test('بنود الشراء مربع مستقل بسهم ومجموع في العنوان، منفصل عن صرف المرتب', () => {
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  const manualAt = src.indexOf('emp-section emp-manual-section');
+  const payoutAt = src.indexOf('💵 صرف المرتب وخصم المشتريات');
+  assert.ok(manualAt > -1 && payoutAt > manualAt, 'مربع بنود الشراء قبل ومنفصل عن مربع صرف المرتب');
+  // مقفول افتراضياً من غير بنود ومفتوح لو فيه بنود، والمجموع باين في العنوان
+  assert.match(src, /emp-manual-section\$\{manualItems\.length \? ' open' : ''\}/);
+  assert.match(src, /id="empManualHeaderTotal">\$\{manualTotal > 0 \? 'المجموع '/);
+  assert.match(src, /emp-manual-arrow">▼</);
+  assert.match(src, /window\.empCardManualPurchaseToggle = function/);
+  assert.match(src, /aria-expanded/);
+  // المجموع في العنوان يتحدث مع الكتابة، وإضافة بند تفتح المربع
+  assert.match(src, /getElementById\('empManualHeaderTotal'\)/);
+  assert.match(src, /empCardManualPurchaseToggle\(true\)/);
+  // صفوف البنود بره فورم الصرف لكن الحفظ بيجمعها من الصفحة زي ما هو
+  assert.equal((src.match(/id="empManualPurchaseRows"/g) || []).length, 1);
+  assert.match(src, /collectManualPurchaseItems\(\)/);
+});
+
+test('حفظ وتعديل وحذف بند الشراء في قاعدة البيانات: قفل وفتح ونسخة احتياطية واستعادة', async () => {
+  const { SQL, db, sandbox, api } = await makeSandbox();
+  const emp = addEmployee(db, 1, 'شيماء', 10000);
+  leaveAllDecember(db, 1);
+  const period = api.payrollPeriod(emp, '2026-12', false).period;
+
+  // حفظ بندين قبل صرف المرتب
+  api.saveManualPurchaseDrafts(1, period, [
+    { amount: 2000, note: 'فستان' }, { amount: 300, note: 'شنطة' }]);
+  assert.equal(JSON.stringify(api.listManualPurchaseDrafts(1, period).map(i => i.amount)), '[2000,300]');
+  // تعديل الأول وحذف التاني
+  api.saveManualPurchaseDrafts(1, period, [{ amount: 1500, note: 'فستان' }]);
+  assert.equal(JSON.stringify(api.listManualPurchaseDrafts(1, period)), JSON.stringify([{ amount: 1500, note: 'فستان' }]));
+  assert.equal(api.salaryPayoutCalc(emp, '2026-12', 0, api.listManualPurchaseDrafts(1, period)).cashPaid, 8500);
+
+  // قفل وفتح فعلي: تصدير قاعدة البيانات وفتحها من جديد
+  const reopened = new SQL.Database(db.export());
+  assert.deepEqual(
+    rows(reopened, 'SELECT amount,note FROM employee_manual_purchases;'),
+    [{ amount: 1500, note: 'فستان' }]);
+
+  // نسخة احتياطية واستعادة في قاعدة جديدة
+  const payload = { employeeManualPurchases: rows(db, 'SELECT * FROM employee_manual_purchases;') };
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8'), sandbox);
+  const restored = new SQL.Database();
+  sandbox.BayanSQLite.db = restored;
+  assert.equal(sandbox._restoreEmployeeTables(payload), true);
+  assert.deepEqual(
+    rows(restored, 'SELECT amount,note FROM employee_manual_purchases;'),
+    [{ amount: 1500, note: 'فستان' }]);
+
+  // أزرار تعديل وحفظ وحذف لكل بند في الواجهة
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(src, /emp-manual-edit[^>]*>✏️ تعديل</);
+  assert.match(src, /emp-manual-save[^>]*>💾 حفظ</);
+  assert.match(src, /window\.empCardManualPurchaseEdit = function/);
+  assert.match(src, /window\.empCardManualPurchaseSave = function/);
+  assert.match(src, /اتحفظ في قاعدة البيانات/);
+});
+
+test('حذف الموظف بتأكيد واضح من التطبيق بالاسم، والحذف ما يتمش إلا بالتأكيد', () => {
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(src, /empDeleteConfirmOverlay/);
+  assert.match(src, /حذف الموظف «' \+ esc\(emp\.name\)/);
+  assert.match(src, /هيشيل كارت/);
+  assert.match(src, /أيوه احذف/);
+  assert.match(src, /لا ارجع/);
+  // زرار الحذف بيفتح التأكيد بس، والحذف الفعلي في دالة التأكيد لوحدها
+  const openAt = src.indexOf('window.empCardDelete = function');
+  const confirmAt = src.indexOf('window.empCardDeleteConfirm = function');
+  assert.ok(openAt > -1 && confirmAt > openAt);
+  assert.ok(!src.slice(openAt, confirmAt).includes("DELETE FROM employees"));
+  assert.match(src.slice(confirmAt, confirmAt + 900), /DELETE FROM employees/);
+  assert.match(src.slice(confirmAt, confirmAt + 900), /DELETE FROM employee_manual_purchases/);
+});

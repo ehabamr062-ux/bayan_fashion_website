@@ -218,3 +218,14 @@ test('الورقة المطبوعة: كل البنود وخانة توقيع ب�
   assert.match(card, /@page\{size:A4;margin:10mm\}/);
   assert.match(card, /\.sign-line\{display:block;border-bottom:2px solid #334155;min-height:46px/);
 });
+
+test('مواعيد الحضور 12 ساعة: صباحاً ومساءً وظهراً ومنتصف الليل والحفظ زي ما هو', async () => {
+  const { db, sandbox } = await makeSandbox();
+  const api = sandbox.window.BayanEmployeeAttendancePrompt._test;
+  assert.equal(api.fmtTime12('09:00'), '9:00 صباحاً');
+  assert.equal(api.fmtTime12('17:00'), '5:00 مساءً');
+  assert.equal(api.fmtTime12('12:00'), '12:00 ظهراً');
+  assert.equal(api.fmtTime12('00:00'), '12:00 منتصف الليل');
+  assert.equal(api.attendancePeriodsText([{ status: 'present', check_in: '09:00', check_out: '17:00' }]),
+    '9:00 صباحاً ← 5:00 مساءً');
+});

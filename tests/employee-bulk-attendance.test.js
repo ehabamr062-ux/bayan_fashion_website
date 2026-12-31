@@ -190,3 +190,15 @@ test('الحفظ في قاعدة البيانات: يفضل بعد قفل وفت
   assert.equal(restored[0].check_in, '09:00');
   assert.equal(restored[3].check_out, '16:30');
 });
+
+test('علامة ؟ جنب مربعي الفترة وشرحها المبسط في نافذة التطبيق', () => {
+  const fs = require('fs'); const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'employee_card.js'), 'utf8');
+  assert.match(src, /empCardBulkHelp\('off'/);
+  assert.match(src, /empCardBulkHelp\('replace'/);
+  assert.match(src, /class="emp-help-btn"[^>]*>؟<\/button>/);
+  assert.match(src, /الأيام المسجلة قبل كده في الفترة دي هتتكتب فوقها بالمواعيد الجديدة/);
+  assert.match(src, /يوم الإجازة هيتخطى ومش هيتسجل/);
+  assert.match(src, /ev\.preventDefault\(\); ev\.stopPropagation\(\);/);
+  assert.match(src, /empBulkHelpOverlay/);
+});

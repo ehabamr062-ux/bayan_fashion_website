@@ -252,7 +252,7 @@ test('نافذة ما بعد الدخول: داخل يعني أكمل شغل ب�
   prompt._test.render(prompt._test.context().state);
   const overlay = sandbox.document.getElementById('empAttendancePromptOverlay');
   assert.ok(overlay, 'نافذة الحضور ظهرت');
-  assert.match(overlay.innerHTML, /مسجل دخول من الساعة 09:05/);
+  assert.match(overlay.innerHTML, /مسجل دخول من الساعة 9:05 صباحاً/);
   assert.match(overlay.innerHTML, /عند الخروج من البرنامج هنسألك تسجل خروج الحضور ولا لا/);
   assert.doesNotMatch(overlay.innerHTML, /data-att-action="out"/);
   const buttons = overlay.querySelectorAll('[data-att-action]');
@@ -367,7 +367,7 @@ test('صلاحية إظهار كارت موظف: قديم بلا صلاحية و
 
   // نافذة خروج الحضور منبثقة فعلاً، وأزرارها تتقفل أثناء التحقق.
   const employeeCard = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
-  assert.match(employeeCard, /#empAttendancePromptOverlay,#empLogoutAttendanceOverlay\{position:fixed/);
+  assert.match(employeeCard, /#empAttendancePromptOverlay,#empLogoutAttendanceOverlay,#empBulkHelpOverlay,#empDeleteConfirmOverlay\{position:fixed/);
   assert.match(employeeCard, /if \(busy \|\| finished\) return;/);
   assert.match(employeeCard, /b\.disabled = true/);
 
@@ -587,11 +587,11 @@ test('ربط صريح بحساب الدخول: أسماء مختلفة، منع 
   const settings = fs.readFileSync(path.join(root, 'js/settings.js'), 'utf8');
   assert.match(settings, /BayanEmployeeCardLink\.clearUserLink\(deletedId\)/);
   const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(index, /js\/employee_card\.js\?v=5\.2\.122/);
-  assert.match(index, /js\/app_backup\.js\?v=5\.2\.122/);
+  assert.match(index, /js\/employee_card\.js\?v=5.2.124/);
+  assert.match(index, /js\/app_backup\.js\?v=5.2.124/);
   assert.match(index, /js\/settings\.js\?v=5\.2\.106/);
   const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
-  assert.match(sw, /bayan-pos-v5.2.122/);
+  assert.match(sw, /bayan-pos-v5.2.124/);
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/hot-patch-manifest.yml'), 'utf8');
   assert.match(workflow, /concurrency:\s*\n\s*group: hot-patch-manifest-main\s*\n\s*cancel-in-progress: false/);
 });
@@ -842,7 +842,7 @@ test('أكتر من فترة حضور في نفس اليوم: اختيار جد�
   assert.equal(rep.lateTotal, 30);
   assert.equal(rep.totalDeduction, 15);
   assert.equal(rep.hourlyTotal, 210);
-  assert.match(rep.days[0].periodsText, /09:30 ← 12:30، 16:00 ← 20:00/);
+  assert.match(rep.days[0].periodsText, /9:30 صباحاً ← 12:30 ظهراً، 4:00 مساءً ← 8:00 مساءً/);
 
   vm.runInContext(fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8'), sandbox);
   const payload = await sandbox.window.compileBayanBackupPayload();
