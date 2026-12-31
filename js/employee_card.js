@@ -296,6 +296,8 @@
         // (المحل بيفتح 4 الجمعة) بدل إجازة أسبوعية، ولو فاضي تفضل إجازة زي ما هي.
         if (!empCols.includes('friday_shift_start')) d.run('ALTER TABLE employees ADD COLUMN friday_shift_start TEXT;');
         if (!empCols.includes('friday_shift_end')) d.run('ALTER TABLE employees ADD COLUMN friday_shift_end TEXT;');
+        // ميعاد الخروج صريح في الكارت، والبيانات القديمة من غيره يتحسب من الحضور + ساعات العمل.
+        if (!empCols.includes('shift_end')) d.run('ALTER TABLE employees ADD COLUMN shift_end TEXT;');
         // السلف والمكافآت: سجلات حقيقية في قاعدة البيانات تدخل النسخ الاحتياطي والاستعادة
         d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -585,13 +587,28 @@
         const fri = dateDow(date) === 5 ? fridayShift(emp) : null;
         return fri ? fri.start : (emp.shift_start || '09:00');
     }
+    function computedShiftEnd(start, hours) {
+        const inn = timeToMin(start);
+        const h = Number(hours) > 0 ? Math.min(24, Number(hours)) : 8;
+        const out = ((inn === null ? 540 : inn) + Math.round(h * 60)) % (24 * 60);
+        return pad(Math.floor(out / 60)) + ':' + pad(out % 60);
+    }
+    // ساعات العمل من الحضور للخروج، والخروج بعد نص الليل يتحسب تاني يوم.
+    function workHoursBetween(start, end) {
+        const inn = timeToMin(start), out = timeToMin(end);
+        if (inn === null || out === null) return null;
+        let mins = out - inn;
+        if (mins <= 0) mins += 24 * 60;
+        return Math.round((mins / 60) * 100) / 100;
+    }
     function shiftEndFor(emp, date) {
         const fri = dateDow(date) === 5 ? fridayShift(emp) : null;
         if (fri && fri.end) return fri.end;
-        const inn = timeToMin(shiftStartFor(emp, date));
-        const hours = Number(emp.work_hours) > 0 ? Math.min(24, Number(emp.work_hours)) : 8;
-        const out = ((inn === null ? 540 : inn) + Math.round(hours * 60)) % (24 * 60);
-        return pad(Math.floor(out / 60)) + ':' + pad(out % 60);
+        if (!fri) {
+            const stored = validTimeText(emp && emp.shift_end);
+            if (stored) return stored;
+        }
+        return computedShiftEnd(shiftStartFor(emp, date), emp.work_hours);
     }
     // الجمعة بميعاد خاص يوم شغل، فما تتخطاش في تسجيل الفترة ولا تتحسب إجازة/غياب.
     function isWeeklyOffDate(emp, date) {
@@ -608,6 +625,13 @@
         const fri = fridayShift(emp);
         if (fri) line += ' • الجمعة حضور ' + fmtTime12(fri.start) + ' • خروج ' + fmtTime12(shiftEndFor(emp, 5));
         return line;
+    }
+    // ألوان صفوف جدول الأيام: حاضر أبيض عادي، غياب أخضر غامق، إجازة بنفسجي غامق.
+    function dayRowClass(status) {
+        if (status === 'غياب') return 'emp-day-absent';
+        if (status === 'إجازة' || status === 'إجازة أسبوعية') return 'emp-day-leave';
+        if (status === 'حاضر') return 'emp-day-present';
+        return '';
     }
     function lateCalc(emp, checkIn, date) {
         const shift = timeToMin(shiftStartFor(emp, date));
@@ -1436,9 +1460,9 @@
             salesPeriod,
             rates,
             lateCalc,
-            fridayShift, shiftStartFor, shiftEndFor, isWeeklyOffDate, scheduleLine, recalcAllLate,
+            fridayShift, shiftStartFor, shiftEndFor, computedShiftEnd, workHoursBetween, isWeeklyOffDate, scheduleLine, recalcAllLate,
             employeeStartDate,
-            buildEmployeeSlipHtml,
+            buildEmployeeSlipHtml, buildEmployeeDaysPrintHtml, dayRowClass,
             saveAdjustmentRecord,
             deleteAdjustmentRecord,
             reconcileAdjustmentVouchers,
@@ -2905,8 +2929,11 @@
         .emp-days-table .emp-col-periods{max-width:150px;font-size:.82rem}
         .emp-table tr.emp-days-total th{background:#fef3c7}
         body.dark-mode .emp-table tr.emp-days-total th{background:#451a03}
-        .emp-table tr.emp-day-saved td{background:#dcfce7 !important;font-weight:950}
-        body.dark-mode .emp-table tr.emp-day-saved td{background:#14532d !important}
+        .emp-table tr.emp-day-present td{background:#ffffff;color:#0f172a}
+        .emp-table tr.emp-day-absent td{background:#166534;color:#ffffff;font-weight:800}
+        .emp-table tr.emp-day-leave td{background:#6b21a8;color:#ffffff;font-weight:800}
+        .emp-table tr.emp-day-saved td{font-weight:950;box-shadow:inset 0 0 0 3px #f59e0b}
+        .emp-days-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
         /* أدوات الفترة والحضور */
         .emp-report-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:end}
         .emp-report-tools label{min-width:0}
@@ -3282,10 +3309,24 @@
         if (hourlyInput) hourlyInput.required = hourly;
     };
 
+    // الحضور والخروج وساعات العمل مربوطين: تغيير أي واحد يظبط الباقي.
+    window.empCardShiftSync = function (changed) {
+        const startEl = document.getElementById('empFShift');
+        const endEl = document.getElementById('empFShiftEnd');
+        const hoursEl = document.getElementById('empFHours');
+        if (!startEl || !endEl || !hoursEl) return;
+        if (changed === 'end') {
+            const h = workHoursBetween(startEl.value || '09:00', endEl.value);
+            if (h) hoursEl.value = h;
+        } else {
+            endEl.value = computedShiftEnd(startEl.value || '09:00', parseFloat(hoursEl.value) || 8);
+        }
+    };
+
     window.empCardShowForm = function (id) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
         ensureOverlay();
-        let emp = { name: '', monthly_salary: '', shift_start: '09:00', work_hours: 8, commission_pct: 0, is_active: 1, late_grace_minutes: 10, weekly_off_day: 5, friday_shift_start: '', friday_shift_end: '', hourly_rate: '', pay_mode: 'monthly', salesperson_name: '', photo_data: null };
+        let emp = { name: '', monthly_salary: '', shift_start: '09:00', shift_end: '17:00', work_hours: 8, commission_pct: 0, is_active: 1, late_grace_minutes: 10, weekly_off_day: 5, friday_shift_start: '', friday_shift_end: '', hourly_rate: '', pay_mode: 'monthly', salesperson_name: '', photo_data: null };
         pendingEmployeePhoto = undefined;
         if (id) {
             const rows = query('SELECT * FROM employees WHERE id = ?;', [id]);
@@ -3364,8 +3405,9 @@
             <div class="emp-form-group">
                 <div class="emp-form-section">الحضور</div>
                 <div class="emp-fields emp-fields-4">
-                    <label class="emp-field"><span class="emp-field-title">ميعاد الحضور</span><input id="empFShift" type="time" value="${esc(emp.shift_start || '09:00')}"><span class="emp-hint"></span></label>
-                    <label class="emp-field"><span class="emp-field-title">ساعات العمل</span><input id="empFHours" type="number" min="1" max="24" step="any" value="${esc(emp.work_hours)}"><span class="emp-hint"></span></label>
+                    <label class="emp-field"><span class="emp-field-title">ميعاد الحضور</span><input id="empFShift" type="time" value="${esc(emp.shift_start || '09:00')}" oninput="window.empCardShiftSync('start')"><span class="emp-hint"></span></label>
+                    <label class="emp-field"><span class="emp-field-title">ميعاد الخروج</span><input id="empFShiftEnd" type="time" value="${esc(shiftEndFor(emp, null))}" oninput="window.empCardShiftSync('end')"><span class="emp-hint"></span></label>
+                    <label class="emp-field"><span class="emp-field-title">ساعات العمل</span><input id="empFHours" type="number" min="1" max="24" step="any" value="${esc(emp.work_hours)}" oninput="window.empCardShiftSync('hours')"><span class="emp-hint"></span></label>
                     <label class="emp-field"><span class="emp-field-title">سماح تأخير (دقيقة)</span><input id="empFGrace" type="number" min="0" step="1" value="${esc(emp.late_grace_minutes == null ? 10 : emp.late_grace_minutes)}"><span class="emp-hint">من غير خصم</span></label>
                     <label class="emp-field"><span class="emp-field-title">الإجازة الأسبوعية</span><select id="empFOff">
                         <option value="-1" ${parseInt(emp.weekly_off_day, 10) === -1 ? 'selected' : ''}>مفيش</option>
@@ -3409,7 +3451,11 @@
         const name = document.getElementById('empFName').value.trim();
         const salaryInputValue = parseFloat(document.getElementById('empFSalary').value) || 0;
         const shift = document.getElementById('empFShift').value || '09:00';
-        const hours = parseFloat(document.getElementById('empFHours').value) || 8;
+        const shiftEndEl = document.getElementById('empFShiftEnd');
+        const shiftEnd = shiftEndEl && shiftEndEl.value ? shiftEndEl.value
+            : computedShiftEnd(shift, parseFloat(document.getElementById('empFHours').value) || 8);
+        const hoursFromTimes = workHoursBetween(shift, shiftEnd);
+        const hours = hoursFromTimes || parseFloat(document.getElementById('empFHours').value) || 8;
         const comm = Math.min(100, Math.max(0, parseFloat(document.getElementById('empFComm').value) || 0));
         const salesName = document.getElementById('empFSalesName').value.trim() || name;
         const graceRaw = document.getElementById('empFGrace').value;
@@ -3503,11 +3549,11 @@
                 const finalPhoto = pendingEmployeePhoto === undefined
                     ? (oldEmp && validEmployeePhoto(oldEmp.photo_data) ? oldEmp.photo_data : null)
                     : pendingEmployeePhoto;
-                d.run('UPDATE employees SET name=?, monthly_salary=?, shift_start=?, work_hours=?, commission_pct=?, is_active=?, late_grace_minutes=?, weekly_off_day=?, friday_shift_start=?, friday_shift_end=?, hourly_rate=?, pay_mode=?, salesperson_name=?, attendance_pin_hash=?, photo_data=?, linked_user_id=?, linked_account_name=?, updated_at=? WHERE id=?;',
-                    [name, salary, shift, hours, comm, active, grace, offDay, fridayIn, fridayOut, hourlyRate, payMode, salesName, finalPinHash, finalPhoto, linkedUserId, linkedAccountName, now, id]);
+                d.run('UPDATE employees SET name=?, monthly_salary=?, shift_start=?, shift_end=?, work_hours=?, commission_pct=?, is_active=?, late_grace_minutes=?, weekly_off_day=?, friday_shift_start=?, friday_shift_end=?, hourly_rate=?, pay_mode=?, salesperson_name=?, attendance_pin_hash=?, photo_data=?, linked_user_id=?, linked_account_name=?, updated_at=? WHERE id=?;',
+                    [name, salary, shift, shiftEnd, hours, comm, active, grace, offDay, fridayIn, fridayOut, hourlyRate, payMode, salesName, finalPinHash, finalPhoto, linkedUserId, linkedAccountName, now, id]);
             } else {
-                d.run('INSERT INTO employees (name, monthly_salary, shift_start, work_hours, commission_pct, is_active, late_grace_minutes, weekly_off_day, friday_shift_start, friday_shift_end, hourly_rate, pay_mode, salesperson_name, attendance_pin_hash, photo_data, linked_user_id, linked_account_name, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
-                    [name, salary, shift, hours, comm, active, grace, offDay, fridayIn, fridayOut, hourlyRate, payMode, salesName, newPinHash, validEmployeePhoto(pendingEmployeePhoto) ? pendingEmployeePhoto : null, linkedUserId, linkedAccountName, now, now]);
+                d.run('INSERT INTO employees (name, monthly_salary, shift_start, shift_end, work_hours, commission_pct, is_active, late_grace_minutes, weekly_off_day, friday_shift_start, friday_shift_end, hourly_rate, pay_mode, salesperson_name, attendance_pin_hash, photo_data, linked_user_id, linked_account_name, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+                    [name, salary, shift, shiftEnd, hours, comm, active, grace, offDay, fridayIn, fridayOut, hourlyRate, payMode, salesName, newPinHash, validEmployeePhoto(pendingEmployeePhoto) ? pendingEmployeePhoto : null, linkedUserId, linkedAccountName, now, now]);
             }
         } catch (e) {
             console.error('[EmployeeCard save]', e);
@@ -3599,6 +3645,7 @@
         const sales = pay.sales;
         const adj = pay.adj;
         const totalDue = pay.totalDue;
+        const periodPurchases = dayMoneyByDate(emp, period).purchasesTotal;
         const offName = parseInt(emp.weekly_off_day, 10) >= 0 ? DAY_NAMES[parseInt(emp.weekly_off_day, 10)] : 'مفيش';
         const st = todayNowStatus(emp.id);
         const linkedTxt = (() => {
@@ -3654,6 +3701,7 @@
                     <div class="emp-total"><div class="v">${money(sales.commission)}</div><div class="k">العمولة${Number(sales.pct) > 0 ? ' ' + esc(sales.pct) + '%' : ''}</div></div>
                     <div class="emp-total"><div class="v">${money(adj.bonuses)}</div><div class="k">مكافآت +</div></div>
                     <div class="emp-total"><div class="v">${money(adj.advances)}</div><div class="k">سلف −</div></div>
+                    <div class="emp-total"><div class="v">${money(periodPurchases)}</div><div class="k">مشتريات الفترة</div></div>
                     <div class="emp-total approved"><div class="v">${money(totalDue)}</div><div class="k">الصافي المستحق</div></div>
                     ${pay.amountOwed > 0 ? `<div class="emp-total"><div class="v">${money(pay.amountOwed)}</div><div class="k">عليه للترحيل (خصومات/سلف زيادة)</div></div>` : ''}
                 </div>
@@ -3795,15 +3843,15 @@
                     <td>${money(m.pay.adj.bonuses)}</td><td>${money(m.pay.adj.advances)}</td>
                     <td><b>${money(m.pay.totalDue)}</b>${m.pay.amountOwed > 0 ? '<br><small>عليه ' + money(m.pay.amountOwed) + ' للترحيل</small>' : ''}</td>
                 </tr>`).join('')}
-            </table></div></div>` : `<div class="emp-section" id="empDaysSection"><div class="emp-section-title">أيام الفترة</div>
+            </table></div></div>` : `<div class="emp-section" id="empDaysSection"><div class="emp-days-head"><div class="emp-section-title">أيام الفترة</div><button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardPrintDays(${emp.id})">🖨️ طباعة الجدول</button></div>
             <div class="emp-schedule-line">${esc(scheduleLine(emp))}</div>
             ${lastSavedAttendance && String(lastSavedAttendance.empId) === String(emp.id) && lastSavedAttendance.date >= period.from && lastSavedAttendance.date <= period.to
                 ? `<div class="emp-saved-banner">✅ اتحفظ يوم ${esc(lastSavedAttendance.date)} ${esc(lastSavedAttendance.label)} — الصف مميز تحت في الجدول.</div>` : ''}
             <div class="emp-table-wrap"><table class="emp-table emp-days-table">
                 <tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th class="emp-col-periods">فترات الحضور</th><th>تأخير اليوم</th><th>خصم</th><th>مشتريات</th><th>سلفة</th></tr>
-                ${(() => { const dm = dayMoneyByDate(emp, period); return rep.days.map(d => { const m = dm.byDate[d.date] || {}; return `<tr id="empDay-${esc(d.date)}"${lastSavedAttendance && String(lastSavedAttendance.empId) === String(emp.id) && lastSavedAttendance.date === d.date ? ' class="emp-day-saved"' : ''}>
+                ${(() => { const dm = dayMoneyByDate(emp, period); return rep.days.map(d => { const m = dm.byDate[d.date] || {}; return `<tr id="empDay-${esc(d.date)}" class="${dayRowClass(d.status)}${lastSavedAttendance && String(lastSavedAttendance.empId) === String(emp.id) && lastSavedAttendance.date === d.date ? ' emp-day-saved' : ''}">
                     <td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td>
-                    <td class="${d.status === 'غياب' ? 'emp-absent' : ''}">${esc(d.statusText || d.status)}</td>
+                    <td>${esc(d.statusText || d.status)}</td>
                     <td class="emp-col-periods">${esc(d.periodsText || '—')}</td>
                     <td>${d.late ? d.late + ' دقيقة' : '—'}</td>
                     <td>${d.deduction ? money(d.deduction) : '—'}</td>
@@ -4289,6 +4337,10 @@
             <style>*{box-sizing:border-box}body{font-family:Cairo,Tahoma,sans-serif;padding:14px;color:#0f172a;line-height:1.6;font-size:16px}
             table{width:100%;border-collapse:collapse;font-size:15.5px;margin:6px 0 14px;font-variant-numeric:tabular-nums}th,td{border:1.5px solid #64748b;padding:8px 7px;text-align:center;line-height:1.55;overflow-wrap:anywhere}th{font-size:15.5px}h3{margin:16px 0 6px;font-size:17px}
             th{background:#e0f2fe}h2{margin:0 0 4px}.sum{font-weight:900;margin:8px 0}
+            tr.emp-day-present td{background:#ffffff;color:#0f172a}
+            tr.emp-day-absent td{background:#166534;color:#ffffff;font-weight:800}
+            tr.emp-day-leave td{background:#6b21a8;color:#ffffff;font-weight:800}
+            td,th{-webkit-print-color-adjust:exact;print-color-adjust:exact}
             .slip{width:100%;max-width:780px;margin:0 auto;border:2.5px solid #0f172a;border-radius:14px;padding:20px;box-sizing:border-box}
             .slip-head{text-align:center;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:12px}
             .slip-head h2{font-size:29px;line-height:1.4;margin:0}
@@ -4417,6 +4469,33 @@
             </div>
         </div>`;
     }
+    // جدول أيام الفترة كامل للطباعة/PDF بنفس خانات الشاشة وصف الإجمالي وسطر المواعيد.
+    function buildEmployeeDaysPrintHtml(emp, period, pay) {
+        const rep = pay.rep;
+        const dm = dayMoneyByDate(emp, period);
+        const rows = rep.days.map(d => { const m = dm.byDate[d.date] || {}; return `<tr class="${dayRowClass(d.status)}">
+            <td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.statusText || d.status)}</td>
+            <td>${esc(d.periodsText || (d.check_in ? fmtTime12(d.check_in) + ' ← ' + fmtTime12(d.check_out) : '—'))}</td>
+            <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${d.deduction ? money(d.deduction) : '—'}</td>
+            <td>${m.purchases ? money(m.purchases) : '—'}</td><td>${m.advance ? money(m.advance) : '—'}</td></tr>`; }).join('');
+        return `<div class="slip">
+            <div class="slip-head"><h2>جدول أيام الفترة</h2>
+            <div class="slip-name">الموظف: ${esc(emp.name)}</div></div>
+            <div class="sum">الفترة: ${esc(period.label)} — من ${esc(period.from)} إلى ${esc(period.to)}</div>
+            <div class="sum">${esc(scheduleLine(emp))}</div>
+            <table><thead><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>تأخير اليوم</th><th>خصم</th><th>مشتريات</th><th>سلفة</th></tr></thead>
+            <tbody>${rows}
+            <tr><th colspan="4">الإجمالي</th><th>${rep.lateTotal} دقيقة</th><th>${money(rep.totalDeduction)}</th><th>${money(dm.purchasesTotal)}</th><th>${money(dm.advanceTotal)}</th></tr>
+            </tbody></table>
+        </div>`;
+    }
+    window.empCardPrintDays = function (id) {
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
+        const emp = getEmp(id); if (!emp) return;
+        const period = selectedPrintPeriod(emp);
+        const pay = payrollPeriod(emp, period, true);
+        openPrintWindow('جدول أيام ' + emp.name + ' ' + period.label, buildEmployeeDaysPrintHtml(emp, period, pay));
+    };
     window.empCardPrintSlip = function (id) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
         const emp = getEmp(id); if (!emp) return;
@@ -4481,7 +4560,7 @@
                     <td>${money(m.pay.adj.bonuses)}</td><td>${money(m.pay.adj.advances)}</td>
                     <td><b>${money(m.pay.totalDue)}</b>${m.pay.amountOwed > 0 ? '<br><small>عليه ' + money(m.pay.amountOwed) + ' للترحيل</small>' : ''}</td></tr>`).join('')}
             </table>` : (() => { const dm = dayMoneyByDate(emp, period); return `<table><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>تأخير اليوم</th><th>خصم</th><th>مشتريات</th><th>سلفة</th></tr>
-            ${rep.days.map(d => { const m = dm.byDate[d.date] || {}; return `<tr><td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.status)}</td>
+            ${rep.days.map(d => { const m = dm.byDate[d.date] || {}; return `<tr class="${dayRowClass(d.status)}"><td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.statusText || d.status)}</td>
                 <td>${esc(d.periodsText || (d.check_in ? fmtTime12(d.check_in) + ' ← ' + fmtTime12(d.check_out) : '—'))}</td>
                 <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${d.deduction ? money(d.deduction) : '—'}</td>
                 <td>${m.purchases ? money(m.purchases) : '—'}</td><td>${m.advance ? money(m.advance) : '—'}</td></tr>`; }).join('')}

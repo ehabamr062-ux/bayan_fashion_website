@@ -294,3 +294,79 @@ test('مدير بس من غير ربط بحساب كاشير: كل شغل الك
   assert.match(src, /حساب الدخول المرتبط \(اختياري\)/);
   assert.match(src, /للحضور التلقائي، ومن غير ربط عادي/);
 });
+
+test('ميعاد الخروج صريح: حضور 11 وخروج 9 وساعات 10 مربوطين', async () => {
+  const { db, api } = await makeSandbox();
+  const emp = addEmp(db, 1);
+  // بيانات قديمة من غير خروج محفوظ: يتحسب حضور + ساعات
+  assert.equal(emp.shift_end, null);
+  assert.equal(api.shiftEndFor(emp, null), '21:00');
+  assert.equal(api.computedShiftEnd('11:00', 10), '21:00');
+  assert.equal(api.workHoursBetween('11:00', '21:00'), 10);
+  // تأكيد عمرو: التزامن في الاتجاهين
+  assert.equal(api.computedShiftEnd('09:00', 12), '21:00');
+  assert.equal(api.workHoursBetween('09:00', '21:00'), 12);
+  assert.equal(api.workHoursBetween('16:00', '21:00'), 5);
+  // خروج محفوظ يظهر في سطر المواعيد، والجمعة بميعادها ما تتأثرش
+  db.run("UPDATE employees SET shift_end='21:00', friday_shift_start='16:00', friday_shift_end='21:00' WHERE id=1;");
+  const fresh = rows(db, 'SELECT * FROM employees WHERE id=1;')[0];
+  assert.equal(fresh.shift_end, '21:00');
+  assert.equal(api.scheduleLine(fresh),
+    'الحضور 11:00 صباحاً • سماح 10 دقيقة • خروج 9:00 مساءً • الجمعة حضور 4:00 مساءً • خروج 9:00 مساءً');
+  assert.equal(api.lateCalc(fresh, '11:51', '2026-12-30').late, 41);
+  // خانة ميعاد الخروج في النموذج جنب الحضور ومربوطة بالمزامنة
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(src, /ميعاد الخروج<\/span><input id="empFShiftEnd"/);
+  assert.match(src, /empCardShiftSync\('end'\)/);
+  assert.match(src, /empCardShiftSync\('start'\)/);
+  assert.match(src, /empCardShiftSync\('hours'\)/);
+  // النسخة الاحتياطية تحمل العمود
+  const backupSrc = fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8');
+  assert.match(backupSrc, /shift_end/);
+});
+
+test('مربع مشتريات في ملخص الفترة بإجمالي آجل ويدوي', async () => {
+  const { db, api } = await makeSandbox();
+  const emp = addEmp(db, 1, { account: undefined });
+  db.run("UPDATE employees SET linked_account_name='ولاء' WHERE id=1;");
+  const fresh = rows(db, 'SELECT * FROM employees WHERE id=1;')[0];
+  db.run(`INSERT INTO accounts (id,name,type) VALUES (1,'ولاء','عميل');`);
+  db.run(`INSERT INTO transactions (id,invoiceId,dateISO,type,partner,total,paidAmount,remaining,method,status)
+    VALUES ('t1','101','2026-12-10T12:00:00','بيع','ولاء',250,0,250,'آجل','done');`);
+  const period = { from: '2026-12-01', to: '2026-12-31', preset: 'custom', label: 'شهر 2026-12' };
+  api.saveManualPurchaseDrafts(1, period, [{ amount: 150, note: 'حذاء', date: '2026-12-12' }]);
+  const dm = api.dayMoneyByDate(fresh, period);
+  assert.equal(dm.purchasesTotal, 400);
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(src, /مشتريات الفترة/);
+  assert.match(src, /periodPurchases = dayMoneyByDate\(emp, period\)\.purchasesTotal/);
+});
+
+test('طباعة جدول أيام الفترة وألوان الحضور والغياب والإجازة', async () => {
+  const { db, api } = await makeSandbox();
+  const emp = addEmp(db, 1, { fridayIn: '16:00', fridayOut: '21:00' });
+  api.saveAttendance(emp, '2026-12-28', '11:28', '21:00', 'present', 'تعديل المدير');
+  api.saveAttendance(emp, '2026-12-29', null, null, 'absent', 'تعديل المدير');
+  api.saveAttendance(emp, '2026-12-30', null, null, 'leave', 'تعديل المدير');
+  const period = { from: '2026-12-28', to: '2026-12-30', preset: 'custom', label: 'فترة تجربة' };
+  const pay = api.payrollPeriod(emp, period, true);
+  const html = api.buildEmployeeDaysPrintHtml(emp, period, pay);
+  assert.match(html, /جدول أيام الفترة/);
+  assert.match(html, /الحضور 11:00 صباحاً • سماح 10 دقيقة • خروج 9:00 مساءً/);
+  ['التاريخ','اليوم','الحالة','فترات الحضور','تأخير اليوم','خصم','مشتريات','سلفة','الإجمالي']
+    .forEach(h => assert.match(html, new RegExp(h)));
+  assert.match(html, /emp-day-present/);
+  assert.match(html, /emp-day-absent/);
+  assert.match(html, /emp-day-leave/);
+  assert.equal(api.dayRowClass('حاضر'), 'emp-day-present');
+  assert.equal(api.dayRowClass('غياب'), 'emp-day-absent');
+  assert.equal(api.dayRowClass('إجازة'), 'emp-day-leave');
+  assert.equal(api.dayRowClass('إجازة أسبوعية'), 'emp-day-leave');
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(src, /🖨️ طباعة الجدول/);
+  assert.match(src, /empCardPrintDays/);
+  assert.match(src, /tr\.emp-day-present td\{background:#ffffff;color:#0f172a\}/);
+  assert.match(src, /tr\.emp-day-absent td\{background:#166534;color:#ffffff/);
+  assert.match(src, /tr\.emp-day-leave td\{background:#6b21a8;color:#ffffff/);
+  assert.match(src, /print-color-adjust:exact/);
+});
