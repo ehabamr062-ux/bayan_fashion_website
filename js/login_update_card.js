@@ -254,6 +254,12 @@
      * @param {object} releaseData بيانات إضافية اختيارية
      */
     window.showLoginUpdateCard = function(newVer, releaseData = null) {
+        // 🔒 بطاقة التحديث للمدير بس، وقبل الدخول ما تظهرش لحد
+        const u = window.currentUser;
+        const isMgr = (typeof window.__bayanIsManagerForUpdate === 'function')
+            ? window.__bayanIsManagerForUpdate()
+            : !!(u && (u.role === 'admin' || u.isAdmin === true || u.id === 1 || u.id === '1' || u.id === 'admin'));
+        if (!isMgr) { window.hideLoginUpdateCard(); return; }
         injectCardStyles();
         const card = createOrGetCardElement();
         if (!card) return;

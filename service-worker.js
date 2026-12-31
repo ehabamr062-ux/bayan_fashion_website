@@ -3,7 +3,7 @@
 //  النسخة المطورة للعمل أوفلاين 100%
 // ============================================================
 
-const CACHE_NAME = 'bayan-pos-v5.2.131';
+const CACHE_NAME = 'bayan-pos-v5.2.135';
 const STATIC_CACHE = 'bayan-static-v5.2.77';
 const DYNAMIC_CACHE = 'bayan-dynamic-v5.2.77';
 
@@ -129,10 +129,11 @@ function precacheInBackground() {
     return precachePromise;
 }
 
-// تثبيت السيرفس ووركر: تنشيط فوري من غير انتظار تنزيل الكاش المسبق كله
+// تثبيت السيرفس ووركر: النسخة الجديدة تستنى موافقة المدير (SKIP_WAITING من زرار
+// «تحديث دلوقتي» اللي ما بيظهرش غير للمدير) وما تتفعّلش لوحدها عند الكاشير.
+// أول تثبيت خالص بيتفعّل عادي لأنه مفيش نسخة قديمة شغالة.
 self.addEventListener('install', (event) => {
     precacheInBackground();
-    event.waitUntil(self.skipWaiting());
 });
 
 // ⚡ طلب تنشيط فوري من الصفحة عند اكتشاف تحديث

@@ -22,6 +22,14 @@
     const GITHUB_BROADCAST_REPO = 'bayan_fashion_website';
     const GITHUB_BROADCAST_URL = `https://raw.githubusercontent.com/${GITHUB_REPO_OWNER}/${GITHUB_BROADCAST_REPO}/main/announcements.json`;
 
+    // 🔒 التحديث للمدير بس: أي حساب تاني ما يشوفش نافذة التحديث ولا يقدر ينزّل أو يثبّت،
+    // والفحص نفسه ما يشتغلش إلا والمدير داخل.
+    const isManagerForUpdate = () => {
+        if (typeof window.__bayanIsManagerForUpdate === 'function') return window.__bayanIsManagerForUpdate();
+        const u = window.currentUser;
+        return !!(u && (u.role === 'admin' || u.isAdmin === true || u.id === 1 || u.id === '1' || u.id === 'admin'));
+    };
+
     let ipcRenderer = null;
     try {
         if (typeof window.require !== 'undefined') {
@@ -405,6 +413,7 @@
     // فتح واجهة التحديث المودرن (Modal Window)
     // =========================================================================
     function openModal() {
+        if (!isManagerForUpdate()) return;
         const old = document.getElementById('bayan-update-overlay');
         if (old) old.remove();
 
@@ -573,7 +582,7 @@
     let downloadStartTimeout = null;
 
     window.__bayanUpdDownload = async function () {
-        if (state.isDownloading) return;
+        if (!isManagerForUpdate() || state.isDownloading) return;
 
         const btnNow = document.getElementById('upd-btn-now');
         const btnLater = document.getElementById('upd-btn-later');
@@ -664,6 +673,7 @@
     };
 
     window.__bayanUpdInstall = async function () {
+        if (!isManagerForUpdate()) return;
         console.log('[Updater] User clicked Restart and Install update.');
         const btnSuccess = document.querySelector('.upd-btn-success') || document.getElementById('upd-btn-now');
 
@@ -715,6 +725,10 @@
     // 🌐 دالة الفحص الرئيسي المباشر عبر GitHub Releases API / Electron AutoUpdater
     // =========================================================================
     window.checkGitHubReleases = async function (isManual = false) {
+        if (!isManagerForUpdate()) {
+            if (isManual && typeof showToast === 'function') showToast('🔒 التحديث من حساب المدير بس', 'warning');
+            return { hasUpdate: false, managerOnly: true };
+        }
         state.currentVersion = getCurrentAppVersion();
 
         // التحقق الفوري من حالة الاتصال بالإنترنت
@@ -936,6 +950,7 @@
         });
 
         ipcRenderer.on('update-available', (_e, info) => {
+            if (!isManagerForUpdate()) return;
             console.log('[Updater] Event: update-available', info);
             state.currentVersion = info.currentVersion || getCurrentAppVersion();
             state.newVersion = info.newVersion || '';
@@ -1022,6 +1037,7 @@
         });
 
         ipcRenderer.on('update-downloaded', (_e, info) => {
+            if (!isManagerForUpdate()) return;
             if (downloadStartTimeout) clearTimeout(downloadStartTimeout);
             console.log('[Updater] Event: update-downloaded successfully', info);
 

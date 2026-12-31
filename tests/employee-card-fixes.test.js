@@ -353,7 +353,7 @@ test('طباعة جدول أيام الفترة وألوان الحضور وال
   const html = api.buildEmployeeDaysPrintHtml(emp, period, pay);
   assert.match(html, /جدول أيام الفترة/);
   assert.match(html, /الحضور 11:00 صباحاً • سماح 10 دقيقة • خروج 9:00 مساءً/);
-  ['التاريخ','اليوم','الحالة','فترات الحضور','تأخير اليوم','خصم','مشتريات','سلفة','الإجمالي']
+  ['التاريخ','اليوم','الحالة','فترات الحضور','تأخير اليوم','خصم','مشتريات','سلفة','إجمالي خصم التأخير','إجمالي خصم الغياب','إجمالي الخصومات كلها']
     .forEach(h => assert.match(html, new RegExp(h)));
   assert.match(html, /emp-day-present/);
   assert.match(html, /emp-day-absent/);
@@ -369,4 +369,71 @@ test('طباعة جدول أيام الفترة وألوان الحضور وال
   assert.match(src, /tr\.emp-day-absent td\{background:#166534;color:#ffffff/);
   assert.match(src, /tr\.emp-day-leave td\{background:#6b21a8;color:#ffffff/);
   assert.match(src, /print-color-adjust:exact/);
+});
+
+test('تفنيط الخصم: 3 غياب + تأخير 2.22 = 402.22 ومجموع اليومي = الإجمالي', async () => {
+  const { db, api } = await makeSandbox();
+  let emp = addEmp(db, 1, { shift: '11:31' });
+  api.saveAttendance(emp, '2026-12-28', null, null, 'absent', null, null);
+  api.saveAttendance(emp, '2026-12-29', null, null, 'absent', null, null);
+  api.saveAttendance(emp, '2026-12-30', '11:51', '21:00', 'present', null, null);
+  api.saveAttendance(emp, '2026-12-31', null, null, 'absent', null, null);
+  const period = { from: '2026-12-28', to: '2026-12-31', preset: 'custom', label: 'فترة' };
+  let rep = api.periodReport(emp, period);
+  assert.equal(money2(rep.lateDeduction), 2.22);
+  assert.equal(money2(rep.absentDeduction), 400);
+  assert.equal(money2(rep.totalDeduction), 402.22);
+  assert.equal(money2(rep.days.reduce((a, d) => a + d.deduction, 0)), 402.22);
+  assert.equal(rep.days.map(d => d.deductionKind).join(','), 'غياب,غياب,تأخير,غياب');
+  // تعديل الحضور لـ11:00 يعيد حساب التأخير والإجماليات فوراً
+  db.run("UPDATE employees SET shift_start='11:00' WHERE id=1;");
+  emp = rows(db, 'SELECT * FROM employees WHERE id=1;')[0];
+  api.recalcAllLate(emp);
+  rep = api.periodReport(emp, period);
+  assert.equal(rep.days[2].late, 41);
+  assert.equal(money2(rep.lateDeduction), 9.11);
+  assert.equal(money2(rep.totalDeduction), 409.11);
+  assert.equal(money2(rep.days.reduce((a, d) => a + d.deduction, 0)), money2(rep.totalDeduction));
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(src, /إجمالي خصم التأخير/);
+  assert.match(src, /إجمالي خصم الغياب/);
+  assert.match(src, /إجمالي الخصومات كلها/);
+});
+
+test('باقي المرتب بعد الإجمالي وطباعة الجدول بحساب المرتب كامل بأرقام الصورة', async () => {
+  const { db, api } = await makeSandbox();
+  const emp = addEmp(db, 1);
+  // شهر كامل: 3 غياب (400) + تأخير 288 دقيقة (64) = خصم 464، مرتب 4000
+  for (let d = 1; d <= 31; d++) {
+    const date = '2026-12-' + String(d).padStart(2, '0');
+    const dow = new Date(date + 'T12:00:00').getDay();
+    if (dow === 5) continue; // الجمعة إجازة أسبوعية
+    if ([28, 29, 31].includes(d)) api.saveAttendance(emp, date, null, null, 'absent', null, null);
+    else if (d === 30) api.saveAttendance(emp, date, '15:58', '21:00', 'present', null, null);
+    else api.saveAttendance(emp, date, '11:00', '21:00', 'present', null, null);
+  }
+  const period = { from: '2026-12-01', to: '2026-12-31', preset: 'custom', label: 'شهر 2026-12', fullBase: true };
+  api.saveAdjustmentRecord(1, null, { type: 'advance', date: '2026-12-10', amount: 500, note: 'سلفة' });
+  api.saveManualPurchaseDrafts(1, period, [{ amount: 1335, note: 'مشتريات', date: '2026-12-15' }]);
+  const pay = api.payrollPeriod(emp, period, true);
+  assert.equal(pay.rep.lateTotal, 288);
+  assert.equal(money2(pay.rep.totalDeduction), 464);
+  const bd = api.salaryRemainingBreakdown(emp, period, pay);
+  assert.equal(bd.baseSalary, 4000);
+  assert.equal(bd.lateDeduction, 64);
+  assert.equal(bd.absentDeduction, 400);
+  assert.equal(bd.purchasesPeriod, 1335);
+  assert.equal(bd.advances, 500);
+  // 4000 − 64 − 400 − 1335 − 500 = 1701، من غير خصم مزدوج
+  assert.equal(bd.remainingSalary, 1701);
+  assert.equal(money2(bd.baseSalary - bd.lateDeduction - bd.absentDeduction
+    - bd.purchasesDeductedTotal - bd.advances), bd.remainingSalary);
+  const html = api.buildEmployeeDaysPrintHtml(emp, period, pay);
+  ['جدول أيام الفترة', 'إجمالي الخصومات كلها', 'باقي المرتب', 'حساب المرتب',
+   'المرتب', 'خصم التأخير (288 دقيقة)', 'خصم الغياب (3 يوم)', 'السلفة',
+   'المشتريات في الفترة', 'مجموع بنود الشراء اليدوية']
+    .forEach(h => assert.match(html, new RegExp(h.replace(/[()]/g, '\\$&'))));
+  assert.match(html, /١٬٧٠١٫٠٠|1,701\.00/);
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(src, /salaryRemainingBreakdown\(emp, period, pay\)/);
 });

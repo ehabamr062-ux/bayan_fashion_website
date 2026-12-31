@@ -439,7 +439,26 @@ test('الطباعة: غياب وإجازة وتأخير وسلف وخصومات
   assert.match(all, /خصومات/);
   assert.match(all, /سلف/);
   assert.match(all, /الصافي/);
+  assert.match(all, /فاتورة مرتبات الموظفين/);
+  assert.match(all, /إجمالي المرتب/);
+  assert.match(all, /صافي بعد الخصم/);
+  assert.match(all, /الصافي المستحق للكل/);
+  assert.match(all, /<th>اشتغلت<\/th>/);
+  assert.match(all, /<th>دخول \/ خروج<\/th>/);
+  assert.match(all, /<th>عليه للترحيل<\/th>/);
+  assert.match(all, /<th>مشتريات<\/th>/);
+  assert.match(all, /حساب ولاء متفنط/);
+  assert.match(all, /المتبقي \(جنيه\)/);
+  assert.match(all, /السلفة<\/td><td>− ٥٠٠|السلفة<\/td><td>− 500/);
+  assert.match(all, /الصافي النهائي اللي هيقبضه/);
   assert.doesNotMatch(all, /صافي المبيعات|إجمالي مبيعات|مرتجع|7%/);
+  // إلغاء مربعات الصح يخفي الأعمدة الاختيارية والاختيار محفوظ
+  sandbox.localStorage.setItem('bayan_emp_all_report_cols', JSON.stringify({ worked: false, inOut: false, owed: false }));
+  sandbox.window.empCardPrintAll();
+  const allHidden = sandbox._printHtml;
+  assert.doesNotMatch(allHidden, /<th>اشتغلت<\/th>|<th>دخول \/ خروج<\/th>|<th>عليه للترحيل<\/th>/);
+  assert.match(allHidden, /إجمالي المرتب/);
+  assert.match(allHidden, /صافي بعد الخصم/);
 });
 
 test('موظف جديد منتصف الشهر: اللي قبل بدايته مش غياب، والمرتب من بدايته، والbackfill الصريح يتحسب', async () => {
@@ -648,6 +667,6 @@ test('ابصم له: المدير يبصم دخول وخروج للموظف من
   assert.ok(att[0].check_out, 'خروج دلوقتي اتسجل في نفس الصف');
   html = elements.get('empCardDetail').innerHTML;
   assert.match(html, /ابصم له — دخول دلوقتي/);
-  assert.match(html, /emp-days-total"><th colspan="4">الإجمالي<\/th><th>\d+ دقيقة<\/th>/);
+  assert.match(html, /emp-days-total"><th colspan="4">إجمالي خصم التأخير<\/th><th>\d+ دقيقة<\/th>/);
   assert.deepEqual(alerts, []);
 });

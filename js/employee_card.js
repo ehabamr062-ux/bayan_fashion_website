@@ -1462,7 +1462,7 @@
             lateCalc,
             fridayShift, shiftStartFor, shiftEndFor, computedShiftEnd, workHoursBetween, isWeeklyOffDate, scheduleLine, recalcAllLate,
             employeeStartDate,
-            buildEmployeeSlipHtml, buildEmployeeDaysPrintHtml, dayRowClass,
+            buildEmployeeSlipHtml, buildEmployeeDaysPrintHtml, dayRowClass, salaryRemainingBreakdown, salaryBreakdownHtml,
             saveAdjustmentRecord,
             deleteAdjustmentRecord,
             reconcileAdjustmentVouchers,
@@ -1636,7 +1636,7 @@
             const presentRows = dayRows.filter(x => x.status === 'present' && x.check_in)
                 .slice().sort((a, b) => String(a.check_in).localeCompare(String(b.check_in)) || Number(a.id) - Number(b.id));
             const att = presentRows[0] || dayRows[0] || null;
-            let status, deduction = 0, late = 0, worked = 0;
+            let status, deduction = 0, late = 0, worked = 0, deductionKind = '';
             if (startDate && date < startDate) {
                 // قبل بداية الموظف الفعلية: لا غياب وهمي ولا خصم ولا إجازة أسبوعية.
                 // أي سجل صريح قبل إنشاء الكارت كان هيحرّك startDate ليومه أصلاً.
@@ -1646,14 +1646,14 @@
             else if (!presentRows.length && dayRows.some(x => x.status === 'absent')) {
                 // غياب صريح من المدير يتحسب حتى لو النهاردة، وخصمه من يومه.
                 status = 'غياب'; absentDays++;
-                deduction = date <= today ? r.dayValue : 0;
+                deduction = date <= today ? r.dayValue : 0; deductionKind = deduction ? 'غياب' : '';
                 absentDeduction += deduction;
             }
             else if (presentRows.length) {
                 status = 'حاضر'; presentDays++;
                 // التأخير على أول دخول في اليوم فقط، وباقي الفترات تتجمع ساعاتها.
                 const calc = lateCalc(emp, presentRows[0].check_in, date);
-                late = calc.late; deduction = calc.deduction; lateTotal += late;
+                late = calc.late; deduction = calc.deduction; deductionKind = deduction ? 'تأخير' : ''; lateTotal += late;
                 lateDeduction += deduction;
                 presentRows.forEach(period => {
                     const inn = timeToMin(period.check_in), out = timeToMin(period.check_out);
@@ -1666,7 +1666,7 @@
             } else if (date > today) { status = '—'; }
             else if (isWeeklyOffDate(emp, date)) { status = 'إجازة أسبوعية'; weeklyOffDays++; }
             else if (date === today) { status = 'لسه ما حضرش'; }
-            else { status = 'غياب'; absentDays++; deduction = r.dayValue; absentDeduction += deduction; }
+            else { status = 'غياب'; absentDays++; deduction = r.dayValue; deductionKind = 'غياب'; absentDeduction += deduction; }
             totalDeduction += deduction;
             const openPeriods = presentRows.filter(x => !x.check_out).length;
             days.push({
@@ -1678,7 +1678,7 @@
                 check_out: presentRows.length ? (presentRows[presentRows.length - 1].check_out || null) : null,
                 periods: presentRows,
                 periodsText: attendancePeriodsText(presentRows),
-                late, deduction, workedMinutes: worked
+                late, deduction, deductionKind, workedMinutes: worked
             });
             cursor.setDate(cursor.getDate() + 1);
         }
@@ -1707,6 +1707,82 @@
         };
     }
     function monthReport(emp, ym) { return periodReport(emp, monthPeriod(ym)); }
+    // خصم كل يوم مكتوب بنوعه، والإجمالي متفنط تأخير/غياب/الكل، ومجموع اليومي = الإجمالي.
+    function deductionText(d) { return d.deduction ? money(d.deduction) + (d.deductionKind ? ' (' + d.deductionKind + ')' : '') : '—'; }
+    function deductionTotalsRows(rep, dm, cls, bd) {
+        return `<tr class="${cls || ''}"><th colspan="4">إجمالي خصم التأخير</th><th>${rep.lateTotal} دقيقة</th><th>${money(rep.lateDeduction)}</th><th></th><th></th></tr>` +
+        `<tr class="${cls || ''}"><th colspan="4">إجمالي خصم الغياب (${rep.absentDays} يوم)</th><th></th><th>${money(rep.absentDeduction)}</th><th></th><th></th></tr>` +
+        `<tr class="${cls || ''}"><th colspan="4">إجمالي الخصومات كلها</th><th>${rep.lateTotal} دقيقة</th><th>${money(rep.totalDeduction)}</th><th>${money(dm.purchasesTotal)}</th><th>${money(dm.advanceTotal)}</th></tr>` +
+        (bd ? `<tr class="${cls || ''} emp-salary-remaining"><th colspan="5">باقي المرتب</th><th colspan="3">${money(bd.remainingSalary)} جنيه${bd.amountOwed > 0 ? ' — وعليه للترحيل ' + money(bd.amountOwed) + ' جنيه' : ''}</th></tr>` : '');
+    }
+    // باقي المرتب من نفس حساب كشف المرتب بالظبط، من غير خصم مزدوج:
+    // المرتب − خصم التأخير − خصم الغياب + عمولة + مكافآت − سلفة
+    // − مكافآت اتصرفت قبل كده − خصم المشتريات من الحساب − بنود الشراء اليدوية.
+    // المشتريات اللي في عمود الأيام إجمالي الفترة، واللي يتخصم فعلاً هو
+    // خصم الحساب (ممكن يقل لو دفع جزء أو الدين أقل) + البنود اليدوية،
+    // فبنبين الاتنين لو اختلفوا. لو الفترة اتصرفت، الحساب من لقطة الصرف.
+    function salaryRemainingBreakdown(emp, periodInput, payInput, options) {
+        const period = normalizePeriod(periodInput, emp);
+        const pay = payInput || payrollPeriod(emp, period, false);
+        const rep = pay.rep;
+        const dm = dayMoneyByDate(emp, period);
+        const payout = getSalaryPayout(emp.id, period);
+        let manualItems;
+        if (payout) manualItems = payoutManualItems(payout);
+        else {
+            // تقرير كل الموظفين: بنود كل موظف المحفوظة بس، مش بنود شاشة موظف مفتوح.
+            if (!(options && options.savedManualOnly)) {
+                try { manualItems = normalizeManualPurchaseItems(collectManualPurchaseItems()); } catch (e) { manualItems = []; }
+            } else manualItems = [];
+            if (!manualItems.length) manualItems = listManualPurchaseDrafts(emp.id, period);
+        }
+        const calc = payout ? null : salaryPayoutCalc(emp, period, null, manualItems);
+        const hourly = rep.payMode === 'hourly';
+        const bd = {
+            period, payout: !!payout, hourly,
+            baseSalary: roundMoney(payout ? Number(hourly ? payout.approved_total : payout.base_salary) || 0 : (hourly ? rep.hourlyTotal : rep.baseSalary)),
+            lateMinutes: payout ? Number(payout.late_minutes) || 0 : rep.lateTotal,
+            lateDeduction: roundMoney(hourly ? 0 : (payout ? Number(payout.late_deduction) || 0 : rep.lateDeduction)),
+            absentDays: payout ? Number(payout.absent_days) || 0 : rep.absentDays,
+            absentDeduction: roundMoney(hourly ? 0 : (payout ? Number(payout.absence_deduction) || 0 : rep.absentDeduction)),
+            commission: roundMoney(payout ? Number(payout.commission) || 0 : pay.sales.commission),
+            commissionExcess: roundMoney(payout ? 0 : pay.sales.commissionExcess),
+            bonuses: roundMoney(payout ? Number(payout.bonuses) || 0 : pay.adj.bonuses),
+            advances: roundMoney(payout ? Number(payout.advances) || 0 : pay.adj.advances),
+            paidBonuses: roundMoney(payout ? Number(payout.paid_bonuses) || 0 : calc.paidBonuses),
+            purchasesPeriod: dm.purchasesTotal,
+            purchasesDeduction: roundMoney(payout ? Number(payout.purchases_deduction) || 0 : calc.deduction),
+            manualItems, manualTotal: manualPurchaseTotal(manualItems),
+            remainingSalary: roundMoney(payout ? Number(payout.cash_paid) || 0 : calc.cashPaid),
+            amountOwed: roundMoney(payout ? Number(payout.amount_owed) || 0 : calc.amountOwed)
+        };
+        bd.purchasesDeductedTotal = roundMoney(bd.purchasesDeduction + bd.manualTotal);
+        bd.totalDeduction = roundMoney(bd.lateDeduction + bd.absentDeduction);
+        return bd;
+    }
+    // حساب المرتب كامل تحت جدول الأيام في الطباعة، بنفس بنود الكشف.
+    function salaryBreakdownHtml(bd) {
+        const row = (label, val, bold) => `<tr>${bold ? '<th>' + label + '</th><th>' + val + '</th>' : '<td>' + label + '</td><td>' + val + '</td>'}</tr>`;
+        return `<div class="slip-group">حساب المرتب</div>
+            <table>
+                <tr><th>البند</th><th>المبلغ (جنيه)</th></tr>
+                ${row(bd.hourly ? 'الحساب بالساعة' : 'المرتب', money(bd.baseSalary))}
+                ${bd.hourly ? '' : row('خصم التأخير (' + bd.lateMinutes + ' دقيقة)', '− ' + money(bd.lateDeduction)) +
+                row('خصم الغياب (' + bd.absentDays + ' يوم)', '− ' + money(bd.absentDeduction)) +
+                row('إجمالي الخصومات كلها', '− ' + money(bd.totalDeduction))}
+                ${bd.commission ? row('العمولة', '+ ' + money(bd.commission)) : ''}
+                ${bd.commissionExcess ? row('عمولة زيادة تتخصم', '− ' + money(bd.commissionExcess)) : ''}
+                ${bd.bonuses ? row('المكافآت', '+ ' + money(bd.bonuses)) : ''}
+                ${row('السلفة', '− ' + money(bd.advances))}
+                ${bd.paidBonuses ? row('مكافآت اتصرفت قبل كده', '− ' + money(bd.paidBonuses)) : ''}
+                ${row('المشتريات في الفترة', money(bd.purchasesPeriod))}
+                ${bd.purchasesDeduction ? row('خصم المشتريات من المرتب', '− ' + money(bd.purchasesDeduction)) : ''}
+                ${bd.manualItems.map(item => row('بند شراء — ' + esc(item.note) + (item.date ? ' (' + esc(item.date) + ')' : ''), '− ' + money(item.amount))).join('')}
+                ${bd.manualTotal ? row('مجموع بنود الشراء اليدوية', '− ' + money(bd.manualTotal)) : ''}
+                ${row('باقي المرتب', money(bd.remainingSalary), true)}
+                ${bd.amountOwed > 0 ? row('عليه للترحيل', money(bd.amountOwed), true) : ''}
+            </table>`;
+    }
     // ---------- المبيعات والعمولة ----------
     // الربط باسم السيلز المحفوظ على الفاتورة من شاشة البيع كما هو، من غير لمس شاشة البيع.
     // المرتجع لا يحمل اسم البائع، فيُربط بفاتورته الأصلية ويخصم من عمولة بائعها (افتراض موثق).
@@ -2929,6 +3005,8 @@
         .emp-days-table .emp-col-periods{max-width:150px;font-size:.82rem}
         .emp-table tr.emp-days-total th{background:#fef3c7}
         body.dark-mode .emp-table tr.emp-days-total th{background:#451a03}
+        .emp-table tr.emp-salary-remaining th{background:#dcfce7;color:#14532d;font-size:1.05rem}
+        body.dark-mode .emp-table tr.emp-salary-remaining th{background:#052e16;color:#86efac}
         .emp-table tr.emp-day-present td{background:#ffffff;color:#0f172a}
         .emp-table tr.emp-day-absent td{background:#166534;color:#ffffff;font-weight:800}
         .emp-table tr.emp-day-leave td{background:#6b21a8;color:#ffffff;font-weight:800}
@@ -3075,6 +3153,33 @@
         window.empCardDetail(id, readPeriodControls('empPeriod', emp));
     };
 
+    // أعمدة اختيارية في تقرير كل الموظفين: كل مدير يختار بمربعات صح، والاختيار محفوظ.
+    const EMP_ALL_COLS_KEY = 'bayan_emp_all_report_cols';
+    function empAllReportCols() {
+        const defaults = { worked: true, inOut: true, owed: true };
+        try {
+            const workedEl = document.getElementById('empAllShowWorked');
+            const inOutEl = document.getElementById('empAllShowInOut');
+            const owedEl = document.getElementById('empAllShowOwed');
+            if (workedEl && inOutEl && owedEl) {
+                return { worked: !!workedEl.checked, inOut: !!inOutEl.checked, owed: !!owedEl.checked };
+            }
+            const raw = typeof getStore === 'function' ? getStore(EMP_ALL_COLS_KEY) : localStorage.getItem(EMP_ALL_COLS_KEY);
+            if (raw) {
+                const saved = JSON.parse(raw);
+                return { worked: saved.worked !== false, inOut: saved.inOut !== false, owed: saved.owed !== false };
+            }
+        } catch (e) { }
+        return defaults;
+    }
+    window.empCardAllColsChange = function () {
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
+        const cols = empAllReportCols();
+        try {
+            if (typeof setStore === 'function') setStore(EMP_ALL_COLS_KEY, JSON.stringify(cols));
+            else localStorage.setItem(EMP_ALL_COLS_KEY, JSON.stringify(cols));
+        } catch (e) { }
+    };
     function renderManagerTools() {
         if (!canViewEmployeeCard()) return;
         const tools = document.getElementById('empManagerTools');
@@ -3111,6 +3216,11 @@
             <label style="display:flex;flex-direction:column;gap:4px;font-weight:900;font-size:.85rem">إلى
                 <input type="date" id="empAllTo" value="${esc(period.to)}" style="padding:8px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit">
             </label>
+            <div style="display:flex;flex-direction:column;gap:4px;font-weight:900;font-size:.85rem">أعمدة التقرير
+                <label style="display:flex;gap:6px;align-items:center;font-weight:800"><input type="checkbox" id="empAllShowWorked" onchange="window.empCardAllColsChange()" ${empAllReportCols().worked ? 'checked' : ''}> إظهار اشتغلت</label>
+                <label style="display:flex;gap:6px;align-items:center;font-weight:800"><input type="checkbox" id="empAllShowInOut" onchange="window.empCardAllColsChange()" ${empAllReportCols().inOut ? 'checked' : ''}> إظهار دخول/خروج</label>
+                <label style="display:flex;gap:6px;align-items:center;font-weight:800"><input type="checkbox" id="empAllShowOwed" onchange="window.empCardAllColsChange()" ${empAllReportCols().owed ? 'checked' : ''}> إظهار عليه للترحيل</label>
+            </div>
             <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardPrintAll()">🖨️ تقرير كل الموظفين</button>
             <button type="button" class="emp-btn emp-back-btn" onclick="window.empCardClose()">↩️ رجوع</button>`;
     }
@@ -3914,11 +4024,11 @@
                     <td>${esc(d.statusText || d.status)}</td>
                     <td class="emp-col-periods">${esc(d.periodsText || '—')}</td>
                     <td>${d.late ? d.late + ' دقيقة' : '—'}</td>
-                    <td>${d.deduction ? money(d.deduction) : '—'}</td>
+                    <td>${deductionText(d)}</td>
                     <td>${m.purchases ? money(m.purchases) : '—'}</td>
                     <td>${m.advance ? money(m.advance) : '—'}</td>
                 </tr>`; }).join('') +
-                `<tr class="emp-days-total"><th colspan="4">الإجمالي</th><th>${rep.lateTotal} دقيقة</th><th>${money(rep.totalDeduction)}</th><th>${money(dm.purchasesTotal)}</th><th>${money(dm.advanceTotal)}</th></tr>`; })()}
+                deductionTotalsRows(rep, dm, 'emp-days-total', salaryRemainingBreakdown(emp, period, pay)); })()}
             </table></div></div>`}
             ${!pay.monthlyBreakdown.length && Number(sales.pct) > 0 && sales.list.length ? `<div class="emp-section"><div class="emp-section-title">فواتير العمولة</div>
             <div class="emp-table-wrap"><table class="emp-table">
@@ -4422,6 +4532,14 @@
             .sign-line{display:block;border-bottom:2px solid #334155;min-height:46px;margin-top:6px}
             @media(max-width:600px){.sign-grid{grid-template-columns:1fr}}
             .slip-report{margin-top:18px}.slip-report table{margin-top:8px}.slip-report .slip-stats{margin-bottom:4px}
+            .invoice{width:100%;max-width:860px;margin:0 auto;border:2.5px solid #0f172a;border-radius:8px;padding:18px 18px 14px;background:#fff}
+            .invoice-head{text-align:center;border-bottom:3px double #0f172a;padding-bottom:10px;margin-bottom:10px}
+            .invoice-head h2{font-size:27px;margin:0}
+            .invoice-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-weight:900;border-bottom:1.5px dashed #64748b;padding:8px 2px;margin-bottom:8px}
+            .invoice table{margin:8px 0}
+            .invoice tfoot th{background:#dcfce7;font-size:16.5px}
+            .invoice-total{display:flex;justify-content:space-between;gap:12px;border:2px solid #0f172a;border-radius:8px;background:#f0fdf4;padding:12px 14px;font-size:19px;font-weight:950;margin-top:10px}
+            .invoice-note{border-top:1.5px dashed #64748b;margin-top:12px;padding-top:8px;font-weight:800;text-align:center}
             @media(max-width:600px){body{padding:10px}.slip{padding:14px}.slip-meta{grid-template-columns:1fr 1fr}
             .slip-period{grid-column:1/-1}.slip-stats{grid-template-columns:1fr 1fr}.slip-money{grid-template-columns:1fr}}
             @page{size:A4;margin:10mm}@media print{body{padding:0}.slip{border-color:#000;max-width:none}.slip-info,.sign,.slip-meta,.slip-stats{break-inside:avoid}tr{break-inside:avoid}thead{display:table-header-group}.slip-info{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${bodyHtml}</body></html>`);
@@ -4493,7 +4611,9 @@
                 <tr><td>الحساب بالساعة (${rep.workedHours.toFixed(2)} ساعة × ${money(rep.hourlyRate)})</td><td>${money(rep.hourlyTotal)}</td></tr>`
                     : `<tr><td>المرتب الشهري</td><td>${money(Math.max(0, Number(emp.monthly_salary) || 0))}</td></tr>
                 <tr><td>مرتب الفترة قبل الخصم</td><td>${money(rep.baseSalary)}</td></tr>
-                <tr><td>إجمالي الخصومات</td><td>− ${money(rep.totalDeduction)}</td></tr>`}
+                <tr><td>خصم التأخير (${rep.lateTotal} دقيقة)</td><td>− ${money(rep.lateDeduction)}</td></tr>
+                <tr><td>خصم الغياب (${rep.absentDays} يوم)</td><td>− ${money(rep.absentDeduction)}</td></tr>
+                <tr><td>إجمالي الخصومات كلها</td><td>− ${money(rep.totalDeduction)}</td></tr>`}
                 <tr><td>الإجمالي المعتمد (${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'})</td><td>${money(rep.approvedTotal)}</td></tr>
                 ${rep.deductionExcess > 0 ? `<tr><td>خصومات زيادة عن مرتب الفترة</td><td>− ${money(rep.deductionExcess)}</td></tr>` : ''}
                 <tr><td>العمولة</td><td>+ ${money(sales.commission)}</td></tr>
@@ -4533,10 +4653,11 @@
     function buildEmployeeDaysPrintHtml(emp, period, pay) {
         const rep = pay.rep;
         const dm = dayMoneyByDate(emp, period);
+        const bd = salaryRemainingBreakdown(emp, period, pay, { savedManualOnly: true });
         const rows = rep.days.map(d => { const m = dm.byDate[d.date] || {}; return `<tr class="${dayRowClass(d.status)}">
             <td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.statusText || d.status)}</td>
             <td>${esc(d.periodsText || (d.check_in ? fmtTime12(d.check_in) + ' ← ' + fmtTime12(d.check_out) : '—'))}</td>
-            <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${d.deduction ? money(d.deduction) : '—'}</td>
+            <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${deductionText(d)}</td>
             <td>${m.purchases ? money(m.purchases) : '—'}</td><td>${m.advance ? money(m.advance) : '—'}</td></tr>`; }).join('');
         return `<div class="slip">
             <div class="slip-head"><h2>جدول أيام الفترة</h2>
@@ -4545,8 +4666,9 @@
             <div class="sum">${esc(scheduleLine(emp))}</div>
             <table><thead><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>تأخير اليوم</th><th>خصم</th><th>مشتريات</th><th>سلفة</th></tr></thead>
             <tbody>${rows}
-            <tr><th colspan="4">الإجمالي</th><th>${rep.lateTotal} دقيقة</th><th>${money(rep.totalDeduction)}</th><th>${money(dm.purchasesTotal)}</th><th>${money(dm.advanceTotal)}</th></tr>
+            ${deductionTotalsRows(rep, dm, '', bd)}
             </tbody></table>
+            ${salaryBreakdownHtml(bd)}
         </div>`;
     }
     window.empCardPrintDays = function (id) {
@@ -4569,40 +4691,100 @@
         if (!list || !list.length) { alert('لسه مفيش موظفين لطباعة تقريرهم.'); return; }
         const period = readPeriodControls('empAll', null);
         allPeriodState = period;
-        const totals = { deductions: 0, approved: 0, commission: 0, bonuses: 0, advances: 0, due: 0, owed: 0 };
+        const cols = empAllReportCols();
+        // تقرير كل الموظفين زي الفاتورة ومتفنط: إجمالي المرتب اللي المدير حدده،
+        // خصومات التأخير والغياب، صافي بعد الخصم، العمولة والمكافآت والسلفة
+        // والمشتريات، والمتبقي بعد كل بند لحد الصافي النهائي. أعمدة اشتغلت
+        // ودخول/خروج وعليه للترحيل اختيار بمربعات صح محفوظة، مش محذوفة للكل.
+        // الحساب من payrollPeriod وsalaryRemainingBreakdown زي ما هو، من غير ازدواج.
+        const totals = { gross: 0, deductions: 0, netAfterDeduction: 0, commission: 0, bonuses: 0, advances: 0, purchases: 0, due: 0, owed: 0 };
+        const breakdowns = [];
         const rows = list.map(emp => {
             const pay = payrollPeriod(emp, period, false);
+            const bd = salaryRemainingBreakdown(emp, period, pay);
+            const grossSalary = bd.hourly
+                ? Math.max(0, Number(pay.rep.hourlyTotal) || 0)
+                : Math.max(0, Number(emp.monthly_salary) || 0);
+            totals.gross += grossSalary;
             totals.deductions += pay.rep.totalDeduction;
-            totals.approved += pay.rep.approvedTotal;
+            totals.netAfterDeduction += pay.rep.approvedTotal;
             totals.commission += pay.sales.commission;
             totals.bonuses += pay.adj.bonuses;
             totals.advances += pay.adj.advances;
-            totals.due += pay.totalDue;
-            totals.owed += pay.amountOwed;
+            totals.purchases += bd.purchasesPeriod;
+            totals.due += bd.remainingSalary;
+            totals.owed += bd.amountOwed;
+            // حساب متفنط بالمتبقي بعد كل بند، زي: مرتب 5، مشتريات 2 يبقى 3، وهكذا.
+            let running = bd.baseSalary;
+            const step = (label, delta, bold) => {
+                if (delta != null) running = roundMoney(running + delta);
+                const sign = delta == null ? '' : (delta > 0 ? '+ ' : (delta < 0 ? '− ' : ''));
+                const amount = delta == null ? money(running) : sign + money(Math.abs(delta));
+                const tag = bold ? 'th' : 'td';
+                return `<tr><${tag}>${label}</${tag}><${tag}>${amount}</${tag}><${tag}>${money(Math.max(0, running))}</${tag}></tr>`;
+            };
+            let steps = step(bd.hourly ? 'الحساب بالساعة' : 'إجمالي المرتب اللي المدير حدده' +
+                (Math.abs(grossSalary - bd.baseSalary) > 0.005 ? ' (' + money(grossSalary) + ') — مرتب الفترة' : ''), null, true);
+            if (!bd.hourly) {
+                steps += step('خصم التأخير (' + bd.lateMinutes + ' دقيقة)', -bd.lateDeduction);
+                steps += step('خصم الغياب (' + bd.absentDays + ' يوم)', -bd.absentDeduction);
+                steps += step('صافي بعد الخصم', null, true);
+            }
+            if (bd.commission) steps += step('العمولة', bd.commission);
+            if (bd.commissionExcess) steps += step('عمولة زيادة تتخصم', -bd.commissionExcess);
+            if (bd.bonuses) steps += step('المكافآت', bd.bonuses);
+            steps += step('السلفة', -bd.advances);
+            if (bd.paidBonuses) steps += step('مكافآت اتصرفت قبل كده', -bd.paidBonuses);
+            if (bd.purchasesPeriod) steps += `<tr><td>مشتريات اشتراها في الفترة</td><td>${money(bd.purchasesPeriod)}</td><td>${money(Math.max(0, running))}</td></tr>`;
+            if (bd.purchasesDeduction) steps += step('خصم المشتريات من المرتب', -bd.purchasesDeduction);
+            bd.manualItems.forEach(item => {
+                steps += step('بند شراء — ' + esc(item.note) + (item.date ? ' (' + esc(item.date) + ')' : ''), -item.amount);
+            });
+            running = bd.remainingSalary;
+            steps += step('الصافي النهائي اللي هيقبضه', null, true);
+            if (cols.owed && bd.amountOwed > 0) {
+                steps += `<tr><th>عليه للترحيل</th><th>${money(bd.amountOwed)}</th><th>${money(bd.amountOwed)}</th></tr>`;
+            }
+            breakdowns.push(`<h3>حساب ${esc(emp.name)} متفنط</h3>
+                <table><thead><tr><th>البند</th><th>المبلغ (جنيه)</th><th>المتبقي (جنيه)</th></tr></thead>
+                <tbody>${steps}</tbody></table>`);
             return `<tr>
                 <td>${esc(emp.name)}${emp.is_active ? '' : ' (موقوف)'}</td>
                 <td>${pay.rep.presentDays}</td><td>${pay.rep.absentDays}</td>
                 <td>${pay.rep.leaveDays + pay.rep.weeklyOffDays}</td><td>${pay.rep.lateTotal}</td>
-                <td>${fmtHours(pay.rep.workedMinutes)}</td><td>${pay.rep.checkInCount} / ${pay.rep.checkOutCount}</td>
-                <td>${money(pay.rep.totalDeduction)}</td><td>${money(pay.rep.approvedTotal)}</td>
+                ${cols.worked ? `<td>${fmtHours(pay.rep.workedMinutes)}</td>` : ''}
+                ${cols.inOut ? `<td>${pay.rep.checkInCount} / ${pay.rep.checkOutCount}</td>` : ''}
+                <td>${money(grossSalary)}${bd.hourly ? '<br><small>بالساعة</small>' : ''}</td>
+                <td>${money(pay.rep.totalDeduction)}</td><th>${money(pay.rep.approvedTotal)}</th>
                 <td>${money(pay.sales.commission)}</td><td>${money(pay.adj.bonuses)}</td>
-                <td>${money(pay.adj.advances)}</td><th>${money(pay.totalDue)}</th><th>${money(pay.amountOwed)}</th>
+                <td>${money(pay.adj.advances)}</td><td>${money(bd.purchasesPeriod)}</td>
+                <th>${money(bd.remainingSalary)}</th>
+                ${cols.owed ? `<th>${money(bd.amountOwed)}</th>` : ''}
             </tr>`;
         }).join('');
         openPrintWindow('تقرير كل الموظفين ' + period.label, `
-            <h2>🪪 تقرير كل الموظفين — ${esc(period.label)}</h2>
-            <div>من ${esc(period.from)} إلى ${esc(period.to)}</div>
-            <div class="sum">عدد الموظفين ${list.length} | الصافي المستحق للكل ${money(totals.due)} جنيه${totals.owed > 0 ? ' | عليه للترحيل للكل ' + money(totals.owed) + ' جنيه' : ''}</div>
+            <div class="invoice">
+            <div class="invoice-head"><h2>فاتورة مرتبات الموظفين</h2>
+            <div>تقرير كل الموظفين — ${esc(period.label)}</div></div>
+            <div class="invoice-meta"><span>من ${esc(period.from)} إلى ${esc(period.to)}</span>
+            <span>عدد الموظفين: ${list.length}</span></div>
             <table>
-                <tr><th>الموظف</th><th>حاضر</th><th>غياب</th><th>إجازة</th><th>إجمالي تأخير الفترة (دقيقة)</th>
-                <th>اشتغل</th><th>دخول / خروج</th>
-                <th>خصومات</th><th>المعتمد</th><th>عمولة</th><th>مكافآت +</th><th>سلف −</th><th>الصافي المستحق</th><th>عليه للترحيل</th></tr>
-                ${rows}
-                <tr><th>الإجمالي</th><th colspan="6"></th><th>${money(totals.deductions)}</th><th>${money(totals.approved)}</th>
+                <thead><tr><th>الموظف</th><th>حاضر</th><th>غياب</th><th>إجازة</th><th>إجمالي تأخير الفترة (دقيقة)</th>
+                ${cols.worked ? '<th>اشتغلت</th>' : ''}${cols.inOut ? '<th>دخول / خروج</th>' : ''}
+                <th>إجمالي المرتب</th><th>خصومات</th><th>صافي بعد الخصم</th>
+                <th>عمولة</th><th>مكافآت +</th><th>سلفة −</th><th>مشتريات</th><th>الصافي المستحق</th>
+                ${cols.owed ? '<th>عليه للترحيل</th>' : ''}</tr></thead>
+                <tbody>${rows}</tbody>
+                <tfoot><tr><th>الإجمالي</th><th colspan="${4 + (cols.worked ? 1 : 0) + (cols.inOut ? 1 : 0)}"></th><th>${money(totals.gross)}</th>
+                <th>${money(totals.deductions)}</th><th>${money(totals.netAfterDeduction)}</th>
                 <th>${money(totals.commission)}</th><th>${money(totals.bonuses)}</th>
-                <th>${money(totals.advances)}</th><th>${money(totals.due)}</th><th>${money(totals.owed)}</th></tr>
+                <th>${money(totals.advances)}</th><th>${money(totals.purchases)}</th><th>${money(totals.due)}</th>
+                ${cols.owed ? `<th>${money(totals.owed)}</th>` : ''}</tr></tfoot>
             </table>
-            <div class="sum">الصافي المستحق لكل موظف لا يظهر بالسالب؛ أي خصومات/سلف زيادة تظهر «عليه للترحيل» برقم موجب. بالساعة الحساب على الساعات الفعلية والخصومات مش بتتخصم تاني.</div>`);
+            ${breakdowns.join('')}
+            <div class="invoice-total"><span>الصافي المستحق للكل</span><span>${money(totals.due)} جنيه</span></div>
+            <div class="invoice-note">إجمالي المرتب هو اللي المدير حدده في كارت الموظف، وصافي بعد الخصم بعد خصومات التأخير والغياب، وبعده العمولة والمكافآت والسلفة والمشتريات والمتبقي بعد كل بند لحد الصافي النهائي.</div>
+            </div>`);
     };
 
     window.empCardPrint = function (id) {
@@ -4622,9 +4804,9 @@
             </table>` : (() => { const dm = dayMoneyByDate(emp, period); return `<table><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>تأخير اليوم</th><th>خصم</th><th>مشتريات</th><th>سلفة</th></tr>
             ${rep.days.map(d => { const m = dm.byDate[d.date] || {}; return `<tr class="${dayRowClass(d.status)}"><td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.statusText || d.status)}</td>
                 <td>${esc(d.periodsText || (d.check_in ? fmtTime12(d.check_in) + ' ← ' + fmtTime12(d.check_out) : '—'))}</td>
-                <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${d.deduction ? money(d.deduction) : '—'}</td>
+                <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${deductionText(d)}</td>
                 <td>${m.purchases ? money(m.purchases) : '—'}</td><td>${m.advance ? money(m.advance) : '—'}</td></tr>`; }).join('')}
-            <tr><th colspan="4">الإجمالي</th><th>${rep.lateTotal} دقيقة</th><th>${money(rep.totalDeduction)}</th><th>${money(dm.purchasesTotal)}</th><th>${money(dm.advanceTotal)}</th></tr>
+            ${deductionTotalsRows(rep, dm, '', salaryRemainingBreakdown(emp, period, pay))}
             </table>`; })();
         const extraHtml = `<div class="slip-report">
             <div class="slip-group">تفاصيل التقرير</div>

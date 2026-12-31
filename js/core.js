@@ -281,12 +281,26 @@ window.syncParentProductStock = function(product, activeWH) {
 
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !navigator.userAgent.includes('Electron')) {
     // 🔢 رقم إصدار نسخة المتصفح: ثابت واحد هنا يطابق كاش service-worker.js
-    // (bayan-pos-v5.2.131) ويتحدث معاه في كل رفع، واختبار update-toast بيتحقق من التطابق.
+    // (bayan-pos-v5.2.135) ويتحدث معاه في كل رفع، واختبار update-toast بيتحقق من التطابق.
     // ده رقم نسخة المتصفح بس، مالوش دعوة برقم نسخة Desktop في version.json.
-    const BAYAN_BROWSER_VERSION = '5.2.131';
+    const BAYAN_BROWSER_VERSION = '5.2.135';
     window.BAYAN_BROWSER_VERSION = BAYAN_BROWSER_VERSION;
     const browserVersionText = 'إصدار نسخة المتصفح: v' + BAYAN_BROWSER_VERSION;
+    // 🔒 التحديث للمدير بس: أي حساب تاني ما يشوفش التنبيه ولا الشارة ولا يقدر يحدث،
+    // والفحص نفسه ما يشتغلش إلا والمدير داخل. قبل الدخول مفيش مستخدم فمفيش تحديث.
+    const isManagerForUpdate = () => {
+        const u = window.currentUser;
+        return !!(u && (u.role === 'admin' || u.isAdmin === true || u.id === 1 || u.id === '1' || u.id === 'admin'));
+    };
+    window.__bayanIsManagerForUpdate = isManagerForUpdate;
     const mountBrowserVersionBadges = () => {
+        if (!isManagerForUpdate()) {
+            ['bayanBrowserVersionLogin', 'bayanBrowserVersionSettings'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.remove();
+            });
+            return;
+        }
         if (!document.getElementById('bayan-browser-version-style')) {
             const st = document.createElement('style');
             st.id = 'bayan-browser-version-style';
@@ -325,6 +339,7 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
     } else {
         mountBrowserVersionBadges();
     }
+    setInterval(mountBrowserVersionBadges, 2000);
 
     // 🔔 تنبيه تحديث صغير لنسخة المتصفح: «في تحديث جديد» + زرار «تحديث دلوقتي»،
     // وبعد إعادة التحميل «تم التحديث» ويختفي لوحده. يتبني من JS من غير أكواد في index.html،
@@ -351,6 +366,10 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
         document.head.appendChild(st);
     };
     const showUpdateToast = (text, buttonText, onClick, autoHideMs) => {
+        if (!isManagerForUpdate()) {
+            if (updateToastEl) updateToastEl.style.display = 'none';
+            return null;
+        }
         ensureUpdateToastStyle();
         if (!updateToastEl) {
             updateToastEl = document.createElement('div');
@@ -380,6 +399,7 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
         window.location.reload();
     };
     const applyUpdateNow = () => {
+        if (!isManagerForUpdate()) return;
         if (hasOpenCart()) {
             showUpdateToast('في تحديث جديد، هيتطبق بعد ما تخلص العملية الحالية', null, null, 0);
             const waitCart = setInterval(() => {
@@ -407,7 +427,7 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
                 console.log('Service Worker: Registered ✅');
                 // ⚡ فحص تحديث فوري: عند الفتح، وعند العودة للتطبيق، وكل 3 ثوانٍ والتطبيق ظاهر
                 // (الفحص طلب صغير لملف الـSW فقط؛ والتطبيق مخفي لا فحص حتى لا نغرق الشبكة)
-                const checkForUpdate = () => { reg.update().catch(() => { }); };
+                const checkForUpdate = () => { if (isManagerForUpdate()) reg.update().catch(() => { }); };
                 checkForUpdate();
                 setInterval(() => {
                     if (document.visibilityState === 'visible') checkForUpdate();
@@ -427,8 +447,8 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
                     installing.addEventListener('statechange', () => {
                         if (installing.state === 'installed' && navigator.serviceWorker.controller) {
                             waitingWorker = installing;
+                            // ما نفعّلش النسخة الجديدة لوحدها: المدير بس هو اللي يدوس «تحديث دلوقتي»
                             showUpdateToast('في تحديث جديد', 'تحديث دلوقتي', applyUpdateNow, 0);
-                            installing.postMessage({ type: 'SKIP_WAITING' });
                         }
                     });
                 });
@@ -439,7 +459,7 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
     // إعادة تحميل مرة واحدة عند تنشيط SW الجديد، مع تأجيلها لو فيه عملية بيع/شراء/مرتجع جارية
     // (سلة فيها أصناف) حتى لا تنقطع العملية فجأة؛ تتم تلقائياً أول ما السلة تفضى
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (refreshing) return;
+        if (refreshing || !isManagerForUpdate()) return;
         if (!hasOpenCart()) { reloadForUpdate(); return; }
         showUpdateToast('في تحديث جديد، هيتطبق بعد ما تخلص العملية الحالية', null, null, 0);
         const waitCart = setInterval(() => {
