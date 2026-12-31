@@ -1064,7 +1064,6 @@
                 );
                 CREATE INDEX IF NOT EXISTS idx_prod_barcode ON products(barcode);
                 CREATE INDEX IF NOT EXISTS idx_prod_name ON products(name);
-                CREATE INDEX IF NOT EXISTS idx_prod_category ON products(category);
                 CREATE INDEX IF NOT EXISTS idx_prod_stock ON products(stock);
                 CREATE INDEX IF NOT EXISTS idx_prod_raw_model ON products(json_extract(raw_json, '$.model'));
                 CREATE INDEX IF NOT EXISTS idx_prod_store ON products(json_extract(raw_json, '$.showInStore'));
@@ -1223,13 +1222,9 @@
                         INSERT OR REPLACE INTO transactions_mig SELECT CAST(id AS TEXT), invoiceId, COALESCE(originalInvoiceId, ''), dateISO, time, type, partner, partnerId, total, paidAmount, remaining, method, cashier, COALESCE(salesperson, ''), warehouse, COALESCE(status, ''), COALESCE(terminal, ''), isInvoiceHead, COALESCE(priceLevel, ''), COALESCE(profit, 0), COALESCE(invoiceDiscount, 0), COALESCE(invoiceExtra, 0), raw_json FROM transactions;
                         DROP TABLE transactions;
                         ALTER TABLE transactions_mig RENAME TO transactions;
-                        CREATE INDEX IF NOT EXISTS idx_tx_invoiceId ON transactions(invoiceId);
                         CREATE INDEX IF NOT EXISTS idx_tx_date_type_status ON transactions(dateISO, type, status);
                         CREATE INDEX IF NOT EXISTS idx_tx_type_status_date ON transactions(type, status, dateISO);
                         CREATE INDEX IF NOT EXISTS idx_tx_partner_date ON transactions(partner, dateISO);
-                        CREATE INDEX IF NOT EXISTS idx_tx_wh_date ON transactions(warehouse, dateISO);
-                        CREATE INDEX IF NOT EXISTS idx_tx_date_cashier ON transactions(dateISO, cashier);
-                        CREATE INDEX IF NOT EXISTS idx_tx_isHead ON transactions(isInvoiceHead);
                     `);
                 }
             } catch (migErr) {
@@ -1237,11 +1232,9 @@
             }
 
             try {
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_invoiceId ON transactions(invoiceId);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_date_type_status ON transactions(dateISO, type, status);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_type_status_date ON transactions(type, status, dateISO);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_wh_date_status_type ON transactions(warehouse, dateISO, status, type);");
-                this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_orig_inv ON transactions(originalInvoiceId);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_isHead_date_type ON transactions(isInvoiceHead, dateISO, type);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_cashier_date ON transactions(cashier, dateISO);");
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_wh_head_date ON transactions(warehouse, isInvoiceHead, dateISO);");
@@ -1419,7 +1412,6 @@
                 );
                 CREATE INDEX IF NOT EXISTS idx_ti_invoiceId ON transaction_items(invoiceId);
                 CREATE INDEX IF NOT EXISTS idx_ti_tx_id ON transaction_items(tx_id);
-                CREATE INDEX IF NOT EXISTS idx_ti_barcode ON transaction_items(barcode);
                 CREATE INDEX IF NOT EXISTS idx_ti_barcode_date ON transaction_items(barcode, dateISO DESC, time DESC);
                 CREATE INDEX IF NOT EXISTS idx_ti_wh_barcode ON transaction_items(warehouse, barcode);
                 CREATE INDEX IF NOT EXISTS idx_ti_prod_wh_date ON transaction_items(productName, warehouse, dateISO);
@@ -1434,8 +1426,6 @@
             try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_status_date ON transaction_items(status, dateISO);"); } catch (_) { }
             try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_productId_date ON transaction_items(productId, dateISO DESC);"); } catch (_) { }
             try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_partner_date ON transaction_items(partner, dateISO DESC);"); } catch (_) { }
-            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_prod_date ON transaction_items(productName, dateISO DESC) WHERE status != 'void';"); } catch (_) { }
-            try { this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_barcode_date ON transaction_items(barcode, dateISO DESC) WHERE status != 'void';"); } catch (_) { }
 
             // 3. جدول الحسابات (العملاء والموردين)
             this.db.run(`
@@ -1723,8 +1713,6 @@
                         } catch (_) { }
                         this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_productId_date ON transaction_items(productId, dateISO DESC);");
                         this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_partner_date ON transaction_items(partner, dateISO DESC);");
-                        this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_prod_date ON transaction_items(productName, dateISO DESC) WHERE status != 'void';");
-                        this.db.run("CREATE INDEX IF NOT EXISTS idx_ti_active_barcode_date ON transaction_items(barcode, dateISO DESC) WHERE status != 'void';");
                         this.db.run("INSERT OR REPLACE INTO settings (id, value) VALUES ('indexes_tuned_v521_done', '1');");
                     });
                     try { this.db.run("ANALYZE;"); } catch (_) { }
@@ -1758,6 +1746,64 @@
                 }
             } catch (idxTune528Err) {
                 console.warn("[SQLite] Index tuning v5.2.8 notice:", idxTune528Err.message);
+            }
+
+            // ⚡ تخفيف قاعدة البيانات لمرة واحدة (db_slim_v1) — قياس صناعي 100 ألف فاتورة قبل/بعد:
+            // - حذف فهارس شبه مكررة بس اللي قياسها ما بطّأش أي بحث/تقرير (كل واحد له بديل أوسع بيخدم نفس الاستعلام).
+            //   اتساب idx_tx_partner_date لأن حذفه بطّأ كشف الحساب، وidx_ti_prod_date احتياطياً لحركة الصنف شاملة الملغي.
+            // - بنود رأس الفاتورة ما تتخزنش مرتين: تتشال من raw_json بس لو بنودها موجودة فعلاً في transaction_items.
+            // - مفاتيح مكررة مع أعمدة صريحة تتشال من raw_json. من غير VACUUM تلقائي عشان أول فتح ما يبقاش تقيل؛
+            //   المساحة الفاضية بتتستخدم في البيانات الجديدة والنسخ الاحتياطية بتطلع أصغر.
+            try {
+                let dbSlimDone = false;
+                if (this.isNative && this.nativeDb) {
+                    const slimRow = this.nativeDb.prepare("SELECT value FROM settings WHERE id = 'db_slim_v1_done'").get();
+                    if (slimRow && String(slimRow.value) === '1') dbSlimDone = true;
+                } else {
+                    const slimRes = this.db.exec("SELECT value FROM settings WHERE id = 'db_slim_v1_done'");
+                    if (slimRes && slimRes[0] && slimRes[0].values && slimRes[0].values.length > 0 && String(slimRes[0].values[0][0]) === '1') {
+                        dbSlimDone = true;
+                    }
+                }
+                if (!dbSlimDone) {
+                    this.runInTransaction(() => {
+                        const dropSlim = [
+                            'idx_tx_invoiceId', 'idx_tx_isHead', 'idx_tx_orig_inv',
+                            'idx_tx_wh_date', 'idx_tx_date_cashier',
+                            'idx_ti_barcode', 'idx_ti_active_prod_date', 'idx_ti_active_barcode_date',
+                            'idx_prod_category'
+                        ];
+                        for (const dName of dropSlim) {
+                            try { this.db.run(`DROP INDEX IF EXISTS ${dName};`); } catch (_) { }
+                        }
+                        this.db.run(`
+                            UPDATE transactions
+                            SET raw_json = json_remove(raw_json, '$.items', '$.priceLevel', '$.profit', '$.invoiceDiscount', '$.invoiceExtra', '$.date', '$.customer', '$.client', '$.paymentMethod', '$.salesPerson', '$.seller')
+                            WHERE isInvoiceHead = 1
+                              AND json_type(raw_json, '$.items') = 'array'
+                              AND json_array_length(raw_json, '$.items') > 0
+                              AND (SELECT COUNT(*) FROM transaction_items ti WHERE ti.tx_id = transactions.id) >= json_array_length(raw_json, '$.items');
+                        `);
+                        this.db.run(`
+                            UPDATE transactions
+                            SET raw_json = json_remove(raw_json, '$.priceLevel', '$.profit', '$.invoiceDiscount', '$.invoiceExtra', '$.date', '$.customer', '$.client', '$.paymentMethod', '$.salesPerson', '$.seller')
+                            WHERE (isInvoiceHead IS NULL OR isInvoiceHead != 1)
+                              AND raw_json LIKE '%"priceLevel"%';
+                        `);
+                        try {
+                            this.db.run(`
+                                UPDATE transaction_items
+                                SET raw_json = json_remove(raw_json, '$.productId')
+                                WHERE productId IS NOT NULL AND productId != ''
+                                  AND json_extract(raw_json, '$.productId') IS NOT NULL;
+                            `);
+                        } catch (_) { }
+                        this.db.run("INSERT OR REPLACE INTO settings (id, value) VALUES ('db_slim_v1_done', '1');");
+                    });
+                    try { this.db.run("PRAGMA optimize;"); } catch (_) { }
+                }
+            } catch (dbSlimErr) {
+                console.warn("[SQLite] DB slim v1 notice:", dbSlimErr.message);
             }
 
             // ⚡ هجرة سريعة لمرة واحدة لتعبئة originalInvoiceId الصريح لأي مرتجع قديم (لتفعيل فهرس idx_tx_orig_inv بنسبة 100%)
@@ -2289,7 +2335,8 @@
          * ⚡ المزامنة التلقائية اللحظية لبنود الفاتورة داخل جدول transaction_items المفهرس مع منع التكرار
          */
         _syncTransactionItems(item, optCachedStmts = null) {
-            if (!this.db || !item || !item.id) return;
+            if (!this.db || !item || !item.id) return 0;
+            let insertedItems = 0;
 
             // 🛑 استبعاد سندات الصرف والقبض والمصروفات المالية من جدول بنود البضاعة لمنع تلوث حركة وأرباح الأصناف
             const txType = String(item.type || '').trim();
@@ -2313,7 +2360,7 @@
                         delStmt.free();
                     }
                 } catch (_) { }
-                return;
+                return 0;
             }
 
             let delStmt = optCachedStmts ? optCachedStmts.delTiStmt : null;
@@ -2384,6 +2431,7 @@
                             discount, addition, total, profit, warehouse, String(line.status || txStatus || ''),
                             lineRawJson
                         ]));
+                        insertedItems++;
                     }
                 }
                 // الحالة 2: السجل نفسه يمثل سطراً لصنف مفرد
@@ -2415,6 +2463,7 @@
                         discount, addition, total, profit, warehouse, txStatus,
                         singleRawJson
                     ]));
+                    insertedItems++;
                 }
             } catch (tiErr) {
                 console.warn("[SQLite] _syncTransactionItems notice:", tiErr.message);
@@ -2424,6 +2473,7 @@
                     if (insStmt) try { insStmt.free(); } catch (e) { }
                 }
             }
+            return insertedItems;
         }
 
         /**
@@ -2705,8 +2755,14 @@
                         const cleanSalesperson = String(item.salesperson || item.salesPerson || item.seller || '');
                         const cleanStatus = String(item.status || '');
 
-                        let rawJson = this._extractExtraFields(item, ['id', 'invoiceId', 'originalInvoiceId', 'dateISO', 'time', 'type', 'partner', 'partnerId', 'total', 'paidAmount', 'remaining', 'method', 'cashier', 'user', 'salesperson', 'warehouse', 'status', 'isInvoiceHead']);
+                        // مزامنة البنود أولاً: بنود رأس الفاتورة ما تتخزنش مرتين (رأس + جدول بنود)
+                        // إلا لو المزامنة ما أكدتش حفظ كل البنود، ساعتها تفضل في الرأس كأمان.
+                        const syncedItems = this._syncTransactionItems(item);
+                        let rawJson = this._extractExtraFields(item, ['id', 'invoiceId', 'originalInvoiceId', 'dateISO', 'date', 'time', 'type', 'partner', 'customer', 'client', 'partnerId', 'total', 'paidAmount', 'remaining', 'method', 'paymentMethod', 'cashier', 'user', 'salesperson', 'salesPerson', 'seller', 'warehouse', 'status', 'isInvoiceHead', 'priceLevel', 'profit', 'invoiceDiscount', 'invoiceExtra']);
                         if (typeof rawJson === 'object' && rawJson !== null) {
+                            if (Array.isArray(item.items) && item.items.length > 0 && syncedItems >= item.items.length) {
+                                delete rawJson.items;
+                            }
                             try { rawJson = JSON.stringify(rawJson); } catch (e) { rawJson = '{}'; }
                         } else if (typeof rawJson !== 'string') {
                             rawJson = String(rawJson || '{}');
@@ -2745,7 +2801,6 @@
                             rawJson
                         ]));
                         stmt.free();
-                        this._syncTransactionItems(item);
                     });
                 } else if (tableName === 'transaction_items') {
                     const rawJson = this._extractExtraFields(item, [
@@ -2979,8 +3034,12 @@
                                 const cleanSalesperson = String(item.salesperson || item.salesPerson || item.seller || '');
                                 const cleanStatus = String(item.status || '');
 
-                                let rawJson = this._extractExtraFields(item, ['id', 'invoiceId', 'originalInvoiceId', 'dateISO', 'time', 'type', 'partner', 'partnerId', 'total', 'paidAmount', 'remaining', 'method', 'cashier', 'user', 'salesperson', 'warehouse', 'status', 'isInvoiceHead']);
+                                const syncedItems = this._syncTransactionItems(item, cachedStmts);
+                                let rawJson = this._extractExtraFields(item, ['id', 'invoiceId', 'originalInvoiceId', 'dateISO', 'date', 'time', 'type', 'partner', 'customer', 'client', 'partnerId', 'total', 'paidAmount', 'remaining', 'method', 'paymentMethod', 'cashier', 'user', 'salesperson', 'salesPerson', 'seller', 'warehouse', 'status', 'isInvoiceHead', 'priceLevel', 'profit', 'invoiceDiscount', 'invoiceExtra']);
                                 if (typeof rawJson === 'object' && rawJson !== null) {
+                                    if (Array.isArray(item.items) && item.items.length > 0 && syncedItems >= item.items.length) {
+                                        delete rawJson.items;
+                                    }
                                     try { rawJson = JSON.stringify(rawJson); } catch (e) { rawJson = '{}'; }
                                 } else if (typeof rawJson !== 'string') {
                                     rawJson = String(rawJson || '{}');
@@ -3017,8 +3076,6 @@
                                     cleanInvExtra,
                                     rawJson
                                 ]));
-
-                                this._syncTransactionItems(item, cachedStmts);
                             }
                         } else if (tableName === 'transaction_items') {
                             mainStmt = this.db.prepare(`INSERT OR REPLACE INTO transaction_items (id, tx_id, invoiceId, dateISO, time, type, partner, barcode, productName, size, color, qty, price, cost, discount, addition, total, profit, warehouse, status, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`);

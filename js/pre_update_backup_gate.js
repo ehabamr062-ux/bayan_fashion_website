@@ -7,7 +7,7 @@
 (function initPreUpdateBackupGate(root) {
     'use strict';
 
-    var TARGET_VERSION = '5.2.79';
+    var TARGET_VERSION = '5.2.80';
     var state = {
         version: TARGET_VERSION,
         status: 'pending',
