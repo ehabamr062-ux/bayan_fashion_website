@@ -39,7 +39,7 @@ test('restore verifies fully and rolls back, safety copy is clean', () => {
 });
 
 test('browser version bumped, desktop version untouched', () => {
-  assert.match(read('service-worker.js'), /bayan-pos-v5.2.142/);
-  assert.match(read('js/core.js'), /BAYAN_BROWSER_VERSION = '5.2.142'/);
+  assert.match(read('service-worker.js'), /bayan-pos-v5.2.143/);
+  assert.match(read('js/core.js'), /BAYAN_BROWSER_VERSION = '5.2.143'/);
   assert.match(read('version.json'), /"version": "5\.2\.80"/);
 });

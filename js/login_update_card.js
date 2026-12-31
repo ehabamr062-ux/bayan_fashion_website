@@ -338,13 +338,19 @@
 (function initNewYearLoginCelebration() {
     'use strict';
     if (typeof window === 'undefined' || window.__bayanNewYearShown) return;
-    try { if (localStorage.getItem('bayan_new_year_2027_shown')) return; } catch (e) { /* أكمل بعلم الصفحة */ }
+    /* مفتاح جديد: العلم القديم اتحرق عند ناس الاحتفال اشتغل عندهم أثناء
+       تحميل/تحديث تقيل وما شافوهوش، فالمرة الواحدة تبدأ من النسخة دي. */
+    try { if (localStorage.getItem('bayan_new_year_2027_shown_v2')) return; } catch (e) { /* أكمل بعلم الصفحة */ }
 
     function start() {
         var login = document.getElementById('loginModal');
-        if (!login || getComputedStyle(login).display === 'none') return false;
+        if (document.hidden || !login || login.classList.contains('hidden')) return false;
+        var cs = getComputedStyle(login);
+        var rect = login.getBoundingClientRect();
+        if (cs.display === 'none' || cs.visibility === 'hidden' || !rect.width || !rect.height) return false;
         window.__bayanNewYearShown = true;
-        try { localStorage.setItem('bayan_new_year_2027_shown', '1'); } catch (e) { /* مرة واحدة في الصفحة على الأقل */ }
+        /* العلم بيتحط بعد ما الاحتفال يخلص فعلاً، مش أول ما يبدأ،
+           عشان لو الصفحة اتقفلت أو التحديث عاد التحميل ما تتحرقش المرة. */
 
         var style = document.createElement('style');
         style.textContent =
@@ -415,6 +421,7 @@
             });
             if (t < 6100) requestAnimationFrame(frame);
             else {
+                try { localStorage.setItem('bayan_new_year_2027_shown_v2', '1'); } catch (e) { /* مرة واحدة في الصفحة على الأقل */ }
                 wrap.classList.add('ny-out');
                 setTimeout(function () { wrap.remove(); style.remove(); removeEventListener('resize', resize); }, 850);
             }
@@ -424,8 +431,10 @@
         return true;
     }
 
+    /* استنى شاشة الدخول تبان فعلاً مهما التحميل/التحديث أخد وقت
+       (كان بيقف بعد 10 ثواني والقاعدة الكبيرة بتاخد دقايق). */
     var tries = 0;
     var timer = setInterval(function () {
-        if (start() || ++tries > 40) clearInterval(timer);
-    }, 250);
+        if (start() || ++tries > 2250) clearInterval(timer);
+    }, 400);
 })();

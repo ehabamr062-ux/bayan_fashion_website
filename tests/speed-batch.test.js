@@ -40,7 +40,7 @@ test('report covering index, scaled detail lists, minute-gated clock', () => {
 });
 
 test('versions bumped together', () => {
-  assert.match(read('service-worker.js'), /bayan-pos-v5.2.142/);
-  assert.match(read('js/core.js'), /BAYAN_BROWSER_VERSION = '5.2.142'/);
+  assert.match(read('service-worker.js'), /bayan-pos-v5.2.143/);
+  assert.match(read('js/core.js'), /BAYAN_BROWSER_VERSION = '5.2.143'/);
   assert.match(read('version.json'), /"version": "5\.2\.80"/);
 });
