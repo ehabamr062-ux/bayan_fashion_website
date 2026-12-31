@@ -64,7 +64,7 @@ window._createPreRestoreSafetyBackup = _createPreRestoreSafetyBackup;
 
 // كارت الموظف في JSON: إنشاء الجداول وكتابتها بأعمدتها الحقيقية (bulkPut العام يفترض raw_json فلا يناسبها)
 function _ensureEmployeeTablesForRestore(d) {
-    d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT, attendance_pin_hash TEXT, photo_data TEXT, linked_user_id TEXT, linked_account_name TEXT);`);
+    d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT, attendance_pin_hash TEXT, photo_data TEXT, linked_user_id TEXT, linked_account_name TEXT, friday_shift_start TEXT, friday_shift_end TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, work_date TEXT NOT NULL, check_in TEXT, check_out TEXT, late_minutes INTEGER DEFAULT 0, deduction REAL DEFAULT 0, note TEXT, status TEXT DEFAULT 'present');`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_manual_purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_at TEXT, updated_at TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS salespeople (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);`);
@@ -78,6 +78,8 @@ function _ensureEmployeeTablesForRestore(d) {
         if (!cols.includes('photo_data')) d.run('ALTER TABLE employees ADD COLUMN photo_data TEXT;');
         if (!cols.includes('linked_user_id')) d.run('ALTER TABLE employees ADD COLUMN linked_user_id TEXT;');
         if (!cols.includes('linked_account_name')) d.run('ALTER TABLE employees ADD COLUMN linked_account_name TEXT;');
+        if (!cols.includes('friday_shift_start')) d.run('ALTER TABLE employees ADD COLUMN friday_shift_start TEXT;');
+        if (!cols.includes('friday_shift_end')) d.run('ALTER TABLE employees ADD COLUMN friday_shift_end TEXT;');
         const adjSt=d.prepare('PRAGMA table_info(employee_adjustments);'); const adjCols=[];
         while(adjSt.step()) adjCols.push(adjSt.getAsObject().name);
         adjSt.free();
@@ -156,8 +158,8 @@ function _restoreEmployeeTables(data) {
                 else seenLinkedAccounts.add(linkedAccountName);
             }
             d.run(
-                'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,attendance_pin_hash,photo_data,linked_user_id,linked_account_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
-                [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null, e.attendance_pin_hash||null, _cleanEmployeePhoto(e.photo_data), linkedUserId, linkedAccountName]);
+                'INSERT INTO employees (id,name,monthly_salary,shift_start,work_hours,commission_pct,is_active,created_at,updated_at,late_grace_minutes,weekly_off_day,hourly_rate,pay_mode,salesperson_name,attendance_pin_hash,photo_data,linked_user_id,linked_account_name,friday_shift_start,friday_shift_end) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+                [e.id, String(e.name), Number(e.monthly_salary)||0, e.shift_start||'09:00', Number(e.work_hours)||8, Number(e.commission_pct)||0, e.is_active==null?1:Number(e.is_active), e.created_at||null, e.updated_at||null, Number(e.late_grace_minutes)||0, e.weekly_off_day==null?5:Number(e.weekly_off_day), Number(e.hourly_rate)||0, e.pay_mode||'monthly', e.salesperson_name||null, e.attendance_pin_hash||null, _cleanEmployeePhoto(e.photo_data), linkedUserId, linkedAccountName, e.friday_shift_start||null, e.friday_shift_end||null]);
         });
     }
     if (Array.isArray(data.employeeAttendance)) {
