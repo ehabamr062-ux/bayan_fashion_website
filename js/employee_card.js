@@ -87,8 +87,8 @@
                 const el = document.getElementById(id);
                 if (el) el.innerHTML = '';
             });
-        const ov = document.getElementById('empCardOverlay');
-        if (ov) ov.classList.remove('open');
+        const ov = document.getElementById('employee-card-section');
+        if (ov) { ov.classList.remove('open'); ov.classList.add('hidden'); }
     }
     function requireEmployeeCardAccess() {
         if (canViewEmployeeCard()) return true;
@@ -1174,7 +1174,7 @@
         attendanceToast(action === 'in'
             ? 'اتسجل دخولك الساعة ' + fmtTime12(time) + ' ✅'
             : 'اتسجل خروجك الساعة ' + fmtTime12(time) + ' ✅', 'success');
-        const cardOverlay = document.getElementById('empCardOverlay');
+        const cardOverlay = document.getElementById('employee-card-section');
         if (cardOverlay && cardOverlay.classList.contains('open')) renderList();
     }
 
@@ -2674,9 +2674,9 @@
         const st = document.createElement('style');
         st.id = 'empCardStyles';
         st.textContent = `
-        #empCardOverlay{position:fixed;inset:0;z-index:99990;background:rgba(2,6,23,.55);display:none;overflow:auto;padding:14px;box-sizing:border-box;font-family:inherit}
-        #empCardOverlay.open{display:block}
-        .emp-wrap{max-width:980px;margin:0 auto;background:#ffffff;color:#0f172a;border-radius:18px;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+        #employee-card-section{position:relative;width:100%;flex:1;background:#f1f5f9;display:none;overflow:visible;padding:0;box-sizing:border-box;font-family:inherit}
+        #employee-card-section.open{display:block}
+        .emp-wrap{max-width:none;width:100%;margin:0;background:#ffffff;color:#0f172a;border-radius:18px;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
         body.dark-mode .emp-wrap{background:#0f172a;color:#f1f5f9}
         .emp-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
         .emp-title{font-size:1.35rem;font-weight:950}
@@ -2784,7 +2784,7 @@
         .emp-paymode label{flex-direction:row !important;align-items:center;gap:7px;cursor:pointer}
         .emp-paymode input{width:22px;height:22px;accent-color:#0284c7}
         /* كارت الموظف: أقسام واضحة وكلام قليل ومساحات مريحة */
-        .emp-wrap{max-width:1040px}
+        .emp-wrap{max-width:none}
         .emp-card{border-radius:16px;padding:16px}
         .emp-chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 11px;font-size:.82rem;font-weight:950;line-height:1.5;white-space:nowrap}
         .emp-chip-inside{background:#dcfce7;color:#166534}
@@ -2822,7 +2822,7 @@
         .emp-btn{min-height:44px}
         .emp-btn:focus-visible,.emp-form input:focus-visible,.emp-form select:focus-visible,.emp-att-grid input:focus-visible,.emp-att-grid select:focus-visible{outline:3px solid #38bdf8;outline-offset:2px}
         @media (max-width:640px){
-            #empCardOverlay{padding:8px}
+            #employee-card-section{padding:8px}
             .emp-wrap{padding:12px;border-radius:14px}
             .emp-grid{grid-template-columns:1fr}
             .emp-actions .emp-btn{flex:1 1 42%}
@@ -2832,7 +2832,7 @@
             .emp-report-tools .emp-btn{flex:1 1 42%}
         }
         /* ===== إعادة تصميم موحدة لكارت الموظف كله: مربعات منتظمة وكلام قليل ===== */
-        #empCardOverlay *{box-sizing:border-box}
+        #employee-card-section *{box-sizing:border-box}
         .emp-wrap{padding:16px}
         .emp-title{font-size:1.25rem}
         #empManagerTools input,#empManagerTools select,#empManagerTools .emp-btn{height:48px;box-sizing:border-box}
@@ -2960,19 +2960,51 @@
             #empManagerTools label{flex:1 1 42%}
             #empManagerTools .emp-btn{flex:1 1 42%}
         }
+        /* ===== قسم كامل ملء الشاشة زي باقي أقسام البرنامج ===== */
+        #employee-card-section{position:relative;inset:auto;z-index:auto;padding:0;background:#f1f5f9;overflow:visible;width:100%;flex:1}
+        body.dark-mode #employee-card-section{background:#020617}
+        #employee-card-section .emp-wrap{max-width:none;width:100%;min-height:100%;margin:0;border-radius:0;box-shadow:none;padding:0 22px 26px;background:#f1f5f9}
+        body.dark-mode #employee-card-section .emp-wrap{background:#020617}
+        .emp-head{position:sticky;top:0;z-index:20;margin:0 -22px;padding:14px 22px;background:#ffffff;border-bottom:1.5px solid #e2e8f0;box-shadow:0 2px 12px rgba(15,23,42,.06)}
+        body.dark-mode .emp-head{background:#0f172a;border-color:#334155}
+        .emp-title{font-size:1.45rem}
+        .emp-back-btn{background:#0f172a;color:#fff;min-width:110px}
+        body.dark-mode .emp-back-btn{background:#e2e8f0;color:#0f172a}
+        .emp-grid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+        .emp-card{background:#ffffff;box-shadow:0 2px 10px rgba(15,23,42,.05)}
+        body.dark-mode .emp-card{background:#0f172a}
+        .emp-detail{background:#ffffff;box-shadow:0 2px 10px rgba(15,23,42,.05)}
+        body.dark-mode .emp-detail{background:#0f172a}
+        .emp-totals{grid-template-columns:repeat(auto-fit,minmax(175px,1fr))}
+        .emp-table-wrap .emp-table{min-width:760px}
+        .emp-table{font-size:.95rem}
+        @media (min-width:1200px){
+            .emp-fields-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+            .emp-report-tools,.emp-att-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+        }
+        @media (max-width:640px){
+            #employee-card-section{padding:0}
+            #employee-card-section .emp-wrap{padding:0 10px 18px;border-radius:0}
+            .emp-head{margin:0 -10px;padding:12px 10px}
+            .emp-title{font-size:1.2rem}
+            .emp-grid{grid-template-columns:1fr}
+            .emp-table-wrap .emp-table{min-width:640px}
+        }
         `;
         document.head.appendChild(st);
     }
 
     function ensureOverlay() {
         injectStyles();
-        let ov = document.getElementById('empCardOverlay');
+        let ov = document.getElementById('employee-card-section') || document.getElementById('employee-card-section');
         if (ov) return ov;
         ov = document.createElement('div');
-        ov.id = 'empCardOverlay';
+        ov.id = 'employee-card-section';
+        ov.className = 'section-view hidden';
+        ov.setAttribute('data-emp-card-section', '1');
         ov.innerHTML = `<div class="emp-wrap" dir="rtl">
             <div class="emp-head">
-                <div class="emp-title">🪪 كارت موظف</div>
+                <div class="emp-title">🪪 كارت الموظفين</div>
                 <div id="empManagerTools" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"></div>
             </div>
             <div id="empAddEmployeeBar"></div>
@@ -2982,7 +3014,9 @@
             <div id="empCardDetail"></div>
             <div id="empCardList"></div>
         </div>`;
-        document.body.appendChild(ov);
+        let host = null;
+        try { host = document.querySelector('.main-container'); } catch (e) { host = null; }
+        (host || document.body).appendChild(ov);
         return ov;
     }
 
@@ -3050,7 +3084,7 @@
         if (!isManager()) {
             if (addBar) addBar.innerHTML = '';
             if (searchBar) searchBar.innerHTML = '';
-            tools.innerHTML = '<button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardClose()">✕ إغلاق</button>';
+            tools.innerHTML = '<button type="button" class="emp-btn emp-back-btn" onclick="window.empCardClose()">↩️ رجوع</button>';
             return;
         }
         if (addBar) {
@@ -3078,7 +3112,7 @@
                 <input type="date" id="empAllTo" value="${esc(period.to)}" style="padding:8px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit">
             </label>
             <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardPrintAll()">🖨️ تقرير كل الموظفين</button>
-            <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardClose()">✕ إغلاق</button>`;
+            <button type="button" class="emp-btn emp-back-btn" onclick="window.empCardClose()">↩️ رجوع</button>`;
     }
 
     function nowStatusChip(empId) {
@@ -3190,19 +3224,45 @@
         openPrintWindow('كشف مرتب ' + emp.name + ' ' + period.label, buildEmployeeSlipHtml(emp, period, pay));
     };
 
+    // قسم كامل بتبويب «كارت الموظفين» فوق زي البيع والمخازن والفواتير
+    window.canViewEmployeeCardSection = canViewEmployeeCard;
+    window.renderEmployeeCardSection = function () {
+        if (!canViewEmployeeCard()) { clearEmployeeCardDom(); return false; }
+        const sec = ensureOverlay();
+        sec.classList.add('open');
+        sec.classList.remove('hidden');
+        const list = document.getElementById('empCardList');
+        if (!list || !list.innerHTML) renderList();
+        return true;
+    };
+    window.empCardTabClosed = function () {
+        window.empCardPinCancel();
+        clearEmployeeCardDom();
+    };
     window.openEmployeeCard = function () {
         if (!requireEmployeeCardAccess()) return false;
         // المدير بس يصلح سندات سلف ناقصة بعد استعادة، من غير تكرار.
         if (isManager()) { try { reconcileAdjustmentVouchers(); reconcileSalaryPayoutVouchers(); } catch (e) { console.error('[EmployeeCard voucher reconcile]', e); } }
-        ensureOverlay().classList.add('open');
+        ensureOverlay();
         document.getElementById('empCardForm').innerHTML = '';
         document.getElementById('empCardDetail').innerHTML = '';
         window.empCardPinCancel();
+        if (typeof window.switchSection === 'function') {
+            window.switchSection('employee-card');
+        }
+        const sec = ensureOverlay();
+        sec.classList.add('open');
+        sec.classList.remove('hidden');
         renderList();
+        return true;
     };
     window.empCardClose = function () {
         window.empCardPinCancel();
-        clearEmployeeCardDom();
+        if (typeof window.closeCurrentSectionTab === 'function') {
+            window.closeCurrentSectionTab('employee-card');
+        } else {
+            clearEmployeeCardDom();
+        }
     };
 
     // undefined = الصورة الحالية تفضل، نص = صورة جديدة مصغرة، null = حذف الصورة
@@ -4605,7 +4665,7 @@
         tile.setAttribute('style', 'flex:1;height:95px;min-width:0;cursor:pointer;position:relative');
         tile.innerHTML = `<span aria-label="جديد" style="position:absolute;top:6px;inset-inline-start:6px;background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;font-size:0.6rem;font-weight:900;letter-spacing:0.06em;line-height:1;padding:3px 7px;border-radius:999px;box-shadow:0 2px 6px rgba(220,38,38,0.45);pointer-events:none">NEW</span>
             <span class="icon" style="font-size:26px;line-height:1">🪪</span>
-            <span class="label" style="font-size:0.95rem;font-weight:800">كارت موظف</span>`;
+            <span class="label" style="font-size:0.95rem;font-weight:800">كارت الموظفين</span>`;
         tile.addEventListener('click', window.openEmployeeCard);
         settingsTile.parentNode.insertBefore(tile, settingsTile);
         syncEmployeeCardTileVisibility();
