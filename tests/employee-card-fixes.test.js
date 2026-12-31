@@ -215,3 +215,82 @@ test('وش الكارت مبسط: أقسام زيادة مقفولة بسهم و
   assert.match(src, /حضور الجمعة \(اختياري\)/);
   assert.match(src, /خروج الجمعة \(اختياري\)/);
 });
+
+test('سلفة ومشتريات اليوم في جدول الأيام: سلف 500 يوم 8 و500 يوم 20 ومشتريات في يومها', async () => {
+  const { db, api } = await makeSandbox();
+  const emp = addEmp(db, 1, { fridayIn: '16:00', fridayOut: '21:00' });
+  db.run("UPDATE employees SET linked_account_name='ولاء' WHERE id=1;");
+  db.run("INSERT INTO accounts (id,name,type) VALUES (1,'ولاء','عميل');");
+  const emp2 = rows(db, 'SELECT * FROM employees WHERE id=1;')[0];
+  // سلف العميل: 500 يوم 2026-12-08 و500 يوم 2026-12-20
+  db.run(`INSERT INTO employee_adjustments (employee_id,adj_date,adj_type,amount,note)
+    VALUES (1,'2026-12-08','advance',500,''),(1,'2026-12-20','advance',500,''),(1,'2026-12-20','bonus',100,'');`);
+  // مشتريات آجلة على الحساب يوم 10 بقيمة 300 (مدفوع 50 فعلى الحساب 250)
+  db.run(`INSERT INTO transactions (id,invoiceId,dateISO,type,partner,total,paidAmount,remaining,method,status)
+    VALUES ('t1','101','2026-12-10T12:00:00','بيع','ولاء',300,50,250,'آجل','done'),
+           ('t2','102','2026-12-15T12:00:00','بيع','ولاء',200,0,200,'آجل','done');`);
+  // بند شراء يدوي بتاريخه يوم 12
+  const period = { from: '2026-12-01', to: '2026-12-31', preset: 'custom', label: 'شهر 2026-12' };
+  api.saveManualPurchaseDrafts(1, period, [{ amount: 150, note: 'حذاء', date: '2026-12-12' }]);
+  const drafts = api.listManualPurchaseDrafts(1, period);
+  assert.equal(drafts[0].date, '2026-12-12');
+  const dm = api.dayMoneyByDate(emp2, period);
+  assert.equal(dm.byDate['2026-12-08'].advance, 500);
+  assert.equal(dm.byDate['2026-12-20'].advance, 500);
+  assert.equal(dm.advanceTotal, 1000);
+  assert.equal(dm.advanceTotal, api.adjustmentsPeriod(emp2, period).advances);
+  assert.equal(dm.byDate['2026-12-10'].purchases, 250);
+  assert.equal(dm.byDate['2026-12-12'].purchases, 150);
+  assert.equal(dm.byDate['2026-12-15'].purchases, 200);
+  assert.equal(dm.purchasesTotal, 600);
+  assert.equal(dm.accountPurchasesTotal, 450);
+  assert.equal(dm.manualTotal, 150);
+  assert.equal(dm.purchasesTotal, dm.accountPurchasesTotal + dm.manualTotal);
+  // إصلاحات v5.2.126 لسه شغالة: تأخير 11:51 = 41 والجمعة حضور 4
+  assert.equal(api.lateCalc(emp2, '11:51', '2026-12-30').late, 41);
+  assert.equal(api.lateCalc(emp2, '16:00', '2026-12-04').late, 0);
+  assert.equal(api.lateCalc(emp2, '16:28', '2026-12-04').late, 18);
+  // الجدول من غير خانة ساعات فعلية وبخانتي مشتريات وسلفة جنب الخصم
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.doesNotMatch(src, /<th>ساعات فعلية<\/th>/);
+  assert.match(src, /<th>خصم<\/th><th>مشتريات<\/th><th>سلفة<\/th>/);
+});
+
+test('مدير بس من غير ربط بحساب كاشير: كل شغل الكارت يشتغل', async () => {
+  const { db, sandbox, api } = await makeSandbox();
+  // حساب واحد بس في البرنامج: المدير، والموظفة مش مربوطة بأي حساب دخول
+  assert.equal(sandbox.users.length, 1);
+  const emp = addEmp(db, 1, { fridayIn: '16:00', fridayOut: '21:00' });
+  assert.equal(emp.linked_user_id, null);
+  // المدير يشوف القسم دايماً وما تظهرلوش نافذة حضور تلقائي
+  assert.equal(sandbox.window.BayanEmployeeAttendancePrompt.canViewEmployeeCard(), true);
+  assert.equal(api.currentCashierEmployee(), null);
+  sandbox.window.BayanEmployeeAttendancePrompt.show();
+  assert.equal(sandbox.document.getElementById('empAttendancePromptOverlay'), null);
+  // تسجيل يدوي: حاضر بتأخير وغايب وإجازة وتسجيل فترة
+  api.saveAttendance(emp, '2026-12-28', '11:28', '21:00', 'present', 'تعديل المدير');
+  api.saveAttendance(emp, '2026-12-29', null, null, 'absent', 'تعديل المدير');
+  api.saveAttendance(emp, '2026-12-30', null, null, 'leave', 'تعديل المدير');
+  const bulk = api.saveBulkAttendance(emp, '2026-12-01', '2026-12-03', '11:00', '21:00', {});
+  assert.ok(bulk.willSave >= 2);
+  const period = { from: '2026-12-01', to: '2026-12-31', preset: 'custom', label: 'شهر 2026-12' };
+  const rep = api.periodReport(emp, period);
+  assert.ok(rep.presentDays >= 3 && rep.absentDays >= 1 && rep.leaveDays >= 1);
+  assert.equal(api.lateCalc(emp, '11:28', '2026-12-28').late, 18);
+  // سلفة ومكافأة وبند شراء وصرف مرتب وورقة من غير ربط
+  db.run(`INSERT INTO employee_adjustments (employee_id,adj_date,adj_type,amount,note)
+    VALUES (1,'2026-12-08','advance',500,''),(1,'2026-12-20','bonus',100,'');`);
+  api.saveManualPurchaseDrafts(1, period, [{ amount: 150, note: 'حذاء', date: '2026-12-12' }]);
+  const calc = api.salaryPayoutCalc(emp, '2026-12', 0, api.listManualPurchaseDrafts(1, period));
+  assert.ok(calc.cashPaid >= 0);
+  const saved = api.saveSalaryPayoutRecord(1, '2026-12', { payDate: '2026-12-31', deduction: 0, manualItems: api.listManualPurchaseDrafts(1, period) });
+  assert.ok(saved && saved.id);
+  const pay = api.payrollPeriod(emp, '2026-12', false);
+  const slip = api.buildEmployeeSlipHtml(emp, pay.period, pay);
+  assert.match(slip, /ولاء/);
+  assert.match(slip, /سلفة/);
+  // خانة الربط اختيارية وواضح إن من غير ربط عادي
+  const src = fs.readFileSync(path.join(root, 'js/employee_card.js'), 'utf8');
+  assert.match(src, /حساب الدخول المرتبط \(اختياري\)/);
+  assert.match(src, /للحضور التلقائي، ومن غير ربط عادي/);
+});

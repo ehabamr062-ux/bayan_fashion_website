@@ -623,3 +623,31 @@ test('سلف أكبر ومرتجع أكبر من المبيعات وبالساع
   assert.equal(pay.totalDue, 0);
   assertMoney(pay.amountOwed, 90, 'عليه بالساعة بعد سلفة أكبر');
 });
+
+test('ابصم له: المدير يبصم دخول وخروج للموظف من غير ربط حساب وصف الإجمالي كامل', async () => {
+  const { db, sandbox, elements, alerts } = await makeSandbox();
+  const emp = addEmployee(db, sandbox, { id: 21, name: 'ولاء', monthly_salary: 4000,
+    shift_start: '11:00', shift_end: '21:00', work_hours: 10, late_grace_minutes: 10,
+    weekly_off_day: 5, friday_shift_start: '16:00', friday_shift_end: '21:00' });
+  assert.equal(emp.linked_user_id, null);
+  sandbox.window.empCardDetail(emp.id);
+  let html = elements.get('empCardDetail').innerHTML;
+  assert.match(html, /ابصم له — دخول دلوقتي/);
+  assert.match(html, /مش مربوط بحساب \(اختياري\)/);
+  sandbox.window.empCardPunch(emp.id);
+  let att = rows(db, 'SELECT * FROM employee_attendance WHERE employee_id=?;', [emp.id]);
+  assert.equal(att.length, 1);
+  assert.ok(att[0].check_in, 'دخول دلوقتي اتسجل في قاعدة البيانات');
+  assert.equal(att[0].check_out, null);
+  html = elements.get('empCardDetail').innerHTML;
+  assert.match(html, /ابصم له — خروج دلوقتي/);
+  assert.match(html, /اتحفظ يوم .* دخول دلوقتي/);
+  sandbox.window.empCardPunch(emp.id);
+  att = rows(db, 'SELECT * FROM employee_attendance WHERE employee_id=?;', [emp.id]);
+  assert.equal(att.length, 1);
+  assert.ok(att[0].check_out, 'خروج دلوقتي اتسجل في نفس الصف');
+  html = elements.get('empCardDetail').innerHTML;
+  assert.match(html, /ابصم له — دخول دلوقتي/);
+  assert.match(html, /emp-days-total"><th colspan="4">الإجمالي<\/th><th>\d+ دقيقة<\/th>/);
+  assert.deepEqual(alerts, []);
+});

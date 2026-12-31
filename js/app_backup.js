@@ -66,7 +66,7 @@ window._createPreRestoreSafetyBackup = _createPreRestoreSafetyBackup;
 function _ensureEmployeeTablesForRestore(d) {
     d.run(`CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, monthly_salary REAL DEFAULT 0, shift_start TEXT DEFAULT '09:00', work_hours REAL DEFAULT 8, commission_pct REAL DEFAULT 0, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT, late_grace_minutes INTEGER DEFAULT 0, weekly_off_day INTEGER DEFAULT 5, hourly_rate REAL DEFAULT 0, pay_mode TEXT DEFAULT 'monthly', salesperson_name TEXT, attendance_pin_hash TEXT, photo_data TEXT, linked_user_id TEXT, linked_account_name TEXT, friday_shift_start TEXT, friday_shift_end TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, work_date TEXT NOT NULL, check_in TEXT, check_out TEXT, late_minutes INTEGER DEFAULT 0, deduction REAL DEFAULT 0, note TEXT, status TEXT DEFAULT 'present');`);
-    d.run(`CREATE TABLE IF NOT EXISTS employee_manual_purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_at TEXT, updated_at TEXT);`);
+    d.run(`CREATE TABLE IF NOT EXISTS employee_manual_purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, purchase_date TEXT, created_at TEXT, updated_at TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS salespeople (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, adj_date TEXT NOT NULL, adj_type TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT, voucher_key TEXT, voucher_invoice_id TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_salary_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, period_label TEXT, pay_date TEXT NOT NULL, base_salary REAL DEFAULT 0, absence_deduction REAL DEFAULT 0, late_deduction REAL DEFAULT 0, approved_total REAL DEFAULT 0, commission REAL DEFAULT 0, bonuses REAL DEFAULT 0, advances REAL DEFAULT 0, paid_bonuses REAL DEFAULT 0, total_due REAL DEFAULT 0, amount_owed REAL DEFAULT 0, present_days INTEGER DEFAULT 0, absent_days INTEGER DEFAULT 0, leave_days INTEGER DEFAULT 0, late_minutes INTEGER DEFAULT 0, worked_minutes INTEGER DEFAULT 0, purchases_deduction REAL DEFAULT 0, manual_purchase_items TEXT, manual_purchase_total REAL DEFAULT 0, cash_paid REAL DEFAULT 0, account_name TEXT, account_balance_before REAL DEFAULT 0, account_balance_after REAL DEFAULT 0, cash_voucher_key TEXT, cash_voucher_invoice_id TEXT, receipt_voucher_key TEXT, receipt_voucher_invoice_id TEXT, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
@@ -90,6 +90,10 @@ function _ensureEmployeeTablesForRestore(d) {
         payoutSt.free();
         if (!payoutCols.includes('manual_purchase_items')) d.run('ALTER TABLE employee_salary_payouts ADD COLUMN manual_purchase_items TEXT;');
         if (!payoutCols.includes('manual_purchase_total')) d.run('ALTER TABLE employee_salary_payouts ADD COLUMN manual_purchase_total REAL DEFAULT 0;');
+        const manualSt=d.prepare('PRAGMA table_info(employee_manual_purchases);'); const manualCols=[];
+        while(manualSt.step()) manualCols.push(manualSt.getAsObject().name);
+        manualSt.free();
+        if (!manualCols.includes('purchase_date')) d.run('ALTER TABLE employee_manual_purchases ADD COLUMN purchase_date TEXT;');
     } catch(e) {}
     ['CREATE INDEX IF NOT EXISTS idx_employees_active_name ON employees(is_active DESC, name ASC);',
      'CREATE INDEX IF NOT EXISTS idx_employees_name ON employees(name);',
@@ -224,7 +228,9 @@ function _restoreEmployeeTables(data) {
             if (typeof manualItems === 'string') { try { manualItems = JSON.parse(manualItems); } catch (e) { manualItems = []; } }
             manualItems = (Array.isArray(manualItems) ? manualItems : []).map(item => ({
                 amount: Math.round(Math.abs(Number(item && item.amount) || 0) * 100) / 100,
-                note: String((item && item.note) || '').trim().slice(0, 120) || 'بند شراء'
+                note: String((item && item.note) || '').trim().slice(0, 120) || 'بند شراء',
+                date: /^\d{4}-\d{2}-\d{2}$/.test(String((item && (item.date || item.purchase_date)) || '').slice(0, 10))
+                    ? String(item.date || item.purchase_date).slice(0, 10) : null
             })).filter(item => item.amount > 0).slice(0, 50);
             const manualTotal = Math.round(manualItems.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
             // مفاتيح وأرقام سندي الصرف ترجع زي ما هي عشان ما يتكرروش بعد الاستعادة.
@@ -250,10 +256,13 @@ function _restoreEmployeeTables(data) {
         data.employeeManualPurchases.filter(m => m && m.id != null && m.employee_id != null && m.period_from && m.period_to && Math.abs(Number(m.amount) || 0) > 0).forEach(m => {
             if (seenManualIds.has(String(m.id))) return;
             seenManualIds.add(String(m.id));
-            d.run('INSERT INTO employee_manual_purchases (id,employee_id,period_from,period_to,amount,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?);',
+            d.run('INSERT INTO employee_manual_purchases (id,employee_id,period_from,period_to,amount,note,purchase_date,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?);',
                 [m.id, m.employee_id, String(m.period_from), String(m.period_to),
                  Math.round(Math.abs(Number(m.amount) || 0) * 100) / 100,
-                 String(m.note || '').trim().slice(0, 120) || 'بند شراء', m.created_at || null, m.updated_at || null]);
+                 String(m.note || '').trim().slice(0, 120) || 'بند شراء',
+                 /^\d{4}-\d{2}-\d{2}$/.test(String(m.purchase_date || '').slice(0, 10)) ? String(m.purchase_date).slice(0, 10)
+                     : (/^\d{4}-\d{2}-\d{2}/.test(String(m.created_at || '')) ? String(m.created_at).slice(0, 10) : null),
+                 m.created_at || null, m.updated_at || null]);
         });
     }
     if (Array.isArray(data.salespeople)) {

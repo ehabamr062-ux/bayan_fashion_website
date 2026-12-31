@@ -378,9 +378,14 @@
             period_to TEXT NOT NULL,
             amount REAL NOT NULL DEFAULT 0,
             note TEXT,
+            purchase_date TEXT,
             created_at TEXT,
             updated_at TEXT
         );`);
+        try {
+            const manualCols = query('PRAGMA table_info(employee_manual_purchases);').map(c => c.name);
+            if (!manualCols.includes('purchase_date')) d.run('ALTER TABLE employee_manual_purchases ADD COLUMN purchase_date TEXT;');
+        } catch (e) { }
         try { d.run('CREATE INDEX IF NOT EXISTS idx_manual_emp_period ON employee_manual_purchases(employee_id, period_from, period_to, id);'); } catch (e) { }
         const payoutCols = query('PRAGMA table_info(employee_salary_payouts);').map(c => c.name);
         if (!payoutCols.includes('manual_purchase_items')) d.run('ALTER TABLE employee_salary_payouts ADD COLUMN manual_purchase_items TEXT;');
@@ -895,6 +900,27 @@
         if (isManager()) { if (id != null) doCheckOut(id); return; }
         requestPin(id == null ? null : id, 'out');
     };
+
+    // «ابصم له»: المدير يبصم للموظف بنفسه من حساب المدير، من غير ربط
+    // حساب كاشير ولا رقم سري. لو مش داخل يسجل دخول دلوقتي، ولو داخل
+    // يسجل خروج دلوقتي، ويبان في جدول الأيام على طول.
+    window.empCardPunch = function (id) {
+        if (!requireEmployeeCardAccess()) return;
+        if (!isManager()) { requestPin(id == null ? null : id, 'in'); return; }
+        if (id == null) return;
+        const st = todayNowStatus(id);
+        const isOut = st.kind === 'inside' || st.kind === 'open-old';
+        if (isOut || (st.kind !== 'absent' && st.kind !== 'leave')) {
+            lastSavedAttendance = { empId: id, date: isOut && st.att ? st.att.work_date : todayStr(),
+                status: 'present', label: isOut ? 'خروج دلوقتي' : 'دخول دلوقتي' };
+        }
+        if (isOut) doCheckOut(id); else doCheckIn(id);
+    };
+    function managerPunchButton(emp) {
+        const st = todayNowStatus(emp.id);
+        const isOut = st.kind === 'inside' || st.kind === 'open-old';
+        return `<button type="button" class="emp-btn ${isOut ? 'emp-btn-out' : 'emp-btn-in'}" onclick="window.empCardPunch(${emp.id})">👆 ابصم له — ${isOut ? 'خروج دلوقتي' : 'دخول دلوقتي'}</button>`;
+    }
 
     function doCheckIn(id) {
         const emp = getEmp(id); if (!emp) return;
@@ -1435,6 +1461,7 @@
             invalidateEmployeeSearchIndex,
             employeeSearchIndexStats: () => employeeSearchIndex ? { employees: employeeSearchIndex.employees, tokens: employeeSearchIndex.tokens, grams: employeeSearchIndex.grams } : null,
             accountPeriod,
+            dayMoneyByDate, adjustmentsPeriod,
             findAdjustmentTx,
             todayStr
         }
@@ -1716,6 +1743,51 @@
         return { advances, bonuses, net: bonuses - advances, list };
     }
     function adjustmentsMonth(emp, ym) { return adjustmentsPeriod(emp, monthPeriod(ym)); }
+    // فلوس كل يوم لجدول أيام الفترة والورقة: سلفة اليوم ومشتريات اليوم
+    // (بنود يدوية بتاريخها + بيع آجل على حساب المشتريات بتاريخه).
+    // عرض بس: الإجماليات من نفس مصادر الحساب فلا خصم ولا تكرار زيادة.
+    function dayMoneyByDate(emp, periodInput, manualItemsOverride) {
+        const period = normalizePeriod(periodInput, emp);
+        const byDate = {};
+        const slot = date => byDate[date] || (byDate[date] = { advance: 0, purchases: 0, manualPurchases: 0, accountPurchases: 0 });
+        const adj = adjustmentsPeriod(emp, period);
+        adj.list.forEach(a => {
+            if (a.adj_type === 'bonus') return;
+            slot(String(a.adj_date).slice(0, 10)).advance += Math.abs(Number(a.amount) || 0);
+        });
+        const acct = accountPeriod(emp, period);
+        if (acct.linked && acct.exists) {
+            acct.list.forEach(m => {
+                if (/بيع/.test(m.type) && !/مرتجع/.test(m.type) && m.effect > 0) {
+                    const d = slot(m.date); d.accountPurchases += m.effect; d.purchases += m.effect;
+                }
+            });
+        }
+        let manualItems = manualItemsOverride;
+        if (!Array.isArray(manualItems)) {
+            const payout = getSalaryPayout(emp.id, period);
+            manualItems = payout ? payoutManualItems(payout) : listManualPurchaseDrafts(emp.id, period);
+        }
+        let undatedManual = 0;
+        normalizeManualPurchaseItems(manualItems).forEach(item => {
+            if (item.date && item.date >= period.from && item.date <= period.to) {
+                const d = slot(item.date); d.manualPurchases += item.amount; d.purchases += item.amount;
+            } else undatedManual += item.amount;
+        });
+        let advanceTotal = 0, purchasesTotal = 0;
+        Object.values(byDate).forEach(d => {
+            d.advance = roundMoney(d.advance); d.purchases = roundMoney(d.purchases);
+            d.manualPurchases = roundMoney(d.manualPurchases); d.accountPurchases = roundMoney(d.accountPurchases);
+            advanceTotal += d.advance; purchasesTotal += d.purchases;
+        });
+        return {
+            byDate, advanceTotal: roundMoney(advanceTotal),
+            purchasesTotal: roundMoney(purchasesTotal + undatedManual),
+            undatedManual: roundMoney(undatedManual),
+            accountPurchasesTotal: roundMoney(acct.linked && acct.exists ? acct.purchases : 0),
+            manualTotal: manualPurchaseTotal(manualItems)
+        };
+    }
 
     // ---------- السلفة/المكافأة في اليومية والخزينة ----------
     // كل سلفة أو مكافأة جديدة/معدّلة لها سند صرف واحد بس في transactions
@@ -2091,10 +2163,15 @@
         let list = input;
         if (typeof list === 'string') { try { list = JSON.parse(list); } catch (e) { list = []; } }
         if (!Array.isArray(list)) return [];
-        return list.map(item => ({
-            amount: roundMoney(Math.abs(Number(item && item.amount) || 0)),
-            note: String((item && item.note) || '').trim().slice(0, 120) || 'بند شراء'
-        })).filter(item => item.amount > 0).slice(0, 50);
+        return list.map(item => {
+            const rawDate = String((item && (item.date || item.purchase_date || item.created_at)) || '').slice(0, 10);
+            return {
+                amount: roundMoney(Math.abs(Number(item && item.amount) || 0)),
+                note: String((item && item.note) || '').trim().slice(0, 120) || 'بند شراء',
+                // تاريخ يوم الشراء عشان البند يطلع في صف يومه في جدول الأيام والورقة
+                date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null
+            };
+        }).filter(item => item.amount > 0).slice(0, 50);
     }
     function manualPurchaseTotal(items) {
         return roundMoney(normalizeManualPurchaseItems(items).reduce((sum, item) => sum + item.amount, 0));
@@ -2105,7 +2182,7 @@
     function listManualPurchaseDrafts(empId, period) {
         if (!ensureTables()) return [];
         return normalizeManualPurchaseItems(query(
-            'SELECT amount, note FROM employee_manual_purchases WHERE employee_id = ? AND period_from = ? AND period_to = ? ORDER BY id;',
+            'SELECT amount, note, purchase_date, created_at FROM employee_manual_purchases WHERE employee_id = ? AND period_from = ? AND period_to = ? ORDER BY id;',
             [empId, period.from, period.to]));
     }
     function saveManualPurchaseDrafts(empId, period, items) {
@@ -2118,8 +2195,8 @@
             d.run('DELETE FROM employee_manual_purchases WHERE employee_id = ? AND period_from = ? AND period_to = ?;',
                 [empId, period.from, period.to]);
             clean.forEach(item => d.run(
-                'INSERT INTO employee_manual_purchases (employee_id,period_from,period_to,amount,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?);',
-                [empId, period.from, period.to, item.amount, item.note, now, now]));
+                'INSERT INTO employee_manual_purchases (employee_id,period_from,period_to,amount,note,purchase_date,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?);',
+                [empId, period.from, period.to, item.amount, item.note, item.date || todayStr(), now, now]));
             d.run('COMMIT;');
         } catch (e) { try { d.run('ROLLBACK;'); } catch (e2) { } throw e; }
         markDirty();
@@ -2803,7 +2880,7 @@
         .emp-manual-body{max-height:0;overflow:hidden;opacity:0;transition:max-height .3s ease,opacity .25s ease,margin .3s ease}
         .emp-manual-section.open .emp-manual-body{max-height:1200px;opacity:1;margin-top:12px}
         .emp-manual-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-        .emp-manual-row{display:grid;grid-template-columns:minmax(120px,1fr) minmax(160px,2fr) auto;gap:10px;align-items:end;margin-bottom:10px}
+        .emp-manual-row{display:grid;grid-template-columns:minmax(110px,1fr) minmax(140px,2fr) minmax(140px,1fr) auto;gap:10px;align-items:end;margin-bottom:10px}
         .emp-manual-row label{display:flex;flex-direction:column;gap:6px;font-weight:900;font-size:.9rem;min-width:0}
         .emp-manual-row input{width:100%;height:48px;padding:10px 12px;box-sizing:border-box}
         .emp-manual-row .emp-btn{height:48px}
@@ -2825,6 +2902,9 @@
         body.dark-mode .emp-schedule-line{background:#082f49;color:#7dd3fc;border-color:#0369a1}
         .emp-saved-banner{font-weight:950;background:#dcfce7;color:#166534;border:1.5px solid #86efac;border-radius:12px;padding:10px 12px;margin-bottom:10px}
         body.dark-mode .emp-saved-banner{background:#052e16;color:#86efac;border-color:#166534}
+        .emp-days-table .emp-col-periods{max-width:150px;font-size:.82rem}
+        .emp-table tr.emp-days-total th{background:#fef3c7}
+        body.dark-mode .emp-table tr.emp-days-total th{background:#451a03}
         .emp-table tr.emp-day-saved td{background:#dcfce7 !important;font-weight:950}
         body.dark-mode .emp-table tr.emp-day-saved td{background:#14532d !important}
         /* أدوات الفترة والحضور */
@@ -3045,9 +3125,7 @@
                 ? 'بالساعة ' + money(r.hourlyRate) + ' جنيه'
                 : 'مرتب ' + money(emp.monthly_salary) + ' جنيه';
             const linked = linkedUserIdOf(emp) ? 'حساب مربوط ✓' : 'مش مربوط بحساب';
-            const quickBtn = (st.kind === 'inside' || st.kind === 'open-old')
-                ? `<button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 خروج الآن</button>`
-                : `<button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 دخول الآن</button>`;
+            const quickBtn = managerPunchButton(emp);
             return `<div class="emp-card ${emp.is_active ? '' : 'off'}">
                 <div class="emp-person">${employeePhotoHtml(emp)}<div class="emp-name">${esc(emp.name)} ${emp.is_active ? '' : '(موقوف)'}</div></div>
                 <div>${nowStatusChip(emp.id)}</div>
@@ -3532,9 +3610,7 @@
         const payTxt = r.payMode === 'hourly'
             ? 'بالساعة ' + money(r.hourlyRate) + ' جنيه • الدقيقة ' + money(r.minute) + ' • اليوم (' + r.workHours + ' ساعة) ' + money(r.dayValue)
             : 'مرتب شهري ' + money(r.salary) + ' جنيه • اليوم ' + money(r.day) + ' • الساعة ' + money(r.hour) + ' • الدقيقة ' + money(r.minute);
-        const quickBtn = (st.kind === 'inside' || st.kind === 'open-old')
-            ? `<button type="button" class="emp-btn emp-btn-out" onclick="window.empCardCheckOut(${emp.id})">🟠 خروج الآن</button>`
-            : `<button type="button" class="emp-btn emp-btn-in" onclick="window.empCardCheckIn(${emp.id})">🟢 دخول الآن</button>`;
+        const quickBtn = managerPunchButton(emp);
         box.innerHTML = `<div class="emp-detail">
             <div class="emp-person">${employeePhotoHtml(emp, 'emp-avatar emp-avatar-lg')}
                 <div><div class="emp-name">🪪 ${esc(emp.name)} ${emp.is_active ? '' : '(موقوف)'}</div>
@@ -3625,6 +3701,7 @@
                     <div id="empManualPurchaseRows">${manualItems.map(item => `<div class="emp-manual-row" data-saved="1">
                         <label>المبلغ (جنيه)<input class="emp-manual-amount" type="number" min="0" step="any" value="${item.amount}" readonly oninput="window.empCardPayoutPreview()"></label>
                         <label>البيان<input class="emp-manual-note" value="${esc(item.note)}" placeholder="اشترت إيه؟" readonly></label>
+                        <label>تاريخ الشراء<input class="emp-manual-date" type="date" value="${esc(item.date || todayStr())}" readonly></label>
                         <div class="emp-manual-actions">
                             <button type="button" class="emp-btn emp-btn-ghost emp-manual-edit" onclick="window.empCardManualPurchaseEdit(this)">✏️ تعديل</button>
                             <button type="button" class="emp-btn emp-btn-primary emp-manual-save" style="display:none" onclick="window.empCardManualPurchaseSave(this, ${emp.id}, ${payout ? payout.id : 'null'})">💾 حفظ</button>
@@ -3722,16 +3799,18 @@
             <div class="emp-schedule-line">${esc(scheduleLine(emp))}</div>
             ${lastSavedAttendance && String(lastSavedAttendance.empId) === String(emp.id) && lastSavedAttendance.date >= period.from && lastSavedAttendance.date <= period.to
                 ? `<div class="emp-saved-banner">✅ اتحفظ يوم ${esc(lastSavedAttendance.date)} ${esc(lastSavedAttendance.label)} — الصف مميز تحت في الجدول.</div>` : ''}
-            <div class="emp-table-wrap"><table class="emp-table">
-                <tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>ساعات فعلية</th><th>تأخير اليوم</th><th>خصم</th></tr>
-                ${rep.days.map(d => `<tr id="empDay-${esc(d.date)}"${lastSavedAttendance && String(lastSavedAttendance.empId) === String(emp.id) && lastSavedAttendance.date === d.date ? ' class="emp-day-saved"' : ''}>
+            <div class="emp-table-wrap"><table class="emp-table emp-days-table">
+                <tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th class="emp-col-periods">فترات الحضور</th><th>تأخير اليوم</th><th>خصم</th><th>مشتريات</th><th>سلفة</th></tr>
+                ${(() => { const dm = dayMoneyByDate(emp, period); return rep.days.map(d => { const m = dm.byDate[d.date] || {}; return `<tr id="empDay-${esc(d.date)}"${lastSavedAttendance && String(lastSavedAttendance.empId) === String(emp.id) && lastSavedAttendance.date === d.date ? ' class="emp-day-saved"' : ''}>
                     <td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td>
                     <td class="${d.status === 'غياب' ? 'emp-absent' : ''}">${esc(d.statusText || d.status)}</td>
-                    <td>${esc(d.periodsText || '—')}</td>
-                    <td>${d.workedMinutes ? fmtHours(d.workedMinutes) : '—'}</td>
+                    <td class="emp-col-periods">${esc(d.periodsText || '—')}</td>
                     <td>${d.late ? d.late + ' دقيقة' : '—'}</td>
                     <td>${d.deduction ? money(d.deduction) : '—'}</td>
-                </tr>`).join('')}
+                    <td>${m.purchases ? money(m.purchases) : '—'}</td>
+                    <td>${m.advance ? money(m.advance) : '—'}</td>
+                </tr>`; }).join('') +
+                `<tr class="emp-days-total"><th colspan="4">الإجمالي</th><th>${rep.lateTotal} دقيقة</th><th>${money(rep.totalDeduction)}</th><th>${money(dm.purchasesTotal)}</th><th>${money(dm.advanceTotal)}</th></tr>`; })()}
             </table></div></div>`}
             ${!pay.monthlyBreakdown.length && Number(sales.pct) > 0 && sales.list.length ? `<div class="emp-section"><div class="emp-section-title">فواتير العمولة</div>
             <div class="emp-table-wrap"><table class="emp-table">
@@ -4007,10 +4086,14 @@
 
     function collectManualPurchaseItems() {
         const rows = document.querySelectorAll ? document.querySelectorAll('.emp-manual-row') : [];
-        return Array.from(rows || []).map(row => ({
-            amount: parseFloat(row.querySelector('.emp-manual-amount').value) || 0,
-            note: row.querySelector('.emp-manual-note').value.trim()
-        })).filter(item => item.amount > 0 || item.note);
+        return Array.from(rows || []).map(row => {
+            const dateEl = row.querySelector('.emp-manual-date');
+            return {
+                amount: parseFloat(row.querySelector('.emp-manual-amount').value) || 0,
+                note: row.querySelector('.emp-manual-note').value.trim(),
+                date: dateEl && dateEl.value ? dateEl.value : todayStr()
+            };
+        }).filter(item => item.amount > 0 || item.note);
     }
     window.empCardManualPurchaseToggle = function (forceOpen) {
         const section = document.getElementById('empManualSection');
@@ -4064,6 +4147,7 @@
         row.setAttribute('data-saved', '0');
         row.innerHTML = '<label>المبلغ (جنيه)<input class="emp-manual-amount" type="number" min="0" step="any" placeholder="0" oninput="window.empCardPayoutPreview()"></label>' +
             '<label>البيان<input class="emp-manual-note" placeholder="اشترت إيه؟"></label>' +
+            '<label>تاريخ الشراء<input class="emp-manual-date" type="date" value="' + todayStr() + '"></label>' +
             '<div class="emp-manual-actions">' +
             '<button type="button" class="emp-btn emp-btn-ghost emp-manual-edit" style="display:none" onclick="window.empCardManualPurchaseEdit(this)">✏️ تعديل</button>' +
             '<button type="button" class="emp-btn emp-btn-primary emp-manual-save" onclick="window.empCardManualPurchaseSave(this, ' + (empId || 'null') + ', ' + (payoutId || 'null') + ')">💾 حفظ</button>' +
@@ -4310,7 +4394,7 @@
                 <tr><td>دفع جزء / دفعات في الفترة</td><td>${money(acct.payments)}</td></tr>
                 <tr><td>خصم المشتريات من المرتب${payout ? '' : ' (مقترح)'}</td><td>− ${money(payoutDeduction)}</td></tr>
                 <tr><td>باقي مديونية المشتريات بعد الخصم</td><td>${money(Math.max(0, payoutCalc.balanceAfter))}</td></tr>` : ''}
-                ${slipManualItems.map(item => `<tr><td>بند شراء — ${esc(item.note)}</td><td>− ${money(item.amount)}</td></tr>`).join('')}
+                ${slipManualItems.map(item => `<tr><td>بند شراء — ${esc(item.note)}${item.date ? ' (' + esc(item.date) + ')' : ''}</td><td>− ${money(item.amount)}</td></tr>`).join('')}
                 ${slipManualTotal > 0 ? `<tr><td>مجموع بنود الشراء اليدوية</td><td>− ${money(slipManualTotal)}</td></tr>` : ''}
                 <tr><th>صافي الكاش ${payout ? 'اللي اتقبض يوم ' + esc(payout.pay_date) : 'اللي هيقبضه'}</th><th>${money(payoutCash)}</th></tr>
                 ${slipAmountOwed > 0 ? `<tr><th>عليه للترحيل</th><th>${money(slipAmountOwed)}</th></tr>` : ''}
@@ -4396,12 +4480,13 @@
                     <td>${money(m.pay.rep.approvedTotal)}</td><td>${money(m.pay.sales.commission)}</td>
                     <td>${money(m.pay.adj.bonuses)}</td><td>${money(m.pay.adj.advances)}</td>
                     <td><b>${money(m.pay.totalDue)}</b>${m.pay.amountOwed > 0 ? '<br><small>عليه ' + money(m.pay.amountOwed) + ' للترحيل</small>' : ''}</td></tr>`).join('')}
-            </table>` : `<table><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>ساعات فعلية</th><th>تأخير اليوم</th><th>خصم</th></tr>
-            ${rep.days.map(d => `<tr><td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.status)}</td>
-                <td colspan="2">${esc(d.periodsText || (fmtTime12(d.check_in) + ' ← ' + fmtTime12(d.check_out)))}</td>
-                <td>${d.workedMinutes ? fmtHours(d.workedMinutes) : '—'}</td>
-                <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${d.deduction ? money(d.deduction) : '—'}</td></tr>`).join('')}
-            </table>`;
+            </table>` : (() => { const dm = dayMoneyByDate(emp, period); return `<table><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>فترات الحضور</th><th>تأخير اليوم</th><th>خصم</th><th>مشتريات</th><th>سلفة</th></tr>
+            ${rep.days.map(d => { const m = dm.byDate[d.date] || {}; return `<tr><td>${esc(d.date)}</td><td>${DAY_NAMES[d.dow]}</td><td>${esc(d.status)}</td>
+                <td>${esc(d.periodsText || (d.check_in ? fmtTime12(d.check_in) + ' ← ' + fmtTime12(d.check_out) : '—'))}</td>
+                <td>${d.late ? d.late + ' دقيقة' : '—'}</td><td>${d.deduction ? money(d.deduction) : '—'}</td>
+                <td>${m.purchases ? money(m.purchases) : '—'}</td><td>${m.advance ? money(m.advance) : '—'}</td></tr>`; }).join('')}
+            <tr><th colspan="4">الإجمالي</th><th>${rep.lateTotal} دقيقة</th><th>${money(rep.totalDeduction)}</th><th>${money(dm.purchasesTotal)}</th><th>${money(dm.advanceTotal)}</th></tr>
+            </table>`; })();
         const extraHtml = `<div class="slip-report">
             <div class="slip-group">تفاصيل التقرير</div>
             <div class="slip-stats">

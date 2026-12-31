@@ -289,7 +289,7 @@ test('بند شراء يدوي: مربوطة بحساب ومن غير ربط و�
   });
   assert.equal(payout.cash_paid, 3350);
   assert.equal(payout.manual_purchase_total, 250);
-  assert.equal(JSON.stringify(api.payoutManualItems(payout)), JSON.stringify([{ amount: 250, note: 'فستان' }]));
+  assert.equal(JSON.stringify(api.payoutManualItems(payout)), JSON.stringify([{ amount: 250, note: 'فستان', date: null }]));
   assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('شيماء'), 0,
     'البند اليدوي ما لمسش حساب المشتريات');
 
@@ -453,7 +453,7 @@ test('حفظ وتعديل وحذف بند الشراء في قاعدة البي�
   assert.equal(JSON.stringify(api.listManualPurchaseDrafts(1, period).map(i => i.amount)), '[2000,300]');
   // تعديل الأول وحذف التاني
   api.saveManualPurchaseDrafts(1, period, [{ amount: 1500, note: 'فستان' }]);
-  assert.equal(JSON.stringify(api.listManualPurchaseDrafts(1, period)), JSON.stringify([{ amount: 1500, note: 'فستان' }]));
+  assert.equal(JSON.stringify(api.listManualPurchaseDrafts(1, period).map(i => ({ amount: i.amount, note: i.note }))), JSON.stringify([{ amount: 1500, note: 'فستان' }]));
   assert.equal(api.salaryPayoutCalc(emp, '2026-12', 0, api.listManualPurchaseDrafts(1, period)).cashPaid, 8500);
 
   // قفل وفتح فعلي: تصدير قاعدة البيانات وفتحها من جديد
