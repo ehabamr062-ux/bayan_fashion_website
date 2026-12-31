@@ -1252,6 +1252,7 @@
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_head_date ON transactions(partner, isInvoiceHead, dateISO DESC);");
                 // ⚡ فهرس الترتيب التنازلي لتحليل المبيعات بدون TEMP B-TREE
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_date_desc_id_desc ON transactions(dateISO DESC, id DESC);");
+                try { this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_date_status_type_total ON transactions(dateISO, status, type, total, profit);"); } catch (_) { }
                 // ⚡ فهرس الترتيب التصاعدي لكشف الحساب مع استبعاد الملغي (status)
                 this.db.run("CREATE INDEX IF NOT EXISTS idx_tx_partner_status_date_asc ON transactions(partner, status, dateISO ASC, time ASC, id ASC);");
                 // ⚡ فهرس مركب لإدارة الأسعار والمخازن
@@ -3761,7 +3762,18 @@
                 const lim = parseInt(limitPerType, 10) || 300;
 
                 const fetchType = (typeCondition) => {
-                    let sql = `SELECT * FROM transactions WHERE (status IS NULL OR status != 'void') AND dateISO >= ? AND dateISO <= ? AND ${typeCondition}`;
+                    let sql = `SELECT id, invoiceId, dateISO, time, type, partner, total, paidAmount, method, cashier, warehouse, status,
+                        json_extract(raw_json, '$.product') AS product,
+                        json_extract(raw_json, '$.description') AS description,
+                        json_extract(raw_json, '$.notes') AS notes,
+                        json_extract(raw_json, '$.user') AS user,
+                        json_extract(raw_json, '$.treasury') AS treasury,
+                        json_extract(raw_json, '$.voucherCategory') AS voucherCategory,
+                        json_extract(raw_json, '$.category') AS category,
+                        json_extract(raw_json, '$.date') AS date,
+                        json_extract(raw_json, '$.paymentMethod') AS paymentMethod,
+                        json_extract(raw_json, '$.price') AS price
+                        FROM transactions WHERE (status IS NULL OR status != 'void') AND dateISO >= ? AND dateISO <= ? AND ${typeCondition}`;
                     const params = [fDate, tDate];
                     if (warehouse && warehouse !== 'all') {
                         sql += " AND (warehouse = ? OR (warehouse IS NULL AND ? = 'المخزن الرئيسي'))";

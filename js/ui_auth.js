@@ -350,7 +350,7 @@ window.showStandardLoginManual = function () {
 function initLogin() {
     if (loginClockInterval) clearInterval(loginClockInterval);
     updateLoginClock();
-    loginClockInterval = setInterval(updateLoginClock, 1000);
+    loginClockInterval = setInterval(updateLoginClock, 15000);
 
     document.body.classList.add('is-logged-out'); // إخفاء عناصر النظام
     const modal = document.getElementById('loginModal');

@@ -1537,7 +1537,7 @@ function updateTime() {
 }
 
 updateTime();
-setInterval(updateTime, 1000);
+setInterval(() => { if (document.visibilityState === 'visible') updateTime(); }, 1000);
 
 window.acknowledgedLowStock = [];
 window.acknowledgedExpiry = [];

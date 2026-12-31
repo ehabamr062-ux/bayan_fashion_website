@@ -743,6 +743,6 @@
         setTimeout(() => {
             hydrateFromDb().then(updateAdminBadge);
         }, 1200);
-        setInterval(updateAdminBadge, 4000);
+        setInterval(() => { if (document.visibilityState === 'visible') updateAdminBadge(); }, 15000);
     });
 })();

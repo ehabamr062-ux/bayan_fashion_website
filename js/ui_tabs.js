@@ -242,6 +242,20 @@ function _trimHiddenHeavyTablesDOM(nextSectionType) {
     } catch (_) { }
 }
 
+// ⚡ تحميل قسم طلبات الأونلاين عند فتحه بس (أول فتح يفضل خفيف على البيع)
+window._bayanOnlineOrdersLoading = null;
+window.ensureOnlineOrdersLoaded = function () {
+    if (typeof window.renderOnlineOrdersSection === 'function') return Promise.resolve(true);
+    if (window._bayanOnlineOrdersLoading) return window._bayanOnlineOrdersLoading;
+    window._bayanOnlineOrdersLoading = new Promise(resolve => {
+        const s = document.createElement('script');
+        s.src = 'js/online_orders.js?v=5.2.125';
+        s.onload = () => resolve(typeof window.renderOnlineOrdersSection === 'function');
+        s.onerror = () => { window._bayanOnlineOrdersLoading = null; resolve(false); };
+        document.head.appendChild(s);
+    });
+    return window._bayanOnlineOrdersLoading;
+};
 function switchSection(sectionType, fromTab = false, tabId = null) {
     _trimHiddenHeavyTablesDOM(sectionType);
     // إذا كان التبويب النشط حالياً هو الحاسبة والتبويب الجديد ليس الحاسبة، نخفي الحاسبة
@@ -604,8 +618,13 @@ function switchSection(sectionType, fromTab = false, tabId = null) {
     const sectionEl = document.getElementById(targetTab.type + '-section');
     if (sectionEl) {
         sectionEl.classList.remove('hidden');
-        if (targetTab.type === 'online-orders' && typeof window.renderOnlineOrdersSection === 'function') {
-            window.renderOnlineOrdersSection();
+        if (targetTab.type === 'online-orders') {
+            if (typeof window.renderOnlineOrdersSection === 'function') window.renderOnlineOrdersSection();
+            else if (typeof window.ensureOnlineOrdersLoaded === 'function') {
+                window.ensureOnlineOrdersLoaded().then(ok => {
+                    if (ok && typeof window.renderOnlineOrdersSection === 'function') window.renderOnlineOrdersSection();
+                });
+            }
         }
     } else if (targetTab.type === 'dashboard') {
         const dashEl = document.getElementById('dashboard-section');
