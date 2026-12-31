@@ -344,6 +344,8 @@
             late_minutes INTEGER DEFAULT 0,
             worked_minutes INTEGER DEFAULT 0,
             purchases_deduction REAL DEFAULT 0,
+            manual_purchase_items TEXT,
+            manual_purchase_total REAL DEFAULT 0,
             cash_paid REAL DEFAULT 0,
             account_name TEXT,
             account_balance_before REAL DEFAULT 0,
@@ -363,6 +365,9 @@
             try { d.run('CREATE INDEX IF NOT EXISTS idx_payout_emp_period_lookup ON employee_salary_payouts(employee_id, period_from, period_to);'); } catch (e2) { }
         }
         try { d.run('CREATE INDEX IF NOT EXISTS idx_payout_emp_date ON employee_salary_payouts(employee_id, pay_date);'); } catch (e) { }
+        const payoutCols = query('PRAGMA table_info(employee_salary_payouts);').map(c => c.name);
+        if (!payoutCols.includes('manual_purchase_items')) d.run('ALTER TABLE employee_salary_payouts ADD COLUMN manual_purchase_items TEXT;');
+        if (!payoutCols.includes('manual_purchase_total')) d.run('ALTER TABLE employee_salary_payouts ADD COLUMN manual_purchase_total REAL DEFAULT 0;');
         // أسماء السيلز: قاعدة البيانات هي الأصل، وlocalStorage نسخة عرض سريعة لشاشة البيع
         d.run(`CREATE TABLE IF NOT EXISTS salespeople (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -639,6 +644,54 @@
         recalcDayLate(emp, date);
         markDirty();
         return true;
+    }
+
+    // تسجيل أيام فاتت دفعة واحدة (المدير): نفس جدول الحضور اليومي بالظبط.
+    function bulkAttendancePlan(emp, from, to, opts) {
+        opts = opts || {};
+        const start = parseDateStr(from), end = parseDateStr(to);
+        if (!emp || !start || !end || start > end) return null;
+        const totalDays = Math.round((end - start) / 86400000) + 1;
+        if (totalDays > 366) return { error: 'الفترة أكبر من سنة، قسّمها على مرتين.' };
+        const weeklyOff = (emp.weekly_off_day === null || emp.weekly_off_day === undefined)
+            ? 5 : parseInt(emp.weekly_off_day, 10);
+        const plan = { totalDays, saveDays: [], replaceDays: [], weeklySkipped: 0, existingSkipped: 0 };
+        const cursor = new Date(start);
+        while (cursor <= end) {
+            const date = todayStr(cursor);
+            const isOff = weeklyOff >= 0 && cursor.getDay() === weeklyOff;
+            if (isOff && !opts.includeWeeklyOff) plan.weeklySkipped++;
+            else if (attendanceRows(emp.id, date).length) {
+                if (opts.replaceExisting) plan.replaceDays.push(date);
+                else plan.existingSkipped++;
+            } else plan.saveDays.push(date);
+            cursor.setDate(cursor.getDate() + 1);
+        }
+        plan.willSave = plan.saveDays.length + plan.replaceDays.length;
+        return plan;
+    }
+    function saveBulkAttendance(emp, from, to, checkIn, checkOut, opts) {
+        if (!ensureTables() || !checkIn || !checkOut) return null;
+        const plan = bulkAttendancePlan(emp, from, to, opts);
+        if (!plan || plan.error) return plan;
+        const d = db();
+        d.run('BEGIN TRANSACTION;');
+        try {
+            plan.replaceDays.forEach(date => {
+                d.run('DELETE FROM employee_attendance WHERE employee_id = ? AND work_date = ?;', [emp.id, date]);
+            });
+            plan.saveDays.concat(plan.replaceDays).sort().forEach(date => {
+                d.run('INSERT INTO employee_attendance (employee_id, work_date, check_in, check_out, late_minutes, deduction, status, note) VALUES (?,?,?,?,0,0,?,?);',
+                    [emp.id, date, checkIn, checkOut, 'present', 'تسجيل أيام فاتت']);
+                recalcDayLate(emp, date);
+            });
+            d.run('COMMIT;');
+        } catch (e) {
+            try { d.run('ROLLBACK;'); } catch (_) {}
+            throw e;
+        }
+        markDirty();
+        return plan;
     }
     // حالة الموظف دلوقتي (غير حالة اليوم في التقرير):
     // بعد الخروج يبقى «خلّص اليوم» مش «حاضر»، والدخول التاني يرجعه «حاضر الآن».
@@ -1267,6 +1320,8 @@
             currentCashierEmployee,
             linkableUsers,
             saveAttendance,
+            bulkAttendancePlan,
+            saveBulkAttendance,
             deleteAttendancePeriod,
             todayNowStatus,
             getAttendance,
@@ -1283,12 +1338,21 @@
             deleteAdjustmentRecord,
             reconcileAdjustmentVouchers,
             salaryPayoutCalc,
+            normalizeManualPurchaseItems,
+            manualPurchaseTotal,
+            payoutManualItems,
             salaryPayoutEditCalc,
             saveSalaryPayoutRecord,
             updateSalaryPayoutRecord,
             deleteSalaryPayoutRecord,
             reconcileSalaryPayoutVouchers,
             getSalaryPayout,
+            listSalaryPayouts,
+            normalizeEmployeeSearch,
+            filterEmployeesByName,
+            buildEmployeeSearchIndex,
+            invalidateEmployeeSearchIndex,
+            employeeSearchIndexStats: () => employeeSearchIndex ? { employees: employeeSearchIndex.employees, tokens: employeeSearchIndex.tokens, grams: employeeSearchIndex.grams } : null,
             accountPeriod,
             findAdjustmentTx,
             todayStr
@@ -1941,6 +2005,23 @@
     //   «خصم من المرتب (آجل حساب)» ومدفوعه النقدي صفر، فالرصيد يقل من غير ما
     //   كاش الدرج يزيد بفلوس ما دخلتش (اليومية والخزنة بيستبعدوا الطريقة دي).
     function roundMoney(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+    // بنود شراء يدوية: خصم من المرتب بس، منفصلة عن حساب المشتريات فلا تزود
+    // مديونيته ولا تقللها، وبكده ما يحصلش ازدواج مع خصم المشتريات من الحساب.
+    function normalizeManualPurchaseItems(input) {
+        let list = input;
+        if (typeof list === 'string') { try { list = JSON.parse(list); } catch (e) { list = []; } }
+        if (!Array.isArray(list)) return [];
+        return list.map(item => ({
+            amount: roundMoney(Math.abs(Number(item && item.amount) || 0)),
+            note: String((item && item.note) || '').trim().slice(0, 120) || 'بند شراء'
+        })).filter(item => item.amount > 0).slice(0, 50);
+    }
+    function manualPurchaseTotal(items) {
+        return roundMoney(normalizeManualPurchaseItems(items).reduce((sum, item) => sum + item.amount, 0));
+    }
+    function payoutManualItems(payout) {
+        return normalizeManualPurchaseItems(payout && payout.manual_purchase_items);
+    }
     function getSalaryPayout(empId, period) {
         if (!ensureTables()) return null;
         const rows = query(
@@ -1948,7 +2029,142 @@
             [empId, period.from, period.to]);
         return rows.length ? rows[0] : null;
     }
-    function salaryPayoutCalc(emp, periodInput, deductionInput) {
+    // سجل الفترات المصروفة كلها للموظف، الأحدث الأول. قراءة بس: بيانات الشهور القديمة ما تتلمسش.
+    function listSalaryPayouts(empId) {
+        if (!ensureTables()) return [];
+        return query(
+            'SELECT * FROM employee_salary_payouts WHERE employee_id = ? ORDER BY period_from DESC, pay_date DESC, id DESC;',
+            [empId]);
+    }
+    // بحث الموظف بفهرس في الذاكرة: الاسم ورقم الموظف واسم البائع والحساب المرتبط.
+    // الفهرس بيتبني كسلاناً عند أول بحث بس (فتح القسم ما يبطأش)، وبيتلغي عند إضافة/تعديل/حذف موظف.
+    // البنية: كلمة -> موظفين، وحرف/حرفين من الكلمة -> كلمات، فالبحث بأول حرف أو جزء من الاسم
+    // ما يلفش على كل الموظفين، وبيتجاهل الهمزات والتاء المربوطة والألف المقصورة.
+    function normalizeEmployeeSearch(value) {
+        return String(value == null ? '' : value).trim().toLowerCase()
+            .replace(/[\u064B-\u0652\u0640]/g, '')
+            .replace(/[إأآا]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+    }
+    let employeeSearchIndex = null;
+    function invalidateEmployeeSearchIndex() { employeeSearchIndex = null; }
+    function employeeSearchFields(emp) {
+        return [emp && emp.name, emp && emp.id, emp && emp.salesperson_name, emp && emp.linked_account_name]
+            .map(v => normalizeEmployeeSearch(v)).filter(Boolean);
+    }
+    function employeeSearchSignature(list) {
+        // بصمة خفيفة لكشف تغيير القائمة من بره (استعادة مثلاً)؛ التعديل والحذف من القسم بيلغوا الفهرس صراحة.
+        let h = list.length;
+        for (const emp of list) {
+            if (!emp) continue;
+            const name = String(emp.name || '');
+            h = ((h * 31) + (Number(emp.id) || 0)) >>> 0;
+            h = ((h * 31) + name.length * 7 + (name.charCodeAt(0) || 0) +
+                String(emp.salesperson_name || '').length * 13 +
+                String(emp.linked_account_name || '').length * 17) >>> 0;
+        }
+        return h;
+    }
+    function buildEmployeeSearchIndex(list) {
+        const tokenToIds = new Map();   // كلمة كاملة -> أرقام موظفين
+        const gramToTokens = new Map(); // حرف أو حرفين -> كلمات فيها الحرف/الحرفين
+        const byId = new Map();
+        const order = new Map();
+        const fieldsById = new Map();
+        (list || []).forEach((emp, idx) => {
+            if (!emp) return;
+            byId.set(emp.id, emp);
+            order.set(emp.id, idx);
+            const fields = employeeSearchFields(emp);
+            fieldsById.set(emp.id, fields);
+            const tokens = new Set();
+            fields.forEach(f => f.split(/\s+/).forEach(t => {
+                if (!t) return;
+                tokens.add(t);
+                const stripped = t.replace(/\d+$/, '');
+                if (stripped && stripped !== t) tokens.add(stripped);
+            }));
+            tokens.forEach(token => {
+                if (!tokenToIds.has(token)) {
+                    tokenToIds.set(token, []);
+                    if (/^\d+$/.test(token)) {
+                        // رقم الموظف: فهرس بادئات بس، بحث بالرقم أو أوله من غير حروف مفهرسة
+                        for (let i = 1; i <= token.length; i++) {
+                            const key = 'n:' + token.slice(0, i);
+                            if (!gramToTokens.has(key)) gramToTokens.set(key, []);
+                            gramToTokens.get(key).push(token);
+                        }
+                    } else {
+                        const grams = new Set();
+                        for (let i = 0; i < token.length; i++) {
+                            grams.add(token[i]);
+                            if (i + 1 < token.length) grams.add(token.slice(i, i + 2));
+                        }
+                        grams.forEach(g => {
+                            if (!gramToTokens.has(g)) gramToTokens.set(g, []);
+                            gramToTokens.get(g).push(token);
+                        });
+                    }
+                }
+                tokenToIds.get(token).push(emp.id);
+            });
+        });
+        return {
+            signature: employeeSearchSignature(list || []),
+            tokenToIds, gramToTokens, byId, order, fieldsById,
+            employees: byId.size, tokens: tokenToIds.size, grams: gramToTokens.size
+        };
+    }
+    function ensureEmployeeSearchIndex(list) {
+        if (employeeSearchIndex && employeeSearchIndex.sourceList === list) return employeeSearchIndex;
+        const signature = employeeSearchSignature(list || []);
+        if (!employeeSearchIndex || employeeSearchIndex.signature !== signature) {
+            employeeSearchIndex = buildEmployeeSearchIndex(list || []);
+        }
+        employeeSearchIndex.sourceList = list;
+        return employeeSearchIndex;
+    }
+    function filterEmployeesByName(list, term) {
+        const q = normalizeEmployeeSearch(term);
+        if (!q) return (list || []).slice();
+        const index = ensureEmployeeSearchIndex(list || []);
+        let candidateIds = null;
+        for (const word of q.split(/\s+/).filter(Boolean)) {
+            // كلمات مرشحة من فهرس الحروف، مش لف على كل الموظفين
+            let tokens;
+            if (/^\d+$/.test(word)) {
+                tokens = new Set(index.gramToTokens.get('n:' + word) || []);
+                if (index.tokenToIds.has(word)) tokens.add(word);
+            } else if (word.length === 1) {
+                tokens = new Set(index.gramToTokens.get(word) || []);
+            } else {
+                tokens = null;
+                for (let i = 0; i + 1 < word.length; i++) {
+                    const gramTokens = new Set(index.gramToTokens.get(word.slice(i, i + 2)) || []);
+                    tokens = tokens === null ? new Set(gramTokens)
+                        : new Set([...tokens].filter(t => gramTokens.has(t)));
+                    if (!tokens.size) break;
+                }
+                tokens = tokens || new Set();
+            }
+            const ids = new Set();
+            tokens.forEach(token => {
+                if (!token.includes(word)) return;
+                (index.tokenToIds.get(token) || []).forEach(id => ids.add(id));
+            });
+            candidateIds = candidateIds === null ? ids
+                : new Set([...candidateIds].filter(id => ids.has(id)));
+            if (!candidateIds.size) return [];
+        }
+        const words = q.split(/\s+/).filter(Boolean);
+        return [...candidateIds]
+            .filter(id => {
+                const fields = index.fieldsById.get(id) || [];
+                return words.every(w => fields.some(f => f.includes(w)));
+            })
+            .sort((a, b) => index.order.get(a) - index.order.get(b))
+            .map(id => index.byId.get(id));
+    }
+    function salaryPayoutCalc(emp, periodInput, deductionInput, manualInput) {
         const period = normalizePeriod(periodInput, emp);
         const pay = payrollPeriod(emp, period, false);
         const acct = accountPeriod(emp, period);
@@ -1957,33 +2173,47 @@
             .reduce((s, a) => s + Math.abs(Number(a.amount) || 0), 0);
         const cashEntitlement = roundMoney(Math.max(0, pay.totalDue - paidBonuses));
         const debt = roundMoney(Math.max(0, acct.balance));
-        const cap = roundMoney(Math.min(debt, cashEntitlement));
+        const manualItems = normalizeManualPurchaseItems(manualInput);
+        const manualTotal = manualPurchaseTotal(manualItems);
+        const cap = roundMoney(Math.min(debt, Math.max(0, cashEntitlement - manualTotal)));
         const deduction = deductionInput == null || deductionInput === ''
             ? cap
             : roundMoney(Math.min(cap, Math.max(0, Number(deductionInput) || 0)));
+        const excess = roundMoney(Math.max(0, deduction + manualTotal - cashEntitlement));
         return {
             period, pay, acct, paidBonuses: roundMoney(paidBonuses), cashEntitlement,
-            debt, cap, deduction, cashPaid: roundMoney(cashEntitlement - deduction),
+            debt, cap, deduction, manualItems, manualTotal, excess,
+            amountOwed: roundMoney((Number(pay.amountOwed) || 0) + excess),
+            cashPaid: roundMoney(Math.max(0, cashEntitlement - deduction - manualTotal)),
             balanceBefore: roundMoney(acct.balance),
             balanceAfter: roundMoney(acct.balance - deduction)
         };
     }
     // تعديل صرف مسجل: الحساب من لقطة الصرف نفسها، والدين قبل الخصم =
     // الرصيد الحالي + الخصم المسجل (لأن سند التسوية قلّله أصلاً).
-    function salaryPayoutEditCalc(emp, payout, deductionInput) {
+    function salaryPayoutEditCalc(emp, payout, deductionInput, manualInput) {
         const period = { preset: 'custom', from: payout.period_from, to: payout.period_to, label: payout.period_label || '' };
         const acct = accountPeriod(emp, period);
         const cashEntitlement = roundMoney(Math.max(0,
             (Number(payout.total_due) || 0) - (Number(payout.paid_bonuses) || 0)));
         const balanceBefore = roundMoney(acct.balance + (Number(payout.purchases_deduction) || 0));
         const debt = roundMoney(Math.max(0, balanceBefore));
-        const cap = roundMoney(Math.min(debt, cashEntitlement));
+        const manualItems = manualInput === undefined
+            ? payoutManualItems(payout) : normalizeManualPurchaseItems(manualInput);
+        const manualTotal = manualPurchaseTotal(manualItems);
+        const cap = roundMoney(Math.min(debt, Math.max(0, cashEntitlement - manualTotal)));
         const deduction = deductionInput == null || deductionInput === ''
             ? roundMoney(Math.min(cap, Number(payout.purchases_deduction) || 0))
             : roundMoney(Math.min(cap, Math.max(0, Number(deductionInput) || 0)));
+        const excess = roundMoney(Math.max(0, deduction + manualTotal - cashEntitlement));
+        const oldManualTotal = manualPurchaseTotal(payoutManualItems(payout));
+        const oldExcess = roundMoney(Math.max(0,
+            (Number(payout.purchases_deduction) || 0) + oldManualTotal - cashEntitlement));
+        const baseAmountOwed = roundMoney(Math.max(0, (Number(payout.amount_owed) || 0) - oldExcess));
         return {
-            period, acct, cashEntitlement, debt, cap, deduction,
-            cashPaid: roundMoney(cashEntitlement - deduction),
+            period, acct, cashEntitlement, debt, cap, deduction, manualItems, manualTotal, excess,
+            amountOwed: roundMoney(baseAmountOwed + excess),
+            cashPaid: roundMoney(Math.max(0, cashEntitlement - deduction - manualTotal)),
             balanceBefore, balanceAfter: roundMoney(balanceBefore - deduction)
         };
     }
@@ -2142,7 +2372,7 @@
         if (getSalaryPayout(empId, period)) {
             throw new Error('مرتب الفترة دي اتسجل صرفه قبل كده، عدّل تسجيل الصرف أو احذفه بدل ما تصرف تاني.');
         }
-        const calc = salaryPayoutCalc(emp, period, data && data.deduction);
+        const calc = salaryPayoutCalc(emp, period, data && data.deduction, data && data.manualItems);
         if (calc.deduction > 0 && (!calc.acct.linked || !calc.acct.exists)) {
             throw new Error('حساب المشتريات المرتبط مش موجود في قسم الحسابات.');
         }
@@ -2155,15 +2385,15 @@
                 'INSERT INTO employee_salary_payouts (employee_id,period_from,period_to,period_label,pay_date,' +
                 'base_salary,absence_deduction,late_deduction,approved_total,commission,bonuses,advances,' +
                 'paid_bonuses,total_due,amount_owed,present_days,absent_days,leave_days,late_minutes,worked_minutes,' +
-                'purchases_deduction,cash_paid,account_name,account_balance_before,account_balance_after,note,created_by,created_at,updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+                'purchases_deduction,manual_purchase_items,manual_purchase_total,cash_paid,account_name,account_balance_before,account_balance_after,note,created_by,created_at,updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
                 [empId, period.from, period.to, period.label, payDate,
                  roundMoney(rep.baseSalary), roundMoney(rep.absentDeduction), roundMoney(rep.lateDeduction),
                  roundMoney(rep.approvedTotal), roundMoney(calc.pay.sales.commission),
                  roundMoney(calc.pay.adj.bonuses), roundMoney(calc.pay.adj.advances), calc.paidBonuses,
-                 roundMoney(calc.pay.totalDue), roundMoney(calc.pay.amountOwed),
+                 roundMoney(calc.pay.totalDue), calc.amountOwed,
                  rep.presentDays, rep.absentDays, rep.leaveDays + rep.weeklyOffDays,
-                 rep.lateTotal, rep.workedMinutes, calc.deduction, calc.cashPaid,
+                 rep.lateTotal, rep.workedMinutes, calc.deduction, JSON.stringify(calc.manualItems), calc.manualTotal, calc.cashPaid,
                  calc.acct.linked ? calc.acct.name : null, calc.balanceBefore, calc.balanceAfter,
                  (data && data.note) || null, actorName() || null, now, now]);
             const idRows = query('SELECT last_insert_rowid() AS id;');
@@ -2181,7 +2411,7 @@
         const payout = query('SELECT * FROM employee_salary_payouts WHERE id = ? AND employee_id = ?;',
             [payoutId, empId])[0];
         if (!payout) throw new Error('تسجيل الصرف مش موجود');
-        const calc = salaryPayoutEditCalc(emp, payout, data && data.deduction);
+        const calc = salaryPayoutEditCalc(emp, payout, data && data.deduction, data && data.manualItems);
         if (calc.deduction > 0 && (!calc.acct.linked || !calc.acct.exists)) {
             throw new Error('حساب المشتريات المرتبط مش موجود في قسم الحسابات.');
         }
@@ -2189,9 +2419,11 @@
         const now = new Date().toISOString();
         const voucherRows = runAtomic(() => {
             db().run(
-                'UPDATE employee_salary_payouts SET pay_date=?, purchases_deduction=?, cash_paid=?, ' +
+                'UPDATE employee_salary_payouts SET pay_date=?, purchases_deduction=?, manual_purchase_items=?, ' +
+                'manual_purchase_total=?, cash_paid=?, amount_owed=?, ' +
                 'account_name=?, account_balance_before=?, account_balance_after=?, note=?, updated_at=? WHERE id=?;',
-                [payDate, calc.deduction, calc.cashPaid,
+                [payDate, calc.deduction, JSON.stringify(calc.manualItems), calc.manualTotal,
+                 calc.cashPaid, calc.amountOwed,
                  calc.acct.linked ? calc.acct.name : payout.account_name,
                  calc.balanceBefore, calc.balanceAfter,
                  data && data.note !== undefined ? (data.note || null) : payout.note, now, payoutId]);
@@ -2248,6 +2480,18 @@
         body.dark-mode .emp-add-bar{background:#082f49;border-color:#0369a1}
         .emp-add-bar-text{font-weight:950;font-size:1rem;line-height:1.5}
         .emp-add-bar .emp-btn{padding:11px 22px;font-size:1rem;white-space:nowrap}
+        .emp-search-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 14px;border:1.5px solid #e2e8f0;border-radius:14px;background:#f8fafc}
+        body.dark-mode .emp-search-bar{background:#111c30;border-color:#334155}
+        .emp-search-bar label{font-weight:950;white-space:nowrap}
+        .emp-search-bar input{flex:1 1 200px;min-width:0;height:48px;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:1rem;background:#fff;color:#0f172a;box-sizing:border-box}
+        body.dark-mode .emp-search-bar input{background:#0f172a;color:#f1f5f9;border-color:#475569}
+        .emp-search-bar input:focus-visible{outline:3px solid #38bdf8;outline-offset:2px}
+        .emp-search-count{font-weight:900;font-size:.88rem;opacity:.85;white-space:nowrap}
+        .emp-history-row{cursor:pointer}
+        .emp-history-row:hover td{background:#f0f9ff}
+        body.dark-mode .emp-history-row:hover td{background:#082f49}
+        .emp-history-current td{background:#f0fdf4;font-weight:900}
+        body.dark-mode .emp-history-current td{background:#052e16}
         @media (max-width:560px){.emp-add-bar{align-items:stretch}.emp-add-bar-text{width:100%;text-align:center}.emp-add-bar .emp-btn{width:100%}}
         .emp-btn{border:none;border-radius:10px;padding:9px 16px;font-family:inherit;font-weight:900;cursor:pointer;font-size:.92rem}
         .emp-btn-primary{background:#0284c7;color:#fff}
@@ -2443,6 +2687,14 @@
         .emp-total{min-height:78px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 8px}
         .emp-total .v{font-size:1.18rem;line-height:1.35;overflow-wrap:anywhere}
         .emp-total .k{line-height:1.5}
+        .emp-manual-wrap{grid-column:1/-1;border-top:1.5px solid #e2e8f0;padding-top:12px}
+        body.dark-mode .emp-manual-wrap{border-color:#334155}
+        .emp-manual-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+        .emp-manual-title{font-weight:950}
+        .emp-manual-row{display:grid;grid-template-columns:minmax(120px,1fr) minmax(160px,2fr) auto;gap:10px;align-items:end;margin-bottom:10px}
+        .emp-manual-row label{display:flex;flex-direction:column;gap:6px;font-weight:900;font-size:.9rem;min-width:0}
+        .emp-manual-row .emp-btn{height:48px}
+        @media(max-width:640px){.emp-manual-row{grid-template-columns:1fr 1fr}.emp-manual-row .emp-btn{grid-column:1/-1}}
         /* أدوات الفترة والحضور */
         .emp-report-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:end}
         .emp-report-tools label{min-width:0}
@@ -2450,6 +2702,7 @@
         .emp-report-tools .emp-btn{height:48px;width:100%}
         .emp-att-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
         .emp-att-grid input,.emp-att-grid select{width:100%}
+        .emp-att-grid .emp-check-box{align-self:end;min-height:48px;box-sizing:border-box}
         .emp-table th,.emp-table td{padding:8px 6px;line-height:1.55;overflow-wrap:anywhere}
         .emp-table td .emp-btn{min-height:38px;padding:6px 12px;margin:2px}
         @media (max-width:900px){
@@ -2484,6 +2737,7 @@
                 <div id="empManagerTools" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"></div>
             </div>
             <div id="empAddEmployeeBar"></div>
+            <div id="empSearchBar"></div>
             <div id="empPinBox"></div>
             <div id="empCardForm"></div>
             <div id="empCardDetail"></div>
@@ -2495,6 +2749,7 @@
 
     let allPeriodState = monthPeriod(todayStr().slice(0, 7));
     let currentDetailPeriod = monthPeriod(todayStr().slice(0, 7));
+    let employeeSearchTerm = '';
     function periodOptions(selected) {
         const opts = [
             ['today', 'اليوم'], ['yesterday', 'أمس'], ['month', 'الشهر الحالي'],
@@ -2552,8 +2807,10 @@
         const tools = document.getElementById('empManagerTools');
         const addBar = document.getElementById('empAddEmployeeBar');
         if (!tools) return;
+        const searchBar = document.getElementById('empSearchBar');
         if (!isManager()) {
             if (addBar) addBar.innerHTML = '';
+            if (searchBar) searchBar.innerHTML = '';
             tools.innerHTML = '<button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardClose()">✕ إغلاق</button>';
             return;
         }
@@ -2561,6 +2818,13 @@
             addBar.innerHTML = `<div class="emp-add-bar">
                 <div class="emp-add-bar-text">موظف جديد؟</div>
                 <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardShowForm()">➕ إضافة موظف</button>
+            </div>`;
+        }
+        if (searchBar && !document.getElementById('empSearchInput')) {
+            searchBar.innerHTML = `<div class="emp-search-bar">
+                <label for="empSearchInput">🔎 بحث باسم الموظف</label>
+                <input id="empSearchInput" type="search" value="${esc(employeeSearchTerm)}" placeholder="اكتب أول حرف أو جزء من الاسم" oninput="window.empCardSearch(this.value)">
+                <span class="emp-search-count" id="empSearchCount"></span>
             </div>`;
         }
         const period = allPeriodState || monthPeriod(todayStr().slice(0, 7));
@@ -2633,7 +2897,15 @@
             box.innerHTML = '<div class="emp-empty">لسه مفيش موظفين. دوس «إضافة موظف» وابدأ.</div>';
             return;
         }
-        box.innerHTML = '<div class="emp-grid">' + list.map(emp => {
+        const visibleList = filterEmployeesByName(list, employeeSearchTerm);
+        const countBox = document.getElementById('empSearchCount');
+        if (countBox) countBox.textContent = employeeSearchTerm.trim()
+            ? visibleList.length + ' من ' + list.length + ' موظف' : list.length + ' موظف';
+        if (!visibleList.length) {
+            box.innerHTML = '<div class="emp-empty">مفيش موظف بالاسم ده. امسح البحث أو جرّب جزء تاني من الاسم.</div>';
+            return;
+        }
+        box.innerHTML = '<div class="emp-grid">' + visibleList.map(emp => {
             const r = rates(emp);
             const st = todayNowStatus(emp.id);
             const periodsTxt = attendancePeriodsText(st.rows);
@@ -2663,6 +2935,23 @@
             </div>`;
         }).join('') + '</div>';
     }
+
+    window.empCardSearch = function (term) {
+        employeeSearchTerm = String(term || '');
+        renderList();
+        const input = document.getElementById('empSearchInput');
+        if (input && document.activeElement !== input) input.focus();
+    };
+    window.empCardOpenPayoutPeriod = function (id, from, to) {
+        window.empCardDetail(id, { preset: 'custom', from, to, label: 'من ' + from + ' إلى ' + to });
+    };
+    window.empCardPrintPayoutPeriod = function (id, from, to) {
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
+        const emp = getEmp(id); if (!emp) return;
+        const period = normalizePeriod({ preset: 'custom', from, to }, emp);
+        const pay = payrollPeriod(emp, period, true);
+        openPrintWindow('كشف مرتب ' + emp.name + ' ' + period.label, buildEmployeeSlipHtml(emp, period, pay));
+    };
 
     window.openEmployeeCard = function () {
         if (!requireEmployeeCardAccess()) return false;
@@ -3018,6 +3307,7 @@
             if (typeof window.refreshPosSalespersonDropdown === 'function') window.refreshPosSalespersonDropdown();
         } catch (e) { }
         pendingEmployeePhoto = undefined;
+        invalidateEmployeeSearchIndex();
         document.getElementById('empCardForm').innerHTML = '';
         renderList();
         return false;
@@ -3035,6 +3325,7 @@
             db().run('DELETE FROM employees WHERE id = ?;', [id]);
         });
         adjustments.forEach(adj => removeVoucherFromMemory(adj));
+        invalidateEmployeeSearchIndex();
         markDirty();
         document.getElementById('empCardDetail').innerHTML = '';
         renderList();
@@ -3079,8 +3370,13 @@
             <div class="emp-meta">${esc(payTxt)}<br>حضور ${esc(emp.shift_start || '—')} • ${esc(emp.work_hours)} ساعة • سماح ${esc(emp.late_grace_minutes == null ? 0 : emp.late_grace_minutes)} دقيقة • إجازة أسبوعية ${esc(offName)}${Number(emp.commission_pct) > 0 ? ' • عمولة ' + esc(emp.commission_pct) + '%' : ''}<br>${esc(linkedTxt)}</div>
 
             <div class="emp-section">
-                <div class="emp-section-head"><div class="emp-section-title">حضور اليوم</div>${quickBtn}</div>
+                <div class="emp-section-head"><div class="emp-section-title">تسجيل يوم واحد</div>${quickBtn}</div>
                 <div id="empManualForm"></div>
+            </div>
+
+            <div class="emp-section">
+                <div class="emp-section-title">تسجيل فترة (أيام فاتت دفعة واحدة)</div>
+                <div id="empBulkForm"></div>
             </div>
 
             <div class="emp-section">
@@ -3140,28 +3436,66 @@
                 const calc = payout ? salaryPayoutEditCalc(emp, payout) : salaryPayoutCalc(emp, period);
                 const deductionVal = payout ? Number(payout.purchases_deduction) || 0 : calc.deduction;
                 const cashVal = payout ? Number(payout.cash_paid) || 0 : calc.cashPaid;
+                const manualItems = payout ? payoutManualItems(payout) : [];
+                const manualTotal = manualPurchaseTotal(manualItems);
                 return `<div class="emp-section">
                 <div class="emp-section-title">💵 صرف المرتب وخصم المشتريات — ${esc(period.label)}</div>
                 <div class="emp-totals">
                     <div class="emp-total"><div class="v">${money(payout ? payout.total_due : totalDue)}</div><div class="k">الصافي المستحق قبل خصم المشتريات</div></div>
                     ${(payout ? Number(payout.paid_bonuses) || 0 : calc.paidBonuses) > 0 ? `<div class="emp-total"><div class="v">${money(payout ? payout.paid_bonuses : calc.paidBonuses)}</div><div class="k">مكافآت اتصرفت قبل كده −</div></div>` : ''}
                     <div class="emp-total"><div class="v">${money(calc.debt)}</div><div class="k">مديونية المشتريات قبل الخصم</div></div>
-                    <div class="emp-total"><div class="v">${money(deductionVal)}</div><div class="k">خصم المشتريات من المرتب</div></div>
+                    <div class="emp-total"><div class="v">${money(deductionVal)}</div><div class="k">خصم المشتريات من الحساب</div></div>
+                    <div class="emp-total"><div class="v" id="empManualTotalPreview">${money(manualTotal)}</div><div class="k">بنود شراء يدوية −</div></div>
                     <div class="emp-total approved"><div class="v">${money(cashVal)}</div><div class="k">صافي الكاش ${payout ? 'اللي اتقبض' : 'اللي هيقبضه'}</div></div>
                     <div class="emp-total"><div class="v">${money(Math.max(0, calc.balanceAfter))}</div><div class="k">باقي مديونية المشتريات بعد الخصم</div></div>
-                    ${(payout ? Number(payout.amount_owed) || 0 : pay.amountOwed) > 0 ? `<div class="emp-total"><div class="v">${money(payout ? payout.amount_owed : pay.amountOwed)}</div><div class="k">عليه للترحيل</div></div>` : ''}
+                    ${(payout ? Number(payout.amount_owed) || 0 : calc.amountOwed) > 0 ? `<div class="emp-total"><div class="v">${money(payout ? payout.amount_owed : calc.amountOwed)}</div><div class="k">عليه للترحيل</div></div>` : ''}
                 </div>
-                ${payout ? `<div class="emp-meta" style="margin-top:8px">✅ اتسجل صرف مرتب الفترة دي يوم ${esc(payout.pay_date)}${Number(payout.cash_paid) > 0 && payout.cash_voucher_invoice_id ? ' • سند صرف الكاش #' + esc(payout.cash_voucher_invoice_id) : ''}${Number(payout.purchases_deduction) > 0 && payout.receipt_voucher_invoice_id ? ' • سند تسوية خصم المشتريات #' + esc(payout.receipt_voucher_invoice_id) : ''}. نفس الفترة ما تتصرفش تاني؛ عدّل التسجيل أو احذفه لو فيه غلط.</div>` : ''}
+                ${payout ? `<div class="emp-meta" style="margin-top:8px">✅ الفترة دي اتصرفت واتقفلت يوم ${esc(payout.pay_date)}${Number(payout.cash_paid) > 0 && payout.cash_voucher_invoice_id ? ' • سند صرف الكاش #' + esc(payout.cash_voucher_invoice_id) + ' باين في تقرير الحركة اليومية والخزنة' : ''}${Number(payout.purchases_deduction) > 0 && payout.receipt_voucher_invoice_id ? ' • سند تسوية خصم المشتريات #' + esc(payout.receipt_voucher_invoice_id) : ''}. نفس الفترة ما تتصرفش تاني؛ عدّل التسجيل أو احذفه لو فيه غلط، والفترة اللي بعدها تبدأ من صفر: حضور وتأخير وغياب وسلف وبنود شراء جديدة.</div>
+                <div style="margin-top:8px"><button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardNextPeriod(${emp.id}, '${esc(period.to)}')">▶️ ابدأ الفترة اللي بعدها من صفر</button></div>` : `<div class="emp-meta" style="margin-top:8px">تسجيل الصرف هيعمل سند صرف بصافي الكاش يبان في تقرير الحركة اليومية والخزنة، وبعده الفترة دي تتقفل واللي بعدها تبدأ من صفر.</div>`}
                 <form class="emp-form" style="margin-top:10px" onsubmit="return window.empCardPayoutSave(event, ${emp.id}, ${payout ? payout.id : 'null'})">
                     <label>تاريخ الصرف<input id="empPayoutDate" type="date" required value="${esc(payout ? payout.pay_date : todayStr())}"></label>
                     <label>خصم المشتريات (جنيه)<input id="empPayoutDeduction" type="number" min="0" max="${calc.cap}" step="any" value="${deductionVal}" oninput="window.empCardPayoutPreview()" ${calc.cap > 0 ? '' : 'disabled'}></label>
                     <label>ملاحظة<input id="empPayoutNote" value="${esc(payout ? payout.note || '' : '')}" placeholder="اختياري"></label>
-                    <div class="emp-hint" style="align-self:end">أقصى خصم ${money(calc.cap)} جنيه (الأقل من الدين والمستحق). صافي الكاش: <b id="empPayoutCashPreview" data-entitlement="${calc.cashEntitlement}">${money(cashVal)}</b> جنيه.</div>
+                    <div class="emp-manual-wrap">
+                        <div class="emp-manual-head"><span class="emp-manual-title">🛒 بنود شراء يدوية</span>
+                        <button type="button" class="emp-btn emp-btn-ghost" onclick="window.empCardManualPurchaseAdd()">➕ بند شراء</button></div>
+                        <div id="empManualPurchaseRows">${manualItems.map(item => `<div class="emp-manual-row">
+                            <label>المبلغ (جنيه)<input class="emp-manual-amount" type="number" min="0" step="any" value="${item.amount}" oninput="window.empCardPayoutPreview()"></label>
+                            <label>البيان<input class="emp-manual-note" value="${esc(item.note)}" placeholder="اشترت إيه؟"></label>
+                            <button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardManualPurchaseRemove(this)">حذف البند</button>
+                        </div>`).join('')}</div>
+                        <div class="emp-hint">خصم من المرتب بس، منفصل عن مديونية حساب المشتريات.</div>
+                    </div>
+                    <div class="emp-hint" style="align-self:end">أقصى خصم من الحساب <b id="empPayoutCapPreview">${money(calc.cap)}</b> جنيه. صافي الكاش: <b id="empPayoutCashPreview" data-entitlement="${calc.cashEntitlement}" data-debt="${calc.debt}">${money(cashVal)}</b> جنيه.</div>
                     <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
                         <button type="submit" class="emp-btn emp-btn-primary">${payout ? '💾 حفظ تعديل الصرف' : '💵 تسجيل صرف المرتب'}</button>
                         ${payout ? `<button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardPayoutDelete(${emp.id}, ${payout.id})">حذف تسجيل الصرف</button>` : ''}
                     </div>
                 </form>
+            </div>`;
+            })()}
+
+            ${(() => {
+                const history = listSalaryPayouts(emp.id);
+                return `<div class="emp-section">
+                <div class="emp-section-title">📚 سجل الشهور اللي فاتت (${history.length} فترة مصروفة)</div>
+                ${history.length ? `<div class="emp-table-wrap"><table class="emp-table">
+                    <tr><th>الفترة</th><th>المستحق</th><th>خصم مشتريات وبنود</th><th>صافي الكاش</th><th>تاريخ الصرف</th><th>إجراء</th></tr>
+                    ${history.map(h => {
+                        const deductions = roundMoney((Number(h.purchases_deduction) || 0) + (Number(h.manual_purchase_total) || 0));
+                        const isCurrent = h.period_from === period.from && h.period_to === period.to;
+                        return `<tr class="emp-history-row${isCurrent ? ' emp-history-current' : ''}" onclick="window.empCardOpenPayoutPeriod(${emp.id}, '${esc(h.period_from)}', '${esc(h.period_to)}')">
+                        <td>${esc(h.period_label || (h.period_from + ' ← ' + h.period_to))}<br><small>${esc(h.period_from)} ← ${esc(h.period_to)}</small></td>
+                        <td>${money(h.total_due)}</td>
+                        <td>${deductions ? '− ' + money(deductions) : '—'}</td>
+                        <td><b>${money(h.cash_paid)}</b>${Number(h.amount_owed) > 0 ? '<br><small>عليه ' + money(h.amount_owed) + ' للترحيل</small>' : ''}</td>
+                        <td>${esc(h.pay_date)}</td>
+                        <td><button type="button" class="emp-btn emp-btn-ghost" onclick="event.stopPropagation();window.empCardOpenPayoutPeriod(${emp.id}, '${esc(h.period_from)}', '${esc(h.period_to)}')">فتح</button>
+                        <button type="button" class="emp-btn emp-btn-ghost" onclick="event.stopPropagation();window.empCardPrintPayoutPeriod(${emp.id}, '${esc(h.period_from)}', '${esc(h.period_to)}')">🖨️ ورقة</button></td>
+                    </tr>`; }).join('')}
+                </table></div>
+                <div class="emp-meta" style="margin-top:8px">دوس على أي فترة تفتح تفاصيلها، وبيانات الشهور القديمة محفوظة زي ما هي.</div>`
+                : '<div class="emp-meta">لسه مفيش فترة مصروفة. أول ما تسجل صرف مرتب هتظهر هنا.</div>'}
             </div>`;
             })()}
 
@@ -3213,6 +3547,7 @@
             </table></div></div>` : ''}
         </div>`;
         if (typeof window.empCardManual === 'function') window.empCardManual(id);
+        if (typeof window.empCardBulk === 'function') window.empCardBulk(id);
         box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
 
@@ -3299,6 +3634,85 @@
         return false;
     };
 
+
+    function bulkDefaultOut(emp) {
+        const inn = timeToMin(emp.shift_start || '09:00');
+        const hours = Number(emp.work_hours) > 0 ? Math.min(24, Number(emp.work_hours)) : 8;
+        const out = ((inn === null ? 540 : inn) + Math.round(hours * 60)) % (24 * 60);
+        return String(Math.floor(out / 60)).padStart(2, '0') + ':' + String(out % 60).padStart(2, '0');
+    }
+    window.empCardBulk = function (id) {
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
+        const box = document.getElementById('empBulkForm');
+        const emp = getEmp(id);
+        if (!box || !emp) return;
+        const period = currentDetailPeriod || monthPeriod(todayStr().slice(0, 7));
+        const to = period.to > todayStr() ? todayStr() : period.to;
+        const offName = parseInt(emp.weekly_off_day, 10) >= 0 ? DAY_NAMES[parseInt(emp.weekly_off_day, 10)] : 'مفيش';
+        box.innerHTML = `<form onsubmit="return window.empCardBulkSave(event, ${id})">
+            <div class="emp-att-grid">
+                <label>من تاريخ<input id="empBulkFrom" type="date" required value="${esc(period.from)}" onchange="window.empCardBulkPreview(${id})"></label>
+                <label>إلى تاريخ<input id="empBulkTo" type="date" required value="${esc(to)}" onchange="window.empCardBulkPreview(${id})"></label>
+                <label>وقت الدخول<input id="empBulkIn" type="time" required value="${esc(emp.shift_start || '09:00')}" onchange="window.empCardBulkPreview(${id})"></label>
+                <label>وقت الخروج<input id="empBulkOut" type="time" required value="${esc(bulkDefaultOut(emp))}" onchange="window.empCardBulkPreview(${id})"></label>
+                <label class="emp-check emp-check-box"><input id="empBulkIncludeOff" type="checkbox" onchange="window.empCardBulkPreview(${id})"> سجّل الإجازة الأسبوعية (${esc(offName)}) برضه</label>
+                <label class="emp-check emp-check-box"><input id="empBulkReplace" type="checkbox" onchange="window.empCardBulkPreview(${id})"> استبدال الأيام المسجلة</label>
+            </div>
+            <div class="emp-meta" id="empBulkPreview" style="margin-top:10px"></div>
+            <div class="emp-actions">
+                <button type="submit" class="emp-btn emp-btn-primary">💾 تسجيل الأيام دي حاضر</button>
+            </div>
+        </form>`;
+        window.empCardBulkPreview(id);
+    };
+    window.empCardBulkPreview = function (id) {
+        const emp = getEmp(id);
+        const box = document.getElementById('empBulkPreview');
+        if (!emp || !box) return null;
+        const plan = bulkAttendancePlan(emp,
+            document.getElementById('empBulkFrom').value,
+            document.getElementById('empBulkTo').value, {
+                includeWeeklyOff: document.getElementById('empBulkIncludeOff').checked,
+                replaceExisting: document.getElementById('empBulkReplace').checked
+            });
+        if (!plan) { box.textContent = 'اختار فترة صح، من تاريخ قبل إلى تاريخ.'; return null; }
+        if (plan.error) { box.textContent = plan.error; return plan; }
+        box.innerHTML = 'هيتسجل <b>' + plan.willSave + ' يوم</b> حاضر' +
+            (plan.replaceDays.length ? ' (منهم ' + plan.replaceDays.length + ' استبدال)' : '') +
+            ' • إجازة أسبوعية هتتخطى: <b>' + plan.weeklySkipped + '</b>' +
+            ' • مسجل قبل كده وهيتخطى: <b>' + plan.existingSkipped + '</b>';
+        return plan;
+    };
+    window.empCardBulkSave = function (ev, id) {
+        ev.preventDefault();
+        if (!requireEmployeeCardAccess() || !requireManager()) return false;
+        const emp = getEmp(id); if (!emp) return false;
+        const from = document.getElementById('empBulkFrom').value;
+        const to = document.getElementById('empBulkTo').value;
+        const inn = document.getElementById('empBulkIn').value;
+        const out = document.getElementById('empBulkOut').value;
+        if (!from || !to || !inn || !out) { alert('كمّل الفترة ووقت الدخول والخروج.'); return false; }
+        if (timeToMin(out) <= timeToMin(inn) &&
+            !confirm('الخروج قبل الدخول أو زيه، هيتحسب وردية ليلية لليوم اللي بعده. أكمل؟')) return false;
+        const plan = window.empCardBulkPreview(id);
+        if (!plan || plan.error) { alert(plan && plan.error ? plan.error : 'اختار فترة صح.'); return false; }
+        if (!plan.willSave) { alert('مفيش أيام جديدة تتسجل في الفترة دي.'); return false; }
+        if (!confirm('تسجيل ' + plan.willSave + ' يوم حاضر لـ' + emp.name + ' من ' + from + ' إلى ' + to + '؟')) return false;
+        try {
+            saveBulkAttendance(emp, from, to, inn, out, {
+                includeWeeklyOff: document.getElementById('empBulkIncludeOff').checked,
+                replaceExisting: document.getElementById('empBulkReplace').checked
+            });
+        } catch (e) {
+            console.error('[EmployeeCard bulk attendance]', e);
+            alert('ما قدرناش نسجل الأيام، فما اتسجلش حاجة. جرّب تاني.');
+            return false;
+        }
+        renderList();
+        window.empCardDetail(id);
+        return false;
+    };
+
     window.empCardAdjustmentForm = function (empId, adjId) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
         const box = document.getElementById('empAdjustmentForm');
@@ -3363,14 +3777,50 @@
         window.empCardDetail(empId);
     };
 
+    function collectManualPurchaseItems() {
+        const rows = document.querySelectorAll ? document.querySelectorAll('.emp-manual-row') : [];
+        return Array.from(rows || []).map(row => ({
+            amount: parseFloat(row.querySelector('.emp-manual-amount').value) || 0,
+            note: row.querySelector('.emp-manual-note').value.trim()
+        })).filter(item => item.amount > 0 || item.note);
+    }
+    window.empCardManualPurchaseAdd = function () {
+        const wrap = document.getElementById('empManualPurchaseRows');
+        if (!wrap) return;
+        const row = document.createElement('div');
+        row.className = 'emp-manual-row';
+        row.innerHTML = '<label>المبلغ (جنيه)<input class="emp-manual-amount" type="number" min="0" step="any" placeholder="0" oninput="window.empCardPayoutPreview()"></label>' +
+            '<label>البيان<input class="emp-manual-note" placeholder="اشترت إيه؟"></label>' +
+            '<button type="button" class="emp-btn emp-btn-danger" onclick="window.empCardManualPurchaseRemove(this)">حذف البند</button>';
+        wrap.appendChild(row);
+        const amount = row.querySelector('.emp-manual-amount');
+        if (amount && amount.focus) amount.focus();
+    };
+    window.empCardManualPurchaseRemove = function (btn) {
+        const row = btn && btn.closest ? btn.closest('.emp-manual-row') : null;
+        if (row) row.remove();
+        window.empCardPayoutPreview();
+    };
     window.empCardPayoutPreview = function () {
         const input = document.getElementById('empPayoutDeduction');
         const preview = document.getElementById('empPayoutCashPreview');
-        if (!input || !preview) return;
+        if (!preview) return;
         const entitlement = Number(preview.getAttribute('data-entitlement')) || 0;
-        const cap = Number(input.max) || 0;
-        const deduction = Math.min(cap, Math.max(0, parseFloat(input.value) || 0));
-        preview.textContent = money(Math.max(0, entitlement - deduction));
+        const debt = Number(preview.getAttribute('data-debt')) || 0;
+        const manualTotal = manualPurchaseTotal(collectManualPurchaseItems());
+        const cap = Math.min(debt, Math.max(0, entitlement - manualTotal));
+        let deduction = 0;
+        if (input) {
+            input.max = cap;
+            input.disabled = !(cap > 0);
+            deduction = Math.min(cap, Math.max(0, parseFloat(input.value) || 0));
+            if ((parseFloat(input.value) || 0) > cap) input.value = deduction;
+        }
+        const capPreview = document.getElementById('empPayoutCapPreview');
+        if (capPreview) capPreview.textContent = money(cap);
+        const manualPreview = document.getElementById('empManualTotalPreview');
+        if (manualPreview) manualPreview.textContent = money(manualTotal);
+        preview.textContent = money(Math.max(0, entitlement - deduction - manualTotal));
     };
     window.empCardPayoutSave = function (ev, empId, payoutId) {
         ev.preventDefault();
@@ -3379,18 +3829,23 @@
         const period = currentDetailId === empId && currentDetailPeriod
             ? currentDetailPeriod : normalizePeriod(null, emp);
         const deductionEl = document.getElementById('empPayoutDeduction');
+        const manualRaw = collectManualPurchaseItems();
+        if (manualRaw.some(item => !(item.amount > 0))) { alert('اكتب مبلغ كل بند شراء أو احذف البند الفاضي.'); return false; }
         const data = {
             payDate: document.getElementById('empPayoutDate').value,
             deduction: deductionEl && !deductionEl.disabled ? parseFloat(deductionEl.value) || 0 : 0,
+            manualItems: normalizeManualPurchaseItems(manualRaw),
             note: document.getElementById('empPayoutNote').value.trim() || null
         };
         if (!data.payDate) { alert('اكتب تاريخ الصرف.'); return false; }
         if (!payoutId) {
-            const calc = salaryPayoutCalc(emp, period, data.deduction);
+            const calc = salaryPayoutCalc(emp, period, data.deduction, data.manualItems);
             const msg = 'تسجيل صرف مرتب ' + period.label + '؟\n' +
                 'صافي الكاش اللي هيقبضه: ' + money(calc.cashPaid) + ' جنيه' +
                 (calc.deduction > 0 ? '\nخصم مشتريات من حسابه: ' + money(calc.deduction) + ' جنيه، والباقي عليه ' + money(Math.max(0, calc.balanceAfter)) + ' جنيه' : '') +
-                (calc.pay.amountOwed > 0 ? '\nعليه للترحيل: ' + money(calc.pay.amountOwed) + ' جنيه' : '');
+                (calc.manualTotal > 0 ? '\nبنود شراء يدوية: ' + money(calc.manualTotal) + ' جنيه' : '') +
+                (calc.amountOwed > 0 ? '\nعليه للترحيل: ' + money(calc.amountOwed) + ' جنيه' : '') +
+                '\nهيتسجل سند صرف بصافي الكاش في تقرير الحركة اليومية والخزنة، والفترة دي تتقفل واللي بعدها تبدأ من صفر.';
             if (!confirm(msg)) return false;
             if (calc.cashPaid > 0 && typeof window.enforceSubscriptionCheck === 'function' &&
                 !window.enforceSubscriptionCheck('disbursement')) return false;
@@ -3408,6 +3863,16 @@
         renderList();
         window.empCardDetail(empId, period);
         return false;
+    };
+    // بعد قفل فترة بالصرف: الفترة اللي بعدها شهر جديد يبدأ من صفر،
+    // لأن الحضور والسلف وبنود الشراء كلها مربوطة بفترتها.
+    window.empCardNextPeriod = function (empId, periodTo) {
+        if (!requireEmployeeCardAccess() || !requireManager()) return;
+        const base = /^\d{4}-\d{2}-\d{2}$/.test(periodTo || '') ? periodTo : todayStr();
+        const d = parseDateStr(addDaysStr(base, 1));
+        const next = monthPeriod(d.getFullYear() + '-' + pad(d.getMonth() + 1));
+        renderList();
+        window.empCardDetail(empId, next);
     };
     window.empCardPayoutDelete = function (empId, payoutId) {
         if (!requireEmployeeCardAccess() || !requireManager()) return;
@@ -3428,28 +3893,33 @@
         if (!w) { alert('المتصفح منع نافذة الطباعة، اسمح بالنوافذ المنبثقة وجرّب تاني.'); return false; }
         w.document.write(`<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
             <title>${esc(title)}</title>
-            <style>*{box-sizing:border-box}body{font-family:Cairo,Tahoma,sans-serif;padding:14px;color:#0f172a;line-height:1.5}
-            table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 12px}th,td{border:1px solid #94a3b8;padding:6px;text-align:center}h3{margin:14px 0 4px;font-size:15px}
+            <style>*{box-sizing:border-box}body{font-family:Cairo,Tahoma,sans-serif;padding:14px;color:#0f172a;line-height:1.6;font-size:16px}
+            table{width:100%;border-collapse:collapse;font-size:15.5px;margin:6px 0 14px;font-variant-numeric:tabular-nums}th,td{border:1.5px solid #64748b;padding:8px 7px;text-align:center;line-height:1.55;overflow-wrap:anywhere}th{font-size:15.5px}h3{margin:16px 0 6px;font-size:17px}
             th{background:#e0f2fe}h2{margin:0 0 4px}.sum{font-weight:900;margin:8px 0}
-            .slip{max-width:760px;margin:0 auto;border:2px solid #0f172a;border-radius:14px;padding:16px}
+            .slip{width:100%;max-width:780px;margin:0 auto;border:2.5px solid #0f172a;border-radius:14px;padding:20px;box-sizing:border-box}
             .slip-head{text-align:center;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:12px}
-            .slip-head h2{font-size:24px;line-height:1.4;margin:0}
-            .slip-name{font-size:18px;font-weight:900;margin-top:2px}
+            .slip-head h2{font-size:29px;line-height:1.4;margin:0}
+            .slip-name{font-size:21px;font-weight:900;margin-top:4px}
             .slip-photo{width:76px;height:76px;border-radius:50%;object-fit:cover;border:2.5px solid #0284c7;display:block;margin:0 auto 7px}
-            .slip-group{font-size:15px;font-weight:900;margin:12px 0 6px}
+            .slip-group{font-size:18px;font-weight:950;margin:16px 0 8px}
             .slip-meta,.slip-stats,.slip-money{display:grid;gap:8px}
             .slip-meta{grid-template-columns:2fr 1fr 1fr}
             .slip-stats{grid-template-columns:repeat(4,1fr)}
             .slip-money{grid-template-columns:repeat(2,1fr)}
-            .slip-info{border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;padding:9px 10px;min-width:0}
-            .slip-info .k{display:block;color:#475569;font-size:12px;font-weight:800;margin-bottom:2px}
-            .slip-info .v{display:block;font-size:15px;font-weight:900;line-height:1.55;overflow-wrap:anywhere}
-            .slip-info .sub{display:block;color:#475569;font-size:12px;font-weight:700;line-height:1.6}
-            .sign{display:flex;justify-content:space-between;flex-wrap:wrap;gap:24px;margin-top:30px;font-weight:900}
+            .slip-info{border:1.5px solid #94a3b8;border-radius:10px;background:#f8fafc;padding:11px 12px;min-width:0}
+            .slip-info .k{display:block;color:#334155;font-size:13.5px;font-weight:900;margin-bottom:3px}
+            .slip-info .v{display:block;font-size:18px;font-weight:950;line-height:1.5;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+            .slip-info .sub{display:block;color:#334155;font-size:13px;font-weight:800;line-height:1.6}
+            .sign{margin-top:26px;border-top:2px solid #0f172a;padding-top:14px}
+            .sign-statement{font-size:16.5px;font-weight:900;line-height:1.9;margin-bottom:22px}
+            .sign-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 28px}
+            .sign-box{font-weight:950;font-size:16px;line-height:1.8}
+            .sign-line{display:block;border-bottom:2px solid #334155;min-height:46px;margin-top:6px}
+            @media(max-width:600px){.sign-grid{grid-template-columns:1fr}}
             .slip-report{margin-top:18px}.slip-report table{margin-top:8px}.slip-report .slip-stats{margin-bottom:4px}
             @media(max-width:600px){body{padding:10px}.slip{padding:14px}.slip-meta{grid-template-columns:1fr 1fr}
             .slip-period{grid-column:1/-1}.slip-stats{grid-template-columns:1fr 1fr}.slip-money{grid-template-columns:1fr}}
-            @media print{body{padding:0}.slip{border-color:#000}.slip-info{break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${bodyHtml}</body></html>`);
+            @page{size:A4;margin:10mm}@media print{body{padding:0}.slip{border-color:#000;max-width:none}.slip-info,.sign,.slip-meta,.slip-stats{break-inside:avoid}tr{break-inside:avoid}thead{display:table-header-group}.slip-info{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${bodyHtml}</body></html>`);
         w.document.close();
         w.focus();
         setTimeout(() => w.print(), 300);
@@ -3468,9 +3938,16 @@
         const rep = pay.rep, sales = pay.sales, adj = pay.adj;
         const acct = accountPeriod(emp, period);
         const payout = getSalaryPayout(emp.id, period);
-        const payoutCalc = payout ? salaryPayoutEditCalc(emp, payout) : salaryPayoutCalc(emp, period);
+        let slipManualItems = payout ? payoutManualItems(payout) : [];
+        if (!payout) {
+            try { slipManualItems = normalizeManualPurchaseItems(collectManualPurchaseItems()); } catch (e) { }
+        }
+        const payoutCalc = payout ? salaryPayoutEditCalc(emp, payout)
+            : salaryPayoutCalc(emp, period, null, slipManualItems);
         const payoutDeduction = payout ? Number(payout.purchases_deduction) || 0 : payoutCalc.deduction;
         const payoutCash = payout ? Number(payout.cash_paid) || 0 : payoutCalc.cashPaid;
+        const slipManualTotal = manualPurchaseTotal(slipManualItems);
+        const slipAmountOwed = payout ? Number(payout.amount_owed) || 0 : payoutCalc.amountOwed;
         const paidBonuses = payout ? Number(payout.paid_bonuses) || 0 : payoutCalc.paidBonuses;
         const adjRows = adj.list.length ? adj.list.map(a => `<tr>
             <td>${esc(a.adj_date)}</td><td>${a.adj_type === 'bonus' ? 'مكافأة' : 'سلفة'}</td>
@@ -3490,13 +3967,13 @@
                 <div class="slip-info"><span class="k">الحالة</span><span class="v">${emp.is_active ? 'مفعّل' : 'موقوف'}</span></div>
                 <div class="slip-info"><span class="k">الحساب المعتمد</span><span class="v">${rep.payMode === 'hourly' ? 'بالساعة' : 'مرتب شهري'}</span>${rep.startDate && rep.startDate > period.from ? '<span class="sub">بداية الحساب من ' + esc(rep.startDate) + '، واللي قبلها مش غياب</span>' : ''}</div>
             </div>
-            <div class="slip-group">الحضور والشغل</div>
+            <div class="slip-group">الحضور</div>
             <div class="slip-stats">
                 <div class="slip-info"><span class="k">حاضر</span><span class="v">${rep.presentDays} يوم</span></div>
                 <div class="slip-info"><span class="k">غياب</span><span class="v">${rep.absentDays} يوم</span></div>
                 <div class="slip-info"><span class="k">إجازة</span><span class="v">${rep.leaveDays} يوم</span><span class="sub">أسبوعية ${rep.weeklyOffDays} يوم</span></div>
-                <div class="slip-info"><span class="k">إجمالي تأخير الفترة</span><span class="v">${rep.lateTotal} دقيقة</span><span class="sub">${fmtHours(rep.lateTotal)}</span></div>
-                <div class="slip-info"><span class="k">اشتغل فعلياً</span><span class="v">${fmtHours(rep.workedMinutes)}</span></div>
+                <div class="slip-info"><span class="k">التأخير</span><span class="v">${rep.lateTotal} دقيقة</span><span class="sub">${fmtHours(rep.lateTotal)}</span></div>
+                <div class="slip-info"><span class="k">ساعات الشغل</span><span class="v">${fmtHours(rep.workedMinutes)}</span></div>
                 <div class="slip-info"><span class="k">دخول</span><span class="v">${rep.checkInCount} مرة</span></div>
                 <div class="slip-info"><span class="k">خروج</span><span class="v">${rep.checkOutCount} مرة</span></div>
                 <div class="slip-info"><span class="k">فترات بلا خروج</span><span class="v">${rep.incompleteDays}</span></div>
@@ -3523,19 +4000,27 @@
                 <tr><td>دفع جزء / دفعات في الفترة</td><td>${money(acct.payments)}</td></tr>
                 <tr><td>خصم المشتريات من المرتب${payout ? '' : ' (مقترح)'}</td><td>− ${money(payoutDeduction)}</td></tr>
                 <tr><td>باقي مديونية المشتريات بعد الخصم</td><td>${money(Math.max(0, payoutCalc.balanceAfter))}</td></tr>` : ''}
+                ${slipManualItems.map(item => `<tr><td>بند شراء — ${esc(item.note)}</td><td>− ${money(item.amount)}</td></tr>`).join('')}
+                ${slipManualTotal > 0 ? `<tr><td>مجموع بنود الشراء اليدوية</td><td>− ${money(slipManualTotal)}</td></tr>` : ''}
                 <tr><th>صافي الكاش ${payout ? 'اللي اتقبض يوم ' + esc(payout.pay_date) : 'اللي هيقبضه'}</th><th>${money(payoutCash)}</th></tr>
-                ${pay.amountOwed > 0 ? `<tr><th>عليه للترحيل (خصومات/سلف زيادة)</th><th>${money(pay.amountOwed)}</th></tr>` : ''}
+                ${slipAmountOwed > 0 ? `<tr><th>عليه للترحيل</th><th>${money(slipAmountOwed)}</th></tr>` : ''}
             </table>
-            ${pay.amountOwed > 0 ? '<div class="sum">الصافي المستحق صفر ومش بالسالب، والزيادة عليه للترحيل.</div>' : ''}
+            ${slipAmountOwed > 0 ? '<div class="sum">الصافي المستحق صفر ومش بالسالب، والزيادة عليه للترحيل.</div>' : ''}
             ${(() => { return acct.linked && acct.exists ? `<h3>مشترياته من المحل — حساب «${esc(acct.name)}»</h3>
             <table><tr><th>رصيده الحالي عليه</th><th>مشتريات آجل في الفترة</th><th>دفع جزء / دفعات في الفترة</th><th>اتخصم من المرتب في الفترة</th><th>مرتجع في الفترة</th></tr>
             <tr><td>${money(Math.max(0, acct.balance))} جنيه</td><td>${money(acct.purchases)} جنيه</td><td>${money(acct.payments)} جنيه</td><td>${money(acct.salaryDeductions)} جنيه</td><td>${money(acct.returns)} جنيه</td></tr></table>
             ${acct.list.length ? `<table><tr><th>التاريخ</th><th>الحركة</th><th>رقمها</th><th>الإجمالي</th><th>المدفوع</th><th>على الحساب</th></tr>
             ${acct.list.map(m => `<tr><td>${esc(m.date)}</td><td>${esc(m.type)}</td><td>#${esc(m.invoiceId)}</td><td>${money(m.total)}</td><td>${money(m.paid)}</td><td>${m.effect > 0 ? '+ ' + money(m.effect) : (m.effect < 0 ? '− ' + money(Math.abs(m.effect)) : '—')}</td></tr>`).join('')}</table>` : ''}` : ''; })()}
-            <h3>تفاصيل السلف والمكافآت</h3>
+            <h3>السلف والمكافآت</h3>
             <table><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>سند الصرف</th><th>ملاحظة</th></tr>${adjRows}</table>
             ${opts.extraHtml || ''}
-            <div class="sign"><span>توقيع الموظف: ....................</span><span>توقيع المدير: ....................</span></div>
+            <div class="sign">
+                <div class="sign-statement">أقر أنا <b>${esc(emp.name)}</b> إني استلمت صافي مرتبي عن فترة ${esc(period.label)} وقدره <b>${money(payoutCash)} جنيه</b>${payout ? ' يوم ' + esc(payout.pay_date) : ''}.</div>
+                <div class="sign-grid">
+                    <div class="sign-box">اسم الموظف: ${esc(emp.name)}<span class="sign-line">التوقيع:</span></div>
+                    <div class="sign-box">التاريخ: ${esc(payout ? payout.pay_date : todayStr())}<span class="sign-line">توقيع المدير:</span></div>
+                </div>
+            </div>
         </div>`;
     }
     window.empCardPrintSlip = function (id) {

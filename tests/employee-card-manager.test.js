@@ -416,7 +416,7 @@ test('الطباعة: غياب وإجازة وتأخير وسلف وخصومات
   const slip = sandbox._printHtml;
   assert.match(slip, /غياب/);
   assert.match(slip, /إجازة/);
-  assert.match(slip, /إجمالي تأخير الفترة/);
+  assert.match(slip, /التأخير/);
   assert.match(slip, /إجمالي الخصومات/);
   assert.match(slip, /السلف/);
   assert.match(slip, /الصافي المستحق/);

@@ -270,3 +270,154 @@ test('طريقة خصم المرتب غير نقدية في اليومية فل�
   assert.match(utils, /isNonCashPaymentMethod[\s\S]{0,400}خصم من المرتب/);
   assert.match(reports, /خصم من المرتب/);
 });
+
+test('بند شراء يدوي: مربوطة بحساب ومن غير ربط ومن غير ازدواج', async () => {
+  const { db, sandbox, api } = await makeSandbox();
+  db.run("INSERT INTO accounts (id,name,type) VALUES (1,'شيماء','عميل');");
+  const emp = addEmployee(db, 1, 'شيماء', 4000, { account: 'شيماء' });
+  leaveAllDecember(db, 1);
+  db.run(`INSERT INTO transactions (id,invoiceId,dateISO,type,partner,total,paidAmount,remaining,method,status)
+    VALUES ('S1','101','2026-12-05','بيع 📤','شيماء',500,100,400,'آجل','');`);
+
+  // بند واحد 250: خصم الحساب الافتراضي 400، الكاش 4000-400-250=3350، والحساب صفر
+  let calc = api.salaryPayoutCalc(emp, '2026-12', null, [{ amount: 250, note: 'فستان' }]);
+  assert.equal(calc.manualTotal, 250);
+  assert.equal(calc.deduction, 400);
+  assert.equal(calc.cashPaid, 3350);
+  let payout = api.saveSalaryPayoutRecord(1, '2026-12', {
+    payDate: '2026-12-31', manualItems: [{ amount: 250, note: 'فستان' }]
+  });
+  assert.equal(payout.cash_paid, 3350);
+  assert.equal(payout.manual_purchase_total, 250);
+  assert.equal(JSON.stringify(api.payoutManualItems(payout)), JSON.stringify([{ amount: 250, note: 'فستان' }]));
+  assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('شيماء'), 0,
+    'البند اليدوي ما لمسش حساب المشتريات');
+
+  // تعديل لبندين 250+150: الكاش 3200 والحساب يفضل صفر من غير سند جديد للبنود
+  payout = api.updateSalaryPayoutRecord(1, payout.id, {
+    payDate: '2026-12-31',
+    manualItems: [{ amount: 250, note: 'فستان' }, { amount: 150, note: 'غلطة كاشير' }]
+  });
+  assert.equal(payout.manual_purchase_total, 400);
+  assert.equal(payout.cash_paid, 3200);
+  assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('شيماء'), 0);
+  assert.equal(rows(db,
+    "SELECT COUNT(*) AS c FROM transactions WHERE json_extract(raw_json,'$.employeePayoutKey') IS NOT NULL;")[0].c, 2,
+    'سندا الصرف والتسوية بس، البنود اليدوية من غير سندات حساب');
+
+  const pay = api.payrollPeriod(emp, '2026-12', false);
+  const slip = api.buildEmployeeSlipHtml(emp, pay.period, pay);
+  assert.match(slip, /بند شراء — فستان/);
+  assert.match(slip, /بند شراء — غلطة كاشير/);
+  assert.match(slip, /مجموع بنود الشراء اليدوية/);
+
+  // قفل وفتح قاعدة البيانات: البنود موجودة
+  const exported = db.export();
+  const SQL2 = await initSqlJs({ locateFile: f => path.join(root, 'lib', f) });
+  const reopened = new SQL2.Database(exported);
+  const reopenedPayout = rows(reopened, 'SELECT * FROM employee_salary_payouts;')[0];
+  assert.equal(reopenedPayout.manual_purchase_total, 400);
+  assert.match(reopenedPayout.manual_purchase_items, /غلطة كاشير/);
+
+  // نسخ احتياطي واستعادة في قاعدة جديدة
+  vm.runInContext(fs.readFileSync(path.join(root, 'js/app_backup.js'), 'utf8'), sandbox);
+  const payload = await sandbox.window.compileBayanBackupPayload();
+  assert.equal(payload.employeeSalaryPayouts[0].manual_purchase_total, 400);
+  const restored = new SQL2.Database();
+  sandbox.BayanSQLite.db = restored;
+  assert.equal(sandbox._restoreEmployeeTables(payload), true);
+  const restoredPayout = rows(restored, 'SELECT * FROM employee_salary_payouts;')[0];
+  assert.equal(restoredPayout.manual_purchase_total, 400);
+  assert.match(restoredPayout.manual_purchase_items, /فستان/);
+  sandbox.BayanSQLite.db = db;
+
+  // حذف الصرف يرجّع الحساب والخزنة، والبنود تروح مع التسجيل
+  assert.equal(api.deleteSalaryPayoutRecord(1, payout.id), true);
+  assert.equal(sandbox.BayanSQLite.getAccountBalanceDirect('شيماء'), 400);
+  assert.equal(rows(db, 'SELECT COUNT(*) AS c FROM employee_salary_payouts;')[0].c, 0);
+
+  // من غير ربط بحساب: بند 300 يتخصم من مرتب 2000 والكاش 1700
+  const emp2 = addEmployee(db, 2, 'نور', 2000);
+  leaveAllDecember(db, 2);
+  const payout2 = api.saveSalaryPayoutRecord(2, '2026-12', {
+    payDate: '2026-12-31', manualItems: [{ amount: 300, note: 'حاجة من المحل' }]
+  });
+  assert.equal(payout2.purchases_deduction, 0);
+  assert.equal(payout2.cash_paid, 1700);
+  assert.equal(emp2.linked_account_name, null);
+});
+
+test('بنود شراء أكبر من المستحق: كاش صفر والزيادة عليه للترحيل', async () => {
+  const { db, api } = await makeSandbox();
+  const emp = addEmployee(db, 1, 'هدى', 1000);
+  leaveAllDecember(db, 1);
+  const calc = api.salaryPayoutCalc(emp, '2026-12', null,
+    [{ amount: 800, note: 'بند أول' }, { amount: 500, note: 'بند تاني' }]);
+  assert.equal(calc.manualTotal, 1300);
+  assert.equal(calc.cashPaid, 0);
+  assert.equal(calc.amountOwed, 300);
+  let payout = api.saveSalaryPayoutRecord(1, '2026-12', {
+    payDate: '2026-12-31',
+    manualItems: [{ amount: 800, note: 'بند أول' }, { amount: 500, note: 'بند تاني' }]
+  });
+  assert.equal(payout.cash_paid, 0);
+  assert.equal(payout.amount_owed, 300);
+  // تعديل البنود لـ900: الكاش 100 ومفيش ترحيل
+  payout = api.updateSalaryPayoutRecord(1, payout.id, {
+    payDate: '2026-12-31', manualItems: [{ amount: 900, note: 'بعد التصحيح' }]
+  });
+  assert.equal(payout.cash_paid, 100);
+  assert.equal(payout.amount_owed, 0);
+});
+
+test('مثال عمرو: مرتب 10000 وبند شراء 2000 وتأخير 1000 = صرف 7000 في الحركة اليومية والشهر الجديد صفر', async () => {
+  const { db, api } = await makeSandbox();
+  const emp = addEmployee(db, 1, 'شيماء', 10000, { weeklyOff: -1, created: '2026-12-01T08:00:00.000Z' });
+  leaveAllDecember(db, 1);
+  // 3 أيام تأخير كبير: خصم كل يوم يقف عند قيمة اليوم 333.33، المجموع 1000 بالظبط
+  for (const d of ['2026-12-01', '2026-12-02', '2026-12-03']) {
+    db.run("DELETE FROM employee_attendance WHERE employee_id=1 AND work_date=?;", [d]);
+    db.run(`INSERT INTO employee_attendance (employee_id,work_date,check_in,check_out,status)
+      VALUES (1,?,'23:00','23:30','present');`, [d]);
+  }
+  let calc = api.salaryPayoutCalc(emp, '2026-12', 0, [{ amount: 2000, note: 'بند شراء' }]);
+  assert.equal(Math.round(calc.pay.rep.lateDeduction), 1000);
+  assert.equal(calc.pay.totalDue, 9000);
+  assert.equal(calc.manualTotal, 2000);
+  assert.equal(calc.cashPaid, 7000);
+
+  let payout = api.saveSalaryPayoutRecord(1, '2026-12',
+    { payDate: '2026-12-31', deduction: 0, manualItems: [{ amount: 2000, note: 'بند شراء' }] });
+  assert.equal(payout.cash_paid, 7000);
+  // سند صرف واحد 7000 بتاريخ الصرف، وهو اللي بيقراه تقرير الحركة اليومية والخزنة
+  let daily = rows(db, `SELECT * FROM transactions WHERE dateISO='2026-12-31' AND type LIKE 'صرف%';`);
+  assert.equal(daily.length, 1);
+  assert.equal(daily[0].total, 7000);
+  assert.equal(daily[0].paidAmount, 7000);
+  assert.match(JSON.parse(daily[0].raw_json).product, /صرف مرتب موظف — شيماء/);
+  // نفس الفترة ما تتصرفش تاني
+  assert.throws(() => api.saveSalaryPayoutRecord(1, '2026-12', { payDate: '2026-12-31' }),
+    /اتسجل صرفه قبل كده/);
+
+  // الشهر الجديد يبدأ من صفر: لا حضور ولا تأخير ولا غياب ولا سلف ولا بنود ولا صرف
+  const jan = api.payrollPeriod(emp, '2027-01', false);
+  assert.equal(jan.rep.presentDays, 0);
+  assert.equal(jan.rep.absentDays, 0);
+  assert.equal(jan.rep.lateTotal, 0);
+  assert.equal(jan.adj.advances, 0);
+  assert.equal(api.getSalaryPayout(1, jan.period), null);
+  assert.equal(api.salaryPayoutCalc(emp, '2027-01').manualTotal, 0);
+
+  // تعديل البند لـ1500: نفس السند يبقى 7500 من غير سند تاني
+  payout = api.updateSalaryPayoutRecord(1, payout.id,
+    { payDate: '2026-12-31', deduction: 0, manualItems: [{ amount: 1500, note: 'بند شراء' }] });
+  assert.equal(payout.cash_paid, 7500);
+  daily = rows(db, `SELECT * FROM transactions WHERE dateISO='2026-12-31' AND type LIKE 'صرف%';`);
+  assert.equal(daily.length, 1);
+  assert.equal(daily[0].total, 7500);
+
+  // حذف الصرف يرجّع الحركة اليومية والخزنة زي ما كانوا
+  assert.equal(api.deleteSalaryPayoutRecord(1, payout.id), true);
+  assert.equal(rows(db, `SELECT COUNT(*) AS c FROM transactions WHERE type LIKE 'صرف%';`)[0].c, 0);
+  assert.equal(api.getSalaryPayout(1, calc.period), null);
+});

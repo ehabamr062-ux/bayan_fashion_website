@@ -68,7 +68,7 @@ function _ensureEmployeeTablesForRestore(d) {
     d.run(`CREATE TABLE IF NOT EXISTS employee_attendance (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, work_date TEXT NOT NULL, check_in TEXT, check_out TEXT, late_minutes INTEGER DEFAULT 0, deduction REAL DEFAULT 0, note TEXT, status TEXT DEFAULT 'present');`);
     d.run(`CREATE TABLE IF NOT EXISTS salespeople (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, is_active INTEGER DEFAULT 1, created_at TEXT, updated_at TEXT);`);
     d.run(`CREATE TABLE IF NOT EXISTS employee_adjustments (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, adj_date TEXT NOT NULL, adj_type TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT, voucher_key TEXT, voucher_invoice_id TEXT);`);
-    d.run(`CREATE TABLE IF NOT EXISTS employee_salary_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, period_label TEXT, pay_date TEXT NOT NULL, base_salary REAL DEFAULT 0, absence_deduction REAL DEFAULT 0, late_deduction REAL DEFAULT 0, approved_total REAL DEFAULT 0, commission REAL DEFAULT 0, bonuses REAL DEFAULT 0, advances REAL DEFAULT 0, paid_bonuses REAL DEFAULT 0, total_due REAL DEFAULT 0, amount_owed REAL DEFAULT 0, present_days INTEGER DEFAULT 0, absent_days INTEGER DEFAULT 0, leave_days INTEGER DEFAULT 0, late_minutes INTEGER DEFAULT 0, worked_minutes INTEGER DEFAULT 0, purchases_deduction REAL DEFAULT 0, cash_paid REAL DEFAULT 0, account_name TEXT, account_balance_before REAL DEFAULT 0, account_balance_after REAL DEFAULT 0, cash_voucher_key TEXT, cash_voucher_invoice_id TEXT, receipt_voucher_key TEXT, receipt_voucher_invoice_id TEXT, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
+    d.run(`CREATE TABLE IF NOT EXISTS employee_salary_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, period_label TEXT, pay_date TEXT NOT NULL, base_salary REAL DEFAULT 0, absence_deduction REAL DEFAULT 0, late_deduction REAL DEFAULT 0, approved_total REAL DEFAULT 0, commission REAL DEFAULT 0, bonuses REAL DEFAULT 0, advances REAL DEFAULT 0, paid_bonuses REAL DEFAULT 0, total_due REAL DEFAULT 0, amount_owed REAL DEFAULT 0, present_days INTEGER DEFAULT 0, absent_days INTEGER DEFAULT 0, leave_days INTEGER DEFAULT 0, late_minutes INTEGER DEFAULT 0, worked_minutes INTEGER DEFAULT 0, purchases_deduction REAL DEFAULT 0, manual_purchase_items TEXT, manual_purchase_total REAL DEFAULT 0, cash_paid REAL DEFAULT 0, account_name TEXT, account_balance_before REAL DEFAULT 0, account_balance_after REAL DEFAULT 0, cash_voucher_key TEXT, cash_voucher_invoice_id TEXT, receipt_voucher_key TEXT, receipt_voucher_invoice_id TEXT, note TEXT, created_by TEXT, created_at TEXT, updated_at TEXT);`);
     try {
         const st=d.prepare('PRAGMA table_info(employees);'); const cols=[];
         while(st.step()) cols.push(st.getAsObject().name);
@@ -82,6 +82,11 @@ function _ensureEmployeeTablesForRestore(d) {
         adjSt.free();
         if (!adjCols.includes('voucher_key')) d.run('ALTER TABLE employee_adjustments ADD COLUMN voucher_key TEXT;');
         if (!adjCols.includes('voucher_invoice_id')) d.run('ALTER TABLE employee_adjustments ADD COLUMN voucher_invoice_id TEXT;');
+        const payoutSt=d.prepare('PRAGMA table_info(employee_salary_payouts);'); const payoutCols=[];
+        while(payoutSt.step()) payoutCols.push(payoutSt.getAsObject().name);
+        payoutSt.free();
+        if (!payoutCols.includes('manual_purchase_items')) d.run('ALTER TABLE employee_salary_payouts ADD COLUMN manual_purchase_items TEXT;');
+        if (!payoutCols.includes('manual_purchase_total')) d.run('ALTER TABLE employee_salary_payouts ADD COLUMN manual_purchase_total REAL DEFAULT 0;');
     } catch(e) {}
     ['CREATE INDEX IF NOT EXISTS idx_employees_active_name ON employees(is_active DESC, name ASC);',
      'CREATE INDEX IF NOT EXISTS idx_employees_name ON employees(name);',
@@ -211,16 +216,24 @@ function _restoreEmployeeTables(data) {
             }
             seenPayoutIds.add(String(p.id));
             seenPayoutPeriods.add(periodKey);
+            let manualItems = p.manual_purchase_items;
+            if (typeof manualItems === 'string') { try { manualItems = JSON.parse(manualItems); } catch (e) { manualItems = []; } }
+            manualItems = (Array.isArray(manualItems) ? manualItems : []).map(item => ({
+                amount: Math.round(Math.abs(Number(item && item.amount) || 0) * 100) / 100,
+                note: String((item && item.note) || '').trim().slice(0, 120) || 'بند شراء'
+            })).filter(item => item.amount > 0).slice(0, 50);
+            const manualTotal = Math.round(manualItems.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
             // مفاتيح وأرقام سندي الصرف ترجع زي ما هي عشان ما يتكرروش بعد الاستعادة.
             d.run(
-            'INSERT INTO employee_salary_payouts (id,employee_id,period_from,period_to,period_label,pay_date,base_salary,absence_deduction,late_deduction,approved_total,commission,bonuses,advances,paid_bonuses,total_due,amount_owed,present_days,absent_days,leave_days,late_minutes,worked_minutes,purchases_deduction,cash_paid,account_name,account_balance_before,account_balance_after,cash_voucher_key,cash_voucher_invoice_id,receipt_voucher_key,receipt_voucher_invoice_id,note,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
+            'INSERT INTO employee_salary_payouts (id,employee_id,period_from,period_to,period_label,pay_date,base_salary,absence_deduction,late_deduction,approved_total,commission,bonuses,advances,paid_bonuses,total_due,amount_owed,present_days,absent_days,leave_days,late_minutes,worked_minutes,purchases_deduction,manual_purchase_items,manual_purchase_total,cash_paid,account_name,account_balance_before,account_balance_after,cash_voucher_key,cash_voucher_invoice_id,receipt_voucher_key,receipt_voucher_invoice_id,note,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);',
             [p.id, p.employee_id, String(p.period_from), String(p.period_to), p.period_label||null, String(p.pay_date),
              Number(p.base_salary)||0, Number(p.absence_deduction)||0, Number(p.late_deduction)||0,
              Number(p.approved_total)||0, Number(p.commission)||0, Number(p.bonuses)||0, Number(p.advances)||0,
              Number(p.paid_bonuses)||0, Number(p.total_due)||0, Number(p.amount_owed)||0,
              Number(p.present_days)||0, Number(p.absent_days)||0, Number(p.leave_days)||0,
              Number(p.late_minutes)||0, Number(p.worked_minutes)||0,
-             Math.abs(Number(p.purchases_deduction)||0), Math.abs(Number(p.cash_paid)||0),
+             Math.abs(Number(p.purchases_deduction)||0), JSON.stringify(manualItems), manualTotal,
+             Math.abs(Number(p.cash_paid)||0),
              p.account_name||null, Number(p.account_balance_before)||0, Number(p.account_balance_after)||0,
              p.cash_voucher_key||null, p.cash_voucher_invoice_id||null,
              p.receipt_voucher_key||null, p.receipt_voucher_invoice_id||null,
