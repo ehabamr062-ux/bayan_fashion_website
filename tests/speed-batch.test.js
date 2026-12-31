@@ -29,8 +29,18 @@ test('report covering index and slim daily-list columns', () => {
   assert.doesNotMatch(db, /getDailyReportDetailsLists[\s\S]{0,400}SELECT \* FROM transactions/);
 });
 
+test('report covering index, scaled detail lists, minute-gated clock', () => {
+  const db = read('js/sqlite_manager.js');
+  assert.match(db, /idx_tx_report_cover ON transactions\(dateISO, type, method, status, invoiceId/);
+  assert.match(db, /FROM transactions INDEXED BY idx_tx_report_cover/);
+  assert.match(db, /sql\.replace\(' INDEXED BY idx_tx_report_cover', ''\)/);
+  assert.match(read('js/acc_reports.js'), /detailsLimit = diffDays <= 31 \? 5000/);
+  assert.match(read('js/utils_helpers.js'), /_lastMinuteKey/);
+  assert.match(read('index.html'), /_purchaseObsQueued/);
+});
+
 test('versions bumped together', () => {
-  assert.match(read('service-worker.js'), /bayan-pos-v5.2.139/);
-  assert.match(read('js/core.js'), /BAYAN_BROWSER_VERSION = '5.2.139'/);
-  assert.match(read('version.json'), /"version": "5\.2\.78"/);
+  assert.match(read('service-worker.js'), /bayan-pos-v5.2.141/);
+  assert.match(read('js/core.js'), /BAYAN_BROWSER_VERSION = '5.2.141'/);
+  assert.match(read('version.json'), /"version": "5\.2\.79"/);
 });

@@ -332,3 +332,100 @@
     };
 
 })();
+
+/* 🎆 احتفال السنة الجديدة على شاشة الدخول: شماريخ وزينة وكلام، وبعدين يختفي.
+   خفيف: كانفس واحد وCSS، من غير أي سكريبت خارجي، وما يمنعش الكتابة أو الدوس. */
+(function initNewYearLoginCelebration() {
+    'use strict';
+    if (typeof window === 'undefined' || window.__bayanNewYearShown) return;
+    try { if (localStorage.getItem('bayan_new_year_2027_shown')) return; } catch (e) { /* أكمل بعلم الصفحة */ }
+
+    function start() {
+        var login = document.getElementById('loginModal');
+        if (!login || getComputedStyle(login).display === 'none') return false;
+        window.__bayanNewYearShown = true;
+        try { localStorage.setItem('bayan_new_year_2027_shown', '1'); } catch (e) { /* مرة واحدة في الصفحة على الأقل */ }
+
+        var style = document.createElement('style');
+        style.textContent =
+            '#bayanNewYear{position:fixed;inset:0;z-index:2147483000;pointer-events:none;overflow:hidden;font-family:inherit}' +
+            '#bayanNewYear canvas{position:absolute;inset:0;width:100%;height:100%}' +
+            '#bayanNewYear .ny-text{position:absolute;top:0;left:0;right:0;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;padding:clamp(14px,4vh,42px) 14px 0;box-sizing:border-box;pointer-events:none}' +
+            '#bayanNewYear .ny-date{font-size:clamp(34px,8.5vw,84px);line-height:1.05;font-weight:900;color:#fbbf24;text-shadow:0 0 18px rgba(251,191,36,.85),0 4px 0 rgba(0,0,0,.35);letter-spacing:1px;animation:nyPop .7s cubic-bezier(.16,1.4,.3,1) 1.2s both}' +
+            '#bayanNewYear .ny-line{max-width:min(92vw,760px);font-size:clamp(20px,4.8vw,42px);line-height:1.25;font-weight:900;color:#fff;text-shadow:0 0 16px rgba(56,189,248,.9),0 3px 0 rgba(0,0,0,.4);opacity:0;animation:nyPop .7s cubic-bezier(.16,1.4,.3,1) both}' +
+            '@media (max-height:640px){#bayanNewYear .ny-text{padding-top:8px;gap:2px}#bayanNewYear .ny-date{font-size:clamp(28px,7vw,52px)}#bayanNewYear .ny-line{font-size:clamp(17px,4vw,28px)}}' +
+            '#bayanNewYear .ny-line2{color:#86efac;text-shadow:0 0 16px rgba(74,222,128,.9),0 3px 0 rgba(0,0,0,.4);animation-delay:3.6s}' +
+            '#bayanNewYear .ny-line1{animation-delay:2.4s}' +
+            '#bayanNewYear.ny-out{transition:opacity .8s ease;opacity:0}' +
+            '@keyframes nyPop{0%{opacity:0;transform:scale(.4) translateY(30px)}60%{opacity:1;transform:scale(1.12)}100%{opacity:1;transform:scale(1)}}';
+        document.head.appendChild(style);
+
+        var wrap = document.createElement('div');
+        wrap.id = 'bayanNewYear';
+        wrap.innerHTML = '<canvas></canvas><div class="ny-text">' +
+            '<div class="ny-date">1/1/2027</div>' +
+            '<div class="ny-line ny-line1">🎉 سنة سعيدة وخير إن شاء الله 🎉</div>' +
+            '<div class="ny-line ny-line2">كل عام وأنتم بخير</div></div>';
+        document.body.appendChild(wrap);
+
+        var canvas = wrap.querySelector('canvas');
+        var ctx = canvas.getContext('2d');
+        var W, H;
+        function resize() { W = canvas.width = innerWidth; H = canvas.height = innerHeight; }
+        resize(); addEventListener('resize', resize);
+
+        var colors = ['#fbbf24', '#38bdf8', '#f472b6', '#4ade80', '#a78bfa', '#fb7185', '#ffffff'];
+        var parts = [], rockets = [], confetti = [];
+        function burst(x, y) {
+            var c = colors[(Math.random() * colors.length) | 0];
+            for (var i = 0; i < 70; i++) {
+                var a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 6;
+                parts.push({ x: x, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, c: Math.random() < .25 ? colors[(Math.random() * colors.length) | 0] : c, r: 1.5 + Math.random() * 2.5 });
+            }
+        }
+        function launch() {
+            rockets.push({ x: W * (.12 + Math.random() * .76), y: H + 10, vy: -(H * .012 + Math.random() * 4), target: H * (.12 + Math.random() * .35) });
+        }
+        for (var i = 0; i < 90; i++) confetti.push({ x: Math.random() * innerWidth, y: -Math.random() * innerHeight, vy: 1.5 + Math.random() * 2.5, vx: -1 + Math.random() * 2, rot: Math.random() * 6.28, vr: -.1 + Math.random() * .2, c: colors[(Math.random() * colors.length) | 0], s: 5 + Math.random() * 7 });
+
+        var t0 = performance.now(), lastLaunch = 0;
+        function frame(now) {
+            var t = now - t0;
+            ctx.clearRect(0, 0, W, H);
+            if (t < 1200 && now - lastLaunch > 400) { launch(); lastLaunch = now; }
+            rockets = rockets.filter(function (r) {
+                r.y += r.vy;
+                ctx.fillStyle = '#fde68a'; ctx.beginPath(); ctx.arc(r.x, r.y, 3, 0, 6.29); ctx.fill();
+                if (r.y <= r.target) { burst(r.x, r.y); return false; }
+                return true;
+            });
+            parts = parts.filter(function (p) {
+                p.x += p.vx; p.y += p.vy; p.vy += .055; p.vx *= .985; p.life -= .011;
+                if (p.life <= 0) return false;
+                ctx.globalAlpha = Math.max(p.life, 0); ctx.fillStyle = p.c;
+                ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.29); ctx.fill();
+                return true;
+            });
+            ctx.globalAlpha = 1;
+            confetti.forEach(function (c) {
+                c.y += c.vy; c.x += c.vx + Math.sin((t / 300) + c.rot); c.rot += c.vr;
+                if (c.y > H + 20) { c.y = -20; c.x = Math.random() * W; }
+                ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.rot); ctx.fillStyle = c.c;
+                ctx.fillRect(-c.s / 2, -c.s / 4, c.s, c.s / 2); ctx.restore();
+            });
+            if (t < 6100) requestAnimationFrame(frame);
+            else {
+                wrap.classList.add('ny-out');
+                setTimeout(function () { wrap.remove(); style.remove(); removeEventListener('resize', resize); }, 850);
+            }
+        }
+        launch(); launch();
+        requestAnimationFrame(frame);
+        return true;
+    }
+
+    var tries = 0;
+    var timer = setInterval(function () {
+        if (start() || ++tries > 40) clearInterval(timer);
+    }, 250);
+})();

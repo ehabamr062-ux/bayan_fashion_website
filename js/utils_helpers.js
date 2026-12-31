@@ -1477,7 +1477,7 @@ async function updateConnectionStatus(forcedState = null) {
 
 // --- تحديث الساعة والتاريخ المباشر (Optimized) ---
 let cachedTimeEl, cachedDateEl, cachedUserNameLabels, cachedTimeLabels;
-let _lastTimeStr = '', _lastDateKey = '', _lastDateStr = '';
+let _lastTimeStr = '', _lastDateKey = '', _lastDateStr = '', _lastMinuteKey = '';
 const _timeFmt = new Intl.DateTimeFormat("ar-EG", { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
 const _dateFmt = new Intl.DateTimeFormat("ar-EG", { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
 function updateTime() {
@@ -1496,10 +1496,12 @@ function updateTime() {
         if (cachedDateEl && cachedDateEl.innerText !== _lastDateStr) cachedDateEl.innerText = _lastDateStr;
     }
 
-    if (!cachedTimeLabels || now.getSeconds() === 0) {
-        cachedTimeLabels = document.querySelectorAll('.timeLabel');
-        cachedUserNameLabels = document.querySelectorAll('.userNameLabel');
-    }
+    // شغل الدقيقة (الليبلات وتاريخ/وقت القسم) مرة كل دقيقة بس، والساعة بالثواني فوق لوحدها
+    const minuteKey = dateKey + '-' + now.getHours() + '-' + now.getMinutes();
+    if (minuteKey === _lastMinuteKey && cachedTimeLabels) return;
+    _lastMinuteKey = minuteKey;
+    cachedTimeLabels = document.querySelectorAll('.timeLabel');
+    cachedUserNameLabels = document.querySelectorAll('.userNameLabel');
 
     cachedTimeLabels.forEach(el => { if (el.innerText !== timeStr) el.innerText = timeStr; });
     const userName = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.name : 'المدير العام (مدير)';

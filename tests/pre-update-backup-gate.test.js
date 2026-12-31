@@ -71,7 +71,7 @@ test('النسخة قبل التحديث تتعمل وتتأكد قبل جداو
     const current = await readDb(dbPath);
     assert.equal(query(current, 'SELECT name FROM products WHERE id=1')[0].name, 'قديم');
     current.close();
-    assert.ok(fs.existsSync(path.join(dir, '.bayan_pos', 'pre_update_backup_5.2.78.done.json')));
+    assert.ok(fs.existsSync(path.join(dir, '.bayan_pos', 'pre_update_backup_5.2.79.done.json')));
     assert.equal(invokeCount, 1);
     const second = await gate._runForTest({ fs, os, path, ipcRenderer });
     assert.equal(second.reason, 'already_done');
@@ -98,7 +98,7 @@ test('لو النسخ فشل البوابة ترفض فلا تبدأ تهيئة 
       }),
       /disk full/
     );
-    assert.ok(!fs.existsSync(path.join(dir, '.bayan_pos', 'pre_update_backup_5.2.78.done.json')));
+    assert.ok(!fs.existsSync(path.join(dir, '.bayan_pos', 'pre_update_backup_5.2.79.done.json')));
   } finally {
     if (oldEnv === undefined) delete process.env.BAYAN_TEST_DIR;
     else process.env.BAYAN_TEST_DIR = oldEnv;
@@ -110,7 +110,7 @@ test('لو النسخ فشل البوابة ترفض فلا تبدأ تهيئة 
 test('رقم إصدار Desktop موحد مع بوابة النسخة الاحتياطية', () => {
   const gate = loadGate();
   const version = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'version.json'), 'utf8'));
-  assert.equal(gate.version, '5.2.78');
+  assert.equal(gate.version, '5.2.79');
   assert.equal(version.version, gate.version);
   assert.equal(version.cacheVersion, 'v' + gate.version);
   assert.equal(fs.readFileSync(path.join(__dirname, '..', 'version.txt'), 'utf8').trim(), gate.version);

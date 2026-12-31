@@ -1374,7 +1374,8 @@
 
                 // 3. استدعاء تفاصيل السندات والمصروفات للتفاصيل ونوافذ العرض المنبثقة
                 if (typeof window.BayanSQLite.getDailyReportDetailsLists === 'function') {
-                    const details = window.BayanSQLite.getDailyReportDetailsLists(fromDate, toDate, selectedWarehouse, selectedUser, 5000);
+                    const detailsLimit = diffDays <= 31 ? 5000 : (diffDays <= 92 ? 2000 : 1000); // قوائم التفاصيل للنوافذ بس، والإجماليات من التجميع
+                    const details = window.BayanSQLite.getDailyReportDetailsLists(fromDate, toDate, selectedWarehouse, selectedUser, detailsLimit);
                     (details.disbursements || []).forEach((t, idx) => {
                         if (!t) return;
                         const amt = parseFloat(t.total) || parseFloat(t.price) || parseFloat(t.paidAmount) || 0;
