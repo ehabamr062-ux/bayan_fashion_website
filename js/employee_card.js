@@ -82,7 +82,7 @@
             fresh.permissions.general.employee_card === true);
     }
     function clearEmployeeCardDom() {
-        ['empCardList', 'empCardDetail', 'empCardForm', 'empManagerTools', 'empAddEmployeeBar', 'empPinBox']
+        ['empCardList', 'empCardDetail', 'empCardForm', 'empManagerTools', 'empAddEmployeeBar', 'empSearchBar', 'empColsBar', 'empPinBox']
             .forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.innerHTML = '';
@@ -3043,12 +3043,37 @@
         body.dark-mode #employee-card-section{background:#020617}
         #employee-card-section .emp-wrap{max-width:none;width:100%;min-height:100%;margin:0;border-radius:0;box-shadow:none;padding:0 22px 26px;background:#f1f5f9}
         body.dark-mode #employee-card-section .emp-wrap{background:#020617}
-        .emp-head{position:sticky;top:0;z-index:20;margin:0 -22px;padding:14px 22px;background:#ffffff;border-bottom:1.5px solid #e2e8f0;box-shadow:0 2px 12px rgba(15,23,42,.06)}
+        .emp-head{position:relative;margin:0 -22px;padding:7px 22px;background:#ffffff;border-bottom:1.5px solid #e2e8f0;box-shadow:0 2px 12px rgba(15,23,42,.06);flex-wrap:nowrap;gap:12px}
         body.dark-mode .emp-head{background:#0f172a;border-color:#334155}
-        .emp-title{font-size:1.45rem}
-        .emp-back-btn{background:#0f172a;color:#fff;min-width:110px}
-        body.dark-mode .emp-back-btn{background:#e2e8f0;color:#0f172a}
-        .emp-grid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+        .emp-title{display:flex;align-items:center;gap:8px;font-size:1.15rem;white-space:nowrap;flex:0 0 auto}
+        .emp-title-icon{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:10px;background:#ffffff;flex:0 0 38px;overflow:hidden}
+        .emp-title-icon img{width:100%;height:100%;object-fit:contain}
+        #empManagerTools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end;flex:1 1 auto;min-width:0}
+        #empManagerTools .emp-tool{display:inline-flex;align-items:center;gap:5px;font-weight:900;font-size:.8rem;white-space:nowrap}
+        #empManagerTools input,#empManagerTools select,#empManagerTools .emp-btn{height:38px;box-sizing:border-box}
+        #empManagerTools select{width:128px;padding:4px 8px;border-radius:9px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:.85rem}
+        #empManagerTools input[type="date"]{width:138px;padding:4px 6px;border-radius:9px;border:1.5px solid #cbd5e1;font-family:inherit;font-size:.85rem}
+        body.dark-mode #empManagerTools select,body.dark-mode #empManagerTools input[type="date"]{background:#1e293b;color:#f1f5f9;border-color:#475569}
+        #empManagerTools .emp-cols{display:inline-flex;align-items:center;gap:9px;padding:5px 10px;border:1.5px solid #e2e8f0;border-radius:9px;font-weight:900;font-size:.8rem;white-space:nowrap}
+        body.dark-mode #empManagerTools .emp-cols{border-color:#334155}
+        #empManagerTools .emp-cols label{display:inline-flex;gap:4px;align-items:center;font-weight:800;cursor:pointer}
+        #empManagerTools .emp-cols input[type="checkbox"]{width:16px;height:16px;margin:0;accent-color:#0284c7;cursor:pointer}
+        #empManagerTools .emp-btn{padding:6px 13px;font-size:.85rem;white-space:nowrap}
+        .emp-back-btn{background:linear-gradient(135deg,#f97316,#ea580c);color:#fff;min-width:0}
+        body.dark-mode .emp-back-btn{background:linear-gradient(135deg,#f97316,#ea580c);color:#fff}
+        .emp-cols-box{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:8px;padding:8px 14px;border:1.5px solid #e2e8f0;border-radius:14px;background:#ffffff;font-weight:900;font-size:.88rem}
+        body.dark-mode .emp-cols-box{background:#0f172a;border-color:#334155}
+        .emp-cols-box label{display:inline-flex;gap:5px;align-items:center;font-weight:800;cursor:pointer;white-space:nowrap}
+        .emp-cols-box input[type="checkbox"]{width:17px;height:17px;margin:0;accent-color:#0284c7;cursor:pointer}
+        .emp-add-bar{margin-top:8px;padding:6px 12px}
+        .emp-add-bar .emp-btn{padding:7px 18px;font-size:.92rem}
+        .emp-search-bar{margin-top:8px;padding:6px 12px}
+        .emp-search-bar input{height:40px}
+        .emp-detail{margin-top:10px;padding:12px}
+        .emp-totals{gap:8px;margin-top:9px}
+        .emp-total{min-height:62px;padding:7px 6px}
+        .emp-fold-section.open .emp-fold-body{margin-top:8px}
+        .emp-grid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-top:10px}
         .emp-card{background:#ffffff;box-shadow:0 2px 10px rgba(15,23,42,.05)}
         body.dark-mode .emp-card{background:#0f172a}
         .emp-detail{background:#ffffff;box-shadow:0 2px 10px rgba(15,23,42,.05)}
@@ -3063,8 +3088,9 @@
         @media (max-width:640px){
             #employee-card-section{padding:0}
             #employee-card-section .emp-wrap{padding:0 10px 18px;border-radius:0}
-            .emp-head{margin:0 -10px;padding:12px 10px}
-            .emp-title{font-size:1.2rem}
+            .emp-head{margin:0 -10px;padding:7px 10px;flex-wrap:wrap}
+            .emp-title{font-size:1.05rem}
+            #empManagerTools{justify-content:flex-start}
             .emp-grid{grid-template-columns:1fr}
             .emp-table-wrap .emp-table{min-width:640px}
         }
@@ -3082,11 +3108,12 @@
         ov.setAttribute('data-emp-card-section', '1');
         ov.innerHTML = `<div class="emp-wrap" dir="rtl">
             <div class="emp-head">
-                <div class="emp-title">🪪 كارت الموظفين</div>
-                <div id="empManagerTools" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"></div>
+                <div class="emp-title"><span class="emp-title-icon" aria-hidden="true"><img src="data:image/webp;base64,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" alt=""></span>كارت الموظفين</div>
+                <div id="empManagerTools"></div>
             </div>
             <div id="empAddEmployeeBar"></div>
             <div id="empSearchBar"></div>
+            <div id="empColsBar"></div>
             <div id="empPinBox"></div>
             <div id="empCardForm"></div>
             <div id="empCardDetail"></div>
@@ -3186,9 +3213,11 @@
         const addBar = document.getElementById('empAddEmployeeBar');
         if (!tools) return;
         const searchBar = document.getElementById('empSearchBar');
+        const colsBar = document.getElementById('empColsBar');
         if (!isManager()) {
             if (addBar) addBar.innerHTML = '';
             if (searchBar) searchBar.innerHTML = '';
+            if (colsBar) colsBar.innerHTML = '';
             tools.innerHTML = '<button type="button" class="emp-btn emp-back-btn" onclick="window.empCardClose()">↩️ رجوع</button>';
             return;
         }
@@ -3207,23 +3236,25 @@
         }
         const period = allPeriodState || monthPeriod(todayStr().slice(0, 7));
         tools.innerHTML = `
-            <label style="display:flex;flex-direction:column;gap:4px;font-weight:900;font-size:.85rem">فترة تقرير الكل
-                <select id="empAllPreset" onchange="window.empCardAllPresetChange()" style="padding:8px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit">${periodOptions(period.preset)}</select>
+            <label class="emp-tool">فترة تقرير الكل
+                <select id="empAllPreset" onchange="window.empCardAllPresetChange()">${periodOptions(period.preset)}</select>
             </label>
-            <label style="display:flex;flex-direction:column;gap:4px;font-weight:900;font-size:.85rem">من
-                <input type="date" id="empAllFrom" value="${esc(period.from)}" style="padding:8px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit">
+            <label class="emp-tool">من
+                <input type="date" id="empAllFrom" value="${esc(period.from)}">
             </label>
-            <label style="display:flex;flex-direction:column;gap:4px;font-weight:900;font-size:.85rem">إلى
-                <input type="date" id="empAllTo" value="${esc(period.to)}" style="padding:8px;border-radius:10px;border:1.5px solid #cbd5e1;font-family:inherit">
+            <label class="emp-tool">إلى
+                <input type="date" id="empAllTo" value="${esc(period.to)}">
             </label>
-            <div style="display:flex;flex-direction:column;gap:4px;font-weight:900;font-size:.85rem">أعمدة التقرير
-                <label style="display:flex;gap:6px;align-items:center;font-weight:800"><input type="checkbox" id="empAllShowWorked" onchange="window.empCardAllColsChange()" ${empAllReportCols().worked ? 'checked' : ''}> إظهار اشتغلت</label>
-                <label style="display:flex;gap:6px;align-items:center;font-weight:800"><input type="checkbox" id="empAllShowInOut" onchange="window.empCardAllColsChange()" ${empAllReportCols().inOut ? 'checked' : ''}> إظهار دخول/خروج</label>
-                <label style="display:flex;gap:6px;align-items:center;font-weight:800"><input type="checkbox" id="empAllShowOwed" onchange="window.empCardAllColsChange()" ${empAllReportCols().owed ? 'checked' : ''}> إظهار عليه للترحيل</label>
-            </div>
-            <button type="button" class="emp-btn emp-btn-primary" onclick="window.empCardPrintAll('landscape')">🖨️ طباعة PDF عرض — تقرير كل الموظفين</button>
+            <button type="button" class="emp-btn emp-btn-primary" title="طباعة PDF عرض — تقرير كل الموظفين" onclick="window.empCardPrintAll('landscape')">🖨️ طباعة PDF عرض</button>
             <button type="button" class="emp-btn" onclick="window.empCardPrintAll('portrait')">طباعة عادية</button>
             <button type="button" class="emp-btn emp-back-btn" onclick="window.empCardClose()">↩️ رجوع</button>`;
+        if (colsBar) {
+            colsBar.innerHTML = `<div class="emp-cols-box">أعمدة التقرير:
+                <label><input type="checkbox" id="empAllShowWorked" onchange="window.empCardAllColsChange()" ${empAllReportCols().worked ? 'checked' : ''}> إظهار اشتغلت</label>
+                <label><input type="checkbox" id="empAllShowInOut" onchange="window.empCardAllColsChange()" ${empAllReportCols().inOut ? 'checked' : ''}> إظهار دخول/خروج</label>
+                <label><input type="checkbox" id="empAllShowOwed" onchange="window.empCardAllColsChange()" ${empAllReportCols().owed ? 'checked' : ''}> إظهار عليه للترحيل</label>
+            </div>`;
+        }
     }
 
     function nowStatusChip(empId) {
@@ -4547,13 +4578,14 @@
             @media(max-width:600px){body{padding:10px}.slip{padding:14px}.slip-meta{grid-template-columns:1fr 1fr}
             .slip-period{grid-column:1/-1}.slip-stats{grid-template-columns:1fr 1fr}.slip-money{grid-template-columns:1fr}}
             body.landscape .invoice{max-width:none;padding:12px}
-            body.landscape .invoice table.invoice-main{table-layout:fixed;font-size:13.5px}
-            body.landscape .invoice table.invoice-main th,body.landscape .invoice table.invoice-main td{padding:6px 4px;line-height:1.45;overflow-wrap:normal;word-break:normal;hyphens:none}
-            body.landscape .invoice table.invoice-main td{white-space:nowrap}
-            body.landscape .invoice table.invoice-main td:first-child{white-space:normal}
-            body.landscape .invoice tfoot th{font-size:14px}
-            body.portrait .invoice table.invoice-main{font-size:12px}
-            body.portrait .invoice table.invoice-main th,body.portrait .invoice table.invoice-main td{padding:5px 3px}
+            .invoice table.invoice-main{table-layout:fixed}
+            .invoice table.invoice-main th,.invoice table.invoice-main td{overflow-wrap:normal;word-break:normal;hyphens:none;white-space:nowrap}
+            .invoice table.invoice-main td:first-child{white-space:normal}
+            body.landscape .invoice table.invoice-main{font-size:15px}
+            body.landscape .invoice table.invoice-main th,body.landscape .invoice table.invoice-main td{padding:8px 6px;line-height:1.5}
+            body.landscape .invoice tfoot th{font-size:15.5px}
+            body.portrait .invoice table.invoice-main{font-size:12.5px}
+            body.portrait .invoice table.invoice-main th,body.portrait .invoice table.invoice-main td{padding:6px 4px;line-height:1.5}
             @page{size:${landscape ? 'A4 landscape' : 'A4'};margin:${landscape ? '8mm' : '10mm'}}@media print{body{padding:0}.slip{border-color:#000;max-width:none}.invoice{max-width:none}.slip-info,.sign,.slip-meta,.slip-stats{break-inside:avoid}tr{break-inside:avoid}thead{display:table-header-group}.slip-info{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body class="${landscape ? 'landscape' : 'portrait'}">${bodyHtml}</body></html>`);
         w.document.close();
         w.focus();
@@ -4759,21 +4791,24 @@
             if (cols.owed && bd.amountOwed > 0) {
                 steps += `<tr><th>عليه للترحيل</th><th>${money(bd.amountOwed)}</th><th>${money(bd.amountOwed)}</th></tr>`;
             }
+            // اشتغلت ودخول/خروج وعليه للترحيل اختيار المدير، وبيظهروا في الحساب
+            // المتفنط تحت مش في الجدول العلوي، عشان العلوي يفضل واسع ومش متاكل.
+            let infoRows = '';
+            if (cols.worked) infoRows += `<tr><td>اشتغلت</td><td>${fmtHours(pay.rep.workedMinutes)}</td><td>—</td></tr>`;
+            if (cols.inOut) infoRows += `<tr><td>دخول / خروج</td><td>${pay.rep.checkInCount} / ${pay.rep.checkOutCount}</td><td>—</td></tr>`;
             breakdowns.push(`<h3>حساب ${esc(emp.name)} متفنط</h3>
                 <table><thead><tr><th>البند</th><th>المبلغ (جنيه)</th><th>المتبقي (جنيه)</th></tr></thead>
-                <tbody>${steps}</tbody></table>`);
+                <tbody>${steps}${infoRows}</tbody></table>`);
+            // الجدول العلوي مختصر وواسع بس: باقي البنود (عمولة ومكافآت وسلفة
+            // ومشتريات وصافي بعد الخصم) موجودة في الحساب المتفنط تحت، فتكرارها
+            // فوق كان بياكل الأعمدة ويكسّر الكلام.
             return `<tr>
                 <td>${esc(emp.name)}${emp.is_active ? '' : ' (موقوف)'}</td>
                 <td>${pay.rep.presentDays}</td><td>${pay.rep.absentDays}</td>
-                <td>${pay.rep.leaveDays + pay.rep.weeklyOffDays}</td><td>${pay.rep.lateTotal}</td>
-                ${cols.worked ? `<td>${fmtHours(pay.rep.workedMinutes)}</td>` : ''}
-                ${cols.inOut ? `<td>${pay.rep.checkInCount} / ${pay.rep.checkOutCount}</td>` : ''}
-                <td>${money(grossSalary)}${bd.hourly ? '<br><small>بالساعة</small>' : ''}</td>
-                <td>${money(pay.rep.totalDeduction)}</td><th>${money(pay.rep.approvedTotal)}</th>
-                <td>${money(pay.sales.commission)}</td><td>${money(pay.adj.bonuses)}</td>
-                <td>${money(pay.adj.advances)}</td><td>${money(bd.purchasesPeriod)}</td>
+                <td>${pay.rep.leaveDays + pay.rep.weeklyOffDays}</td><td>${pay.rep.lateTotal} دقيقة</td>
+                <td>${money(grossSalary)}${bd.hourly ? ' (بالساعة)' : ''}</td>
+                <td>${money(pay.rep.totalDeduction)}</td>
                 <th>${money(bd.remainingSalary)}</th>
-                ${cols.owed ? `<th>${money(bd.amountOwed)}</th>` : ''}
             </tr>`;
         }).join('');
         openPrintWindow('تقرير كل الموظفين ' + period.label, `
@@ -4783,21 +4818,11 @@
             <div class="invoice-meta"><span>من ${esc(period.from)} إلى ${esc(period.to)}</span>
             <span>عدد الموظفين: ${list.length}</span></div>
             <table class="invoice-main">
-                <colgroup><col style="width:9%"><col style="width:4.5%"><col style="width:4.5%"><col style="width:4.5%"><col style="width:8%">
-                ${cols.worked ? '<col style="width:7.5%">' : ''}${cols.inOut ? '<col style="width:6.5%">' : ''}
-                <col style="width:8%"><col style="width:6.5%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:7.2%"><col style="width:8.5%">
-                ${cols.owed ? '<col style="width:7.2%">' : ''}</colgroup>
-                <thead><tr><th>الموظف</th><th>حاضر</th><th>غياب</th><th>إجازة</th><th>إجمالي تأخير الفترة (دقيقة)</th>
-                ${cols.worked ? '<th>اشتغلت</th>' : ''}${cols.inOut ? '<th>دخول / خروج</th>' : ''}
-                <th>إجمالي المرتب</th><th>خصومات</th><th>صافي بعد الخصم</th>
-                <th>عمولة</th><th>مكافآت +</th><th>سلفة −</th><th>مشتريات</th><th>الصافي المستحق</th>
-                ${cols.owed ? '<th>عليه للترحيل</th>' : ''}</tr></thead>
+                <colgroup><col style="width:18%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:16%"><col style="width:14%"><col style="width:11%"><col style="width:17%"></colgroup>
+                <thead><tr><th>الموظف</th><th>حاضر</th><th>غياب</th><th>إجازة</th><th>إجمالي التأخير</th><th>إجمالي المرتب</th><th>الخصومات</th><th>الصافي المستحق</th></tr></thead>
                 <tbody>${rows}</tbody>
-                <tfoot><tr><th>الإجمالي</th><th colspan="${4 + (cols.worked ? 1 : 0) + (cols.inOut ? 1 : 0)}"></th><th>${money(totals.gross)}</th>
-                <th>${money(totals.deductions)}</th><th>${money(totals.netAfterDeduction)}</th>
-                <th>${money(totals.commission)}</th><th>${money(totals.bonuses)}</th>
-                <th>${money(totals.advances)}</th><th>${money(totals.purchases)}</th><th>${money(totals.due)}</th>
-                ${cols.owed ? `<th>${money(totals.owed)}</th>` : ''}</tr></tfoot>
+                <tfoot><tr><th>الإجمالي</th><th colspan="4"></th><th>${money(totals.gross)}</th>
+                <th>${money(totals.deductions)}</th><th>${money(totals.due)}</th></tr></tfoot>
             </table>
             ${breakdowns.join('')}
             <div class="invoice-total"><span>الصافي المستحق للكل</span><span>${money(totals.due)} جنيه</span></div>
@@ -4864,7 +4889,7 @@
         tile.className = 'dm-mid-tile';
         tile.setAttribute('style', 'flex:1;height:95px;min-width:0;cursor:pointer;position:relative');
         tile.innerHTML = `<span aria-label="جديد" style="position:absolute;top:6px;inset-inline-start:6px;background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;font-size:0.6rem;font-weight:900;letter-spacing:0.06em;line-height:1;padding:3px 7px;border-radius:999px;box-shadow:0 2px 6px rgba(220,38,38,0.45);pointer-events:none">NEW</span>
-            <span class="icon" style="font-size:26px;line-height:1">🪪</span>
+            <span class="icon" style="line-height:1"><img src="data:image/webp;base64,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" alt="" style="height:46px;width:auto;object-fit:contain"></span>
             <span class="label" style="font-size:0.95rem;font-weight:800">كارت الموظفين</span>`;
         tile.addEventListener('click', window.openEmployeeCard);
         settingsTile.parentNode.insertBefore(tile, settingsTile);

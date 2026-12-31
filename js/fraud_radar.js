@@ -353,6 +353,8 @@
                 tile.style.display = admin ? '' : 'none';
             }
             if (!admin) return;
+            // لو كارت الرادار مش باين على الشاشة مفيش داعي نحسب كل 15 ثانية
+            if (tile && tile.offsetParent === null) return;
 
             const todayEvents = filterEvents('today', 'all', 'all', '');
             const scores = computeCashierScores(todayEvents);

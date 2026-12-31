@@ -281,9 +281,9 @@ window.syncParentProductStock = function(product, activeWH) {
 
 if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !navigator.userAgent.includes('Electron')) {
     // 🔢 رقم إصدار نسخة المتصفح: ثابت واحد هنا يطابق كاش service-worker.js
-    // (bayan-pos-v5.2.136) ويتحدث معاه في كل رفع، واختبار update-toast بيتحقق من التطابق.
+    // (bayan-pos-v5.2.139) ويتحدث معاه في كل رفع، واختبار update-toast بيتحقق من التطابق.
     // ده رقم نسخة المتصفح بس، مالوش دعوة برقم نسخة Desktop في version.json.
-    const BAYAN_BROWSER_VERSION = '5.2.136';
+    const BAYAN_BROWSER_VERSION = '5.2.139';
     window.BAYAN_BROWSER_VERSION = BAYAN_BROWSER_VERSION;
     const browserVersionText = 'إصدار نسخة المتصفح: v' + BAYAN_BROWSER_VERSION;
     // 🔒 التحديث للمدير بس: أي حساب تاني ما يشوفش التنبيه ولا الشارة ولا يقدر يحدث،
@@ -339,7 +339,14 @@ if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && !nav
     } else {
         mountBrowserVersionBadges();
     }
-    setInterval(mountBrowserVersionBadges, 2000);
+    // فحص خفيف لحد ما الشارتين يتركبوا وبعدين يقف خالص، بدل فحص كل ثانيتين طول ما البرنامج مفتوح
+    let _badgeTries = 0;
+    const _badgeTimer = setInterval(() => {
+        _badgeTries++;
+        mountBrowserVersionBadges();
+        const done = document.getElementById('bayanBrowserVersionLogin') && document.getElementById('bayanBrowserVersionSettings');
+        if (done || _badgeTries > 30) clearInterval(_badgeTimer);
+    }, 2000);
 
     // 🔔 تنبيه تحديث صغير لنسخة المتصفح: «في تحديث جديد» + زرار «تحديث دلوقتي»،
     // وبعد إعادة التحميل «تم التحديث» ويختفي لوحده. يتبني من JS من غير أكواد في index.html،
@@ -2624,7 +2631,7 @@ window._bayanMemoryCleanupInterval = setInterval(() => {
     if (typeof window.bayanTriggerMemoryPurge === 'function') {
         window.bayanTriggerMemoryPurge();
     }
-}, 180000);
+}, 600000); // كل 10 دقايق بدل 3: التنظيف المتكرر كان بيفرّغ الكاش ويجبر إعادة حساب
 
 window._bayanActiveIntervals.push(window._bayanMemoryCleanupInterval);
 

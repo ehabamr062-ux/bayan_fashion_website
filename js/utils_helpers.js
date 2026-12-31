@@ -1477,23 +1477,31 @@ async function updateConnectionStatus(forcedState = null) {
 
 // --- تحديث الساعة والتاريخ المباشر (Optimized) ---
 let cachedTimeEl, cachedDateEl, cachedUserNameLabels, cachedTimeLabels;
+let _lastTimeStr = '', _lastDateKey = '', _lastDateStr = '';
+const _timeFmt = new Intl.DateTimeFormat("ar-EG", { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+const _dateFmt = new Intl.DateTimeFormat("ar-EG", { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
 function updateTime() {
     if (!cachedTimeEl) cachedTimeEl = document.getElementById("time");
     if (!cachedDateEl) cachedDateEl = document.getElementById("date");
 
     let now = new Date();
-    let timeStr = now.toLocaleTimeString("ar-EG", { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
-    let dateStr = now.toLocaleDateString("ar-EG", { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    let timeStr = _timeFmt.format(now);
+    const dateKey = now.getFullYear() + '-' + now.getMonth() + '-' + now.getDate();
+    if (dateKey !== _lastDateKey) { _lastDateKey = dateKey; _lastDateStr = _dateFmt.format(now); }
 
-    if (cachedTimeEl) cachedTimeEl.innerText = timeStr;
-    if (cachedDateEl) cachedDateEl.innerText = dateStr;
+    // كتابة في الشاشة بس لما القيمة تتغير فعلاً، بدل إعادة رسم كل ثانية
+    if (timeStr !== _lastTimeStr) {
+        _lastTimeStr = timeStr;
+        if (cachedTimeEl) cachedTimeEl.innerText = timeStr;
+        if (cachedDateEl && cachedDateEl.innerText !== _lastDateStr) cachedDateEl.innerText = _lastDateStr;
+    }
 
-    if (!cachedTimeLabels || now.getSeconds() % 5 === 0) {
+    if (!cachedTimeLabels || now.getSeconds() === 0) {
         cachedTimeLabels = document.querySelectorAll('.timeLabel');
         cachedUserNameLabels = document.querySelectorAll('.userNameLabel');
     }
 
-    cachedTimeLabels.forEach(el => el.innerText = timeStr);
+    cachedTimeLabels.forEach(el => { if (el.innerText !== timeStr) el.innerText = timeStr; });
     const userName = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.name : 'المدير العام (مدير)';
     cachedUserNameLabels.forEach(el => {
         if (el.innerText !== userName) el.innerText = userName;

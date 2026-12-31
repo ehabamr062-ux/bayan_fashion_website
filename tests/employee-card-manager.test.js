@@ -435,18 +435,19 @@ test('الطباعة: غياب وإجازة وتأخير وسلف وخصومات
   const all = sandbox._printHtml;
   assert.match(all, /غياب/);
   assert.match(all, /إجازة/);
-  assert.match(all, /إجمالي تأخير الفترة/);
-  assert.match(all, /خصومات/);
   assert.match(all, /سلف/);
   assert.match(all, /الصافي/);
   assert.match(all, /فاتورة مرتبات الموظفين/);
-  assert.match(all, /إجمالي المرتب/);
   assert.match(all, /صافي بعد الخصم/);
   assert.match(all, /الصافي المستحق للكل/);
-  assert.match(all, /<th>اشتغلت<\/th>/);
-  assert.match(all, /<th>دخول \/ خروج<\/th>/);
-  assert.match(all, /<th>عليه للترحيل<\/th>/);
-  assert.match(all, /<th>مشتريات<\/th>/);
+  // الجدول العلوي مختصر وواسع بس (8 أعمدة)، وباقي البنود في الحساب المتفنط تحت
+  const mainTable = all.match(/<table class="invoice-main">[\s\S]*?<\/table>/)[0];
+  assert.match(mainTable, /<thead><tr><th>الموظف<\/th><th>حاضر<\/th><th>غياب<\/th><th>إجازة<\/th><th>إجمالي التأخير<\/th><th>إجمالي المرتب<\/th><th>الخصومات<\/th><th>الصافي المستحق<\/th><\/tr><\/thead>/);
+  assert.equal((mainTable.match(/<col style="width:/g) || []).length, 8);
+  assert.doesNotMatch(mainTable, /عمولة|مكافآت|سلفة|مشتريات|صافي بعد الخصم|اشتغلت|دخول \/ خروج|عليه للترحيل/);
+  // الاختيارية بتظهر في الحساب المتفنط تحت، مش في العلوي
+  assert.match(all, /<td>اشتغلت<\/td>/);
+  assert.match(all, /<td>دخول \/ خروج<\/td>/);
   assert.match(all, /حساب ولاء متفنط/);
   assert.match(all, /المتبقي \(جنيه\)/);
   assert.match(all, /السلفة<\/td><td>− ٥٠٠|السلفة<\/td><td>− 500/);
@@ -456,19 +457,21 @@ test('الطباعة: غياب وإجازة وتأخير وسلف وخصومات
   assert.match(all, /@page\{size:A4 landscape/);
   assert.match(all, /<body class="landscape">/);
   assert.match(all, /overflow-wrap:normal;word-break:normal/);
-  // عرض كل عمود مضبوط وخط الطباعة أصغر في العرض عشان الكلام يبان بالكامل من غير تكسير
-  assert.match(all, /table\.invoice-main\{table-layout:fixed;font-size:13\.5px\}/);
-  assert.match(all, /<table class="invoice-main">\s*<colgroup>/);
-  assert.equal((all.match(/<col style="width:/g) || []).length, 16);
-  // الطباعة العادية اختيار صريح من المدير
+  // الأعمدة واسعة والكلام والأرقام في سطر واحد من غير تكسير ولا نزول
+  assert.match(all, /\.invoice table\.invoice-main\{table-layout:fixed\}/);
+  assert.match(all, /white-space:nowrap/);
+  assert.match(all, /body\.landscape \.invoice table\.invoice-main\{font-size:15px\}/);
+  assert.match(all, /body\.portrait \.invoice table\.invoice-main\{font-size:12\.5px\}/);
+  // الطباعة العادية اختيار صريح من المدير، ونفس الجدول المختصر
   sandbox.window.empCardPrintAll('portrait');
   assert.match(sandbox._printHtml, /@page\{size:A4;/);
   assert.match(sandbox._printHtml, /<body class="portrait">/);
-  // إلغاء مربعات الصح يخفي الأعمدة الاختيارية والاختيار محفوظ
+  assert.equal((sandbox._printHtml.match(/<col style="width:/g) || []).length, 8);
+  // إلغاء مربعات الصح يخفي الاختيارية من الحساب المتفنط والاختيار محفوظ
   sandbox.localStorage.setItem('bayan_emp_all_report_cols', JSON.stringify({ worked: false, inOut: false, owed: false }));
   sandbox.window.empCardPrintAll();
   const allHidden = sandbox._printHtml;
-  assert.doesNotMatch(allHidden, /<th>اشتغلت<\/th>|<th>دخول \/ خروج<\/th>|<th>عليه للترحيل<\/th>/);
+  assert.doesNotMatch(allHidden, /<td>اشتغلت<\/td>|<td>دخول \/ خروج<\/td>/);
   assert.match(allHidden, /إجمالي المرتب/);
   assert.match(allHidden, /صافي بعد الخصم/);
 });

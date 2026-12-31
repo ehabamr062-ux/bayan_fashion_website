@@ -30,7 +30,7 @@ test('report covering index and slim daily-list columns', () => {
 });
 
 test('versions bumped together', () => {
-  assert.match(read('service-worker.js'), /bayan-pos-v5.2.136/);
-  assert.match(read('js/core.js'), /BAYAN_BROWSER_VERSION = '5.2.136'/);
+  assert.match(read('service-worker.js'), /bayan-pos-v5.2.139/);
+  assert.match(read('js/core.js'), /BAYAN_BROWSER_VERSION = '5.2.139'/);
   assert.match(read('version.json'), /"version": "5\.2\.77"/);
 });
